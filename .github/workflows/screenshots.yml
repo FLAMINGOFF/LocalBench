@@ -21,7 +21,7 @@ jobs:
           export LOCALBENCH_HOME="$RUNNER_TEMP/demo"
           mkdir -p "$LOCALBENCH_SCREENSHOTS"
           swift test --package-path macOS --filter ScreenshotTests
-          for asset in home.png lab.png progress.png results.png charts.png plan.png walkthrough.gif; do
+          for asset in home.png lab.png progress.png results.png charts.png plan.png focus.png dark.png walkthrough.gif; do
             test -s "$LOCALBENCH_SCREENSHOTS/$asset"
           done
           git config user.name FLAMINGOFF

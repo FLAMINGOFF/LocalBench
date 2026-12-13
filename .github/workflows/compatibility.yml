@@ -30,7 +30,7 @@ jobs:
           set -euo pipefail
           swift build --package-path macOS --arch x86_64
           bin=$(swift build --package-path macOS --arch x86_64 --show-bin-path)
-          lipo -verify_arch x86_64 "$bin/LocalBench"
+          lipo "$bin/LocalBench" -verify_arch x86_64
       - uses: actions/setup-python@v5
         if: matrix.arch == 'arm64'
         with:

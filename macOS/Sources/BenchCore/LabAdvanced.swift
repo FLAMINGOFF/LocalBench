@@ -19,7 +19,7 @@ public struct LabExtensions: Codable, Equatable {
     }
     public var powerPair: String {
         get { pair ?? "" }
-        set { pair = newValue }
+        set { pair = newValue.isEmpty ? nil : newValue }
     }
 
     public init() {}

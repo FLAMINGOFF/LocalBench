@@ -26,6 +26,7 @@ jobs:
         env:
           LOCALBENCH_VERIFIED_APP: ${{ runner.temp }}/LocalBench.app
           LOCALBENCH_TEST_GUI: '1'
+          LB_SPARKLE_PUBLIC_KEY: ${{ github.ref == 'refs/heads/main' && vars.LB_SPARKLE_PUBLIC_KEY || '' }}
           LB_CERT_P12_BASE64: ${{ github.ref == 'refs/heads/main' && secrets.LB_CERT_P12_BASE64 || '' }}
           LB_CERT_PASSWORD: ${{ github.ref == 'refs/heads/main' && secrets.LB_CERT_PASSWORD || '' }}
           LB_APPLE_ID: ${{ github.ref == 'refs/heads/main' && secrets.LB_APPLE_ID || '' }}
@@ -41,6 +42,18 @@ jobs:
           codesign --verify --deep --strict "$RUNNER_TEMP/LocalBench.app"
           "$RUNNER_TEMP/LocalBench.app/Contents/MacOS/localbench" community list --sync --json |
             jq -e '.synced == true and (.entries | type == "array")'
+      - name: Sign the optional Sparkle feed enclosure
+        if: github.ref == 'refs/heads/main' && vars.LB_SPARKLE_PUBLIC_KEY != ''
+        env:
+          LB_SPARKLE_PUBLIC_KEY: ${{ vars.LB_SPARKLE_PUBLIC_KEY }}
+          LB_SPARKLE_PRIVATE_KEY: ${{ secrets.LB_SPARKLE_PRIVATE_KEY }}
+        run: |
+          set -euo pipefail
+          (unset LB_SPARKLE_PRIVATE_KEY; bash macOS/Packaging/sparkle.sh "$RUNNER_TEMP/vendor")
+          contents="$RUNNER_TEMP/LocalBench.app/Contents"
+          version=$(plutil -extract CFBundleShortVersionString raw -o - "$contents/Info.plist")
+          "$contents/Resources/runtime/bin/python3.12" -IB macOS/Packaging/appcast.py \
+            dist/LocalBench-arm64.dmg "$version" "$RUNNER_TEMP/vendor/bin/sign_update"
       - name: Attest the disk image, inventory and build receipt
         if: github.ref == 'refs/heads/main'
         uses: actions/attest-build-provenance@v3

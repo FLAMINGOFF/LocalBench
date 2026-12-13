@@ -225,6 +225,17 @@ class CommandTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             self.call("task-review-apply", source, "--decisions", sheet, "--out", self.home / "other")
 
+    def test_japanese_korean_pair_audit(self):
+        path = self.home / "paired.jsonl"
+        path.write_text(
+            '{"prompt":"合計","answer":"4","language":"ja","pair":"sum"}\n'
+            '{"prompt":"합계","answer":"4","language":"ko","pair":"sum"}\n',
+            encoding="utf8",
+        )
+        result = tasks.audit("custom", dataset=path)
+        self.assertEqual((result["complete_pairs"], result["mismatched_pairs"]), (1, 0))
+        self.assertEqual(len(tasks.Dataset(path, language="ko")), 1)
+
     def test_semantic_and_lexical_scan(self):
         left = self.file("a.jsonl", dict(prompt="Private prompt", answer="a"))
         right = self.file("b.jsonl", dict(prompt="Another prompt", answer="b"))

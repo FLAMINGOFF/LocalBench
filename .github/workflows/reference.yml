@@ -53,5 +53,8 @@ jobs:
           tail -1 lab.jsonl | jq -e '.status=="complete" and .completed==2'
           if localbench checkup --help | grep -q -- '--standard-reference'; then
             localbench checkup --standard-reference --model "$RUNNER_TEMP/reference.gguf" --json > checkup.json
-            tail -1 checkup.json | jq -e '. | type=="object"'
+            tail -1 checkup.json | jq -e '
+              .status=="completed" and .released and .standard_reference.id=="LocalBench-Qwen2.5-0.5B-Q4_K_M-1"
+              and .identity.digest==.standard_reference.sha256 and (.samples|length)==10
+              and .agent_mode=="portable" and (.quality|length)==6'
           fi
