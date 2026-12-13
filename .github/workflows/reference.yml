@@ -1,0 +1,41 @@
+name: Verify the reference model on macOS
+on:
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  reference:
+    if: github.ref == 'refs/heads/main' && github.actor == github.repository_owner
+    runs-on: macos-15
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - run: python -m pip install .
+      - name: Fetch the Apache 2.0 reference and check the exact GGUF before inference
+        run: |
+          set -euo pipefail
+          cd "$RUNNER_TEMP"
+          curl --fail --silent --show-error --location --retry 2 --proto '=https' --max-time 360 \
+            'https://huggingface.co/Qwen/Qwen2.5-0.5B-Instruct-GGUF/resolve/9217f5db79a29953eb74d5343926648285ec7e67/qwen2.5-0.5b-instruct-q4_k_m.gguf' -o reference.gguf
+          echo '74a4da8c9fdbcd15bd1f6d01d621410d31c6fc00986f5eb687824e7b93d7a9db  reference.gguf' | shasum -a 256 -c -
+          test "$(stat -f %z reference.gguf)" = 491400032
+          curl --fail --silent --show-error --location --retry 2 --proto '=https' \
+            'https://github.com/ggml-org/llama.cpp/releases/download/b13171/llama-b13171-bin-macos-arm64.tar.gz' -o llama.tar.gz
+          echo '2aabc6be47f7287c30c734c6af2118a765b8e1db17bde84af3a34c134561d84b  llama.tar.gz' | shasum -a 256 -c -
+          tar -xzf llama.tar.gz
+      - name: Check real input and generation on a disposable VM
+        run: |
+          set -euo pipefail
+          cd "$RUNNER_TEMP"
+          export LOCALBENCH_HOME="$RUNNER_TEMP/state" LOCALBENCH_LLAMA_SERVER="$RUNNER_TEMP/llama-b13171/llama-server"
+          localbench lab --backend gguf --model "$RUNNER_TEMP/reference.gguf" --suite performance --context 8192 --repeat 2 --json | tee lab.jsonl
+          tail -1 lab.jsonl | jq -e '.status=="complete" and .completed==2'
+          if localbench checkup --help | grep -q -- '--standard-reference'; then
+            localbench checkup --standard-reference --model "$RUNNER_TEMP/reference.gguf" --json > checkup.json
+            tail -1 checkup.json | jq -e '. | type=="object"'
+          fi
