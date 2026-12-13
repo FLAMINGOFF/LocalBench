@@ -12,6 +12,8 @@
 | --- | --- |
 | ![LocalBench for macOS](docs/screenshots/home.png) | ![Native app walkthrough using synthetic data](docs/screenshots/walkthrough.gif) |
 
+[Dark mode / 深色模式](docs/screenshots/dark.png) · [Focus view / 专注视图](docs/screenshots/focus.png) · [Benchmark Lab / 评测实验室](docs/screenshots/lab.png) · [Results / 测试结果](docs/screenshots/results.png)
+
 ## English
 
 LocalBench tests local AI models on Apple Silicon. Check what your Mac can run, compare runtimes and quantizations, and see how speed, accuracy, retrieval and energy use change across repeatable workloads.
