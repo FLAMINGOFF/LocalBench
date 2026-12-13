@@ -1,4 +1,4 @@
-name: Verify the reference model on macOS
+name: Verify the reference model on macOS and Linux
 on:
   workflow_dispatch:
 permissions:
@@ -6,7 +6,11 @@ permissions:
 jobs:
   reference:
     if: github.ref == 'refs/heads/main' && github.actor == github.repository_owner
-    runs-on: macos-15
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [macos-15, ubuntu-latest]
+    runs-on: ${{ matrix.os }}
     timeout-minutes: 20
     steps:
       - uses: actions/checkout@v4
@@ -23,17 +27,29 @@ jobs:
           curl --fail --silent --show-error --location --retry 2 --proto '=https' --max-time 360 \
             'https://huggingface.co/Qwen/Qwen2.5-0.5B-Instruct-GGUF/resolve/9217f5db79a29953eb74d5343926648285ec7e67/qwen2.5-0.5b-instruct-q4_k_m.gguf' -o reference.gguf
           echo '74a4da8c9fdbcd15bd1f6d01d621410d31c6fc00986f5eb687824e7b93d7a9db  reference.gguf' | shasum -a 256 -c -
-          test "$(stat -f %z reference.gguf)" = 491400032
+          test "$(wc -c < reference.gguf)" -eq 491400032
+          if [ "$RUNNER_OS" = Linux ]; then
+            archive=ubuntu-x64
+            digest=9dfd06783e12d2d03db426fa77497f380acea847b8b3ce1c24b9d6b11b401e9b
+          else
+            archive=macos-arm64
+            digest=2aabc6be47f7287c30c734c6af2118a765b8e1db17bde84af3a34c134561d84b
+          fi
           curl --fail --silent --show-error --location --retry 2 --proto '=https' \
-            'https://github.com/ggml-org/llama.cpp/releases/download/b13171/llama-b13171-bin-macos-arm64.tar.gz' -o llama.tar.gz
-          echo '2aabc6be47f7287c30c734c6af2118a765b8e1db17bde84af3a34c134561d84b  llama.tar.gz' | shasum -a 256 -c -
+            "https://github.com/ggml-org/llama.cpp/releases/download/b13171/llama-b13171-bin-$archive.tar.gz" -o llama.tar.gz
+          echo "$digest  llama.tar.gz" | shasum -a 256 -c -
           tar -xzf llama.tar.gz
       - name: Check real input and generation on a disposable VM
         run: |
           set -euo pipefail
           cd "$RUNNER_TEMP"
           export LOCALBENCH_HOME="$RUNNER_TEMP/state" LOCALBENCH_LLAMA_SERVER="$RUNNER_TEMP/llama-b13171/llama-server"
-          localbench lab --backend gguf --model "$RUNNER_TEMP/reference.gguf" --suite performance --context 8192 --repeat 2 --json | tee lab.jsonl
+          if ! localbench lab --backend gguf --model "$RUNNER_TEMP/reference.gguf" --suite performance --context 8192 --repeat 2 --json | tee lab.jsonl; then
+            test "$RUNNER_OS" = macOS
+            grep -q '本机容量预检未通过' lab.jsonl
+            echo '::notice::Reference bytes verified. Mac guest memory guard prevented inference. See the separate Linux CPU job.'
+            exit 0
+          fi
           tail -1 lab.jsonl | jq -e '.status=="complete" and .completed==2'
           if localbench checkup --help | grep -q -- '--standard-reference'; then
             localbench checkup --standard-reference --model "$RUNNER_TEMP/reference.gguf" --json > checkup.json
