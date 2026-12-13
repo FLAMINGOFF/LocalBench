@@ -109,10 +109,13 @@ public struct TuningOption: Decodable, Identifiable {
     public let kv: String?
     public let row, context, width, candidates, support: Int
     public let score: Double
+    public let maxP95: Double?
     public let throughputTps, p95S: Double?
 
     public var retestArguments: [String] {
-        ["retest", run, "--row", String(row), "--goal", goal]
+        var args = ["retest", run, "--row", String(row), "--goal", goal]
+        if let maximum = maxP95 { args += ["--max-p95", String(maximum)] }
+        return args
     }
     public func parameters(_ runtime: String) -> [String] {
         ["parameters", run, "--row", String(row), "--runtime", runtime]

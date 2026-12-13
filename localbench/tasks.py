@@ -282,21 +282,27 @@ def _custom(dataset):
             if kind == "any_of":
                 expected = [value.strip() for value in expected]
             case = dict(id=key, prompt=prompt, expected=expected, rubric=kind, tolerance=tolerance)
-            for attr, choices in (("language", ("en", "zh","ja","ko")), ("difficulty", ("easy", "medium", "hard"))):
+            for attr, choices in (
+                ("language", ("en", "zh", "ja", "ko")),
+                ("difficulty", ("easy", "medium", "hard")),
+            ):
                 if attr in row:
                     if row[attr] not in choices:
                         raise ValueError
                     case[attr] = row[attr]
             if "explanation" in row:
-                note=row["explanation"]
-                if not isinstance(note,str) or not note.strip() or len(note)>4096:
+                note = row["explanation"]
+                if not isinstance(note, str) or not note.strip() or len(note) > 4096:
                     raise ValueError
-                case["explanation"]=note
-            if kind=="workspace" or "workspace" in row:
-                if kind!="workspace" or any(k in row for k in ("history","audio","image","images","frames")):
+                case["explanation"] = note
+            if kind == "workspace" or "workspace" in row:
+                if kind != "workspace" or any(
+                    k in row for k in ("history", "audio", "image", "images", "frames")
+                ):
                     raise ValueError
                 from .task_workspace import prepare
-                prepare(case,row["workspace"],_function)
+
+                prepare(case, row["workspace"], _function)
             if "source_type" in row:
                 if row["source_type"] not in ("authored", "generated", "user_reviewed", "imported"):
                     raise ValueError
@@ -309,11 +315,15 @@ def _custom(dataset):
                         raise ValueError
                     case[attr] = row[attr]
             if "followups" in row:
-                turns=row["followups"]
-                if (not _strings(turns) or len(turns)>8 or kind not in ("exact","contains","any_of","json","number")
-                      or any(k in row for k in ("audio","image","images","frames","history"))):
+                turns = row["followups"]
+                if (
+                    not _strings(turns)
+                    or len(turns) > 8
+                    or kind not in ("exact", "contains", "any_of", "json", "number")
+                    or any(k in row for k in ("audio", "image", "images", "frames", "history"))
+                ):
                     raise ValueError
-                case["turns"]=turns
+                case["turns"] = turns
             if "history" in row:
                 history = row["history"]
                 if not isinstance(history, list) or len(history) % 2 or not 2 <= len(history) <= 16:
@@ -613,7 +623,7 @@ def count_cases(suite, *, seed=42, context=8192, limit=None, language="all", dif
     if suite not in BANK_SIZES:
         raise ValueError("expected a built-in suite")
     size = _DEFAULTS[suite] if limit is None else min(limit or BANK_SIZES[suite], BANK_SIZES[suite])
-    if language in ("ja","ko"):
+    if language in ("ja", "ko"):
         return 0
     if language == difficulty == "all":
         return size
@@ -657,11 +667,11 @@ def iter_cases(
     difficulty="all",
 ):
     """Yield stable prefixes, keeping only a single long document and row digests."""
-    if language not in ("all", "zh", "en","ja","ko") or difficulty not in ("all", "easy", "medium", "hard"):
+    if language not in ("all", "zh", "en", "ja", "ko") or difficulty not in ("all", "easy", "medium", "hard"):
         raise ValueError("unknown language or difficulty")
     if suite not in SUITES or (limit is not None and (type(limit) is not int or limit < 0)):
         raise ValueError("unknown suite or invalid case limit")
-    if suite != "custom" and language in ("ja","ko"):
+    if suite != "custom" and language in ("ja", "ko"):
         return
     if suite == "custom":
         fmt = (format or "jsonl").lower()
@@ -822,9 +832,10 @@ def _tool_call(reply, step, used):
 
 
 def _evaluate(case, chat, max_tokens, seed, synthetic):
-    if case["rubric"]=="workspace":
+    if case["rubric"] == "workspace":
         from . import task_workspace
-        return task_workspace.evaluate(case,chat,max_tokens,seed,synthetic,_parse)
+
+        return task_workspace.evaluate(case, chat, max_tokens, seed, synthetic, _parse)
     content = case["prompt"]
     if case.get("images"):
         content = [{"type": "text", "text": content}] + [

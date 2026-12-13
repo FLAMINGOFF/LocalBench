@@ -202,16 +202,31 @@ struct LabCommunity: View {
         }
     }
 
+    private func digestLabel(_ group: CommunityEntry) -> String? {
+        guard let model = group.modelDigest, let engine = group.engineDigest else { return nil }
+        let modelTitle = tr("模型", "Model")
+        let engineTitle = tr("引擎", "Engine")
+        let modelID = String(model.prefix(12))
+        let engineID = String(engine.prefix(12))
+        return "\(modelTitle) \(modelID) · \(engineTitle) \(engineID)"
+    }
+
+    private func observedLabel(_ group: CommunityEntry) -> String? {
+        guard let observed = group.observed else { return nil }
+        guard let quantization = group.quantization else { return observed }
+        return "\(quantization) · \(observed)"
+    }
+
     private func groupDetails(_ group: CommunityEntry) -> some View {
-        let parameters = group.quantization.map { $0 + " · " } ?? ""
+        let digest = digestLabel(group)
+        let observed = observedLabel(group)
         return VStack(alignment: .leading, spacing: 4) {
             Text(verbatim: group.cohortLabel)
-            if let model = group.modelDigest, let engine = group.engineDigest {
-                Text(tr("模型", "Model") + " " + String(model.prefix(12)) + " · " + tr("引擎", "Engine") + " " + String(engine.prefix(12)))
-                    .textSelection(.enabled)
+            if let digest {
+                Text(verbatim: digest).textSelection(.enabled)
             }
-            if let observed = group.observed {
-                Text(verbatim: parameters + observed)
+            if let observed {
+                Text(verbatim: observed)
             }
         }.font(.caption).foregroundStyle(.secondary)
     }

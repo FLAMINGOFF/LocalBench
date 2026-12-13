@@ -92,33 +92,33 @@ struct Dashboard: View {
                     }
                     route(.toolbox, tr("工具箱", "Toolbox"), "wrench.and.screwdriver")
                     route(.preferences, tr("设置与诊断", "Settings & diagnostics"), "gearshape")
-                    if expert || app.page == .plan || app.page == .progress || app.report != nil {
-                    Section(tr("经典测试记录", "Classic runs")) {
-                        if app.history.isEmpty {
-                            Text(tr("暂无记录", "No runs yet")).foregroundStyle(.secondary)
-                        }
-                        ForEach(app.history) { item in
-                            Button {
-                                app.openReport(item.run)
-                            } label: {
-                                VStack(alignment: .leading, spacing: 5) {
-                                    HStack {
-                                        Text(Preset(rawValue: item.preset)?.title ?? item.preset)
-                                        Spacer()
-                                        Text(label(item.status)).font(.caption)
-                                    }
-                                    Text((item.synthetic == true ? tr("合成 · ", "Synthetic · ") : "") + item.created)
-                                        .font(.caption).foregroundStyle(.secondary)
-                                }
-                                .padding(.vertical, 5).contentShape(Rectangle())
+                    if expert || !app.history.isEmpty || app.page == .plan || app.page == .progress {
+                        Section(tr("经典测试记录", "Classic runs")) {
+                            if app.history.isEmpty {
+                                Text(tr("暂无记录", "No runs yet")).foregroundStyle(.secondary)
                             }
-                            .buttonStyle(.plain)
-                            .disabled(app.busy)
-                            .help(item.reason ?? item.run)
-                            .listRowBackground(app.page == .report(item.run)
-                                               ? Color.teal.opacity(0.15) : Color.clear)
+                            ForEach(app.history) { item in
+                                Button {
+                                    app.openReport(item.run)
+                                } label: {
+                                    VStack(alignment: .leading, spacing: 5) {
+                                        HStack {
+                                            Text(Preset(rawValue: item.preset)?.title ?? item.preset)
+                                            Spacer()
+                                            Text(label(item.status)).font(.caption)
+                                        }
+                                        Text((item.synthetic == true ? tr("合成 · ", "Synthetic · ") : "") + item.created)
+                                            .font(.caption).foregroundStyle(.secondary)
+                                    }
+                                    .padding(.vertical, 5).contentShape(Rectangle())
+                                }
+                                .buttonStyle(.plain)
+                                .disabled(app.busy)
+                                .help(item.reason ?? item.run)
+                                .listRowBackground(app.page == .report(item.run)
+                                                   ? Color.teal.opacity(0.15) : Color.clear)
+                            }
                         }
-                    }
                     }
                 }
                 .listStyle(.sidebar)

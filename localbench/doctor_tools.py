@@ -41,6 +41,7 @@ def register(command):
                 p.add_argument("--model")
                 p.add_argument("--url")
                 p.add_argument("--dry-run", action="store_true")
+                p.add_argument("--max-p95", type=float)
                 p.add_argument("--goal", choices=advisor.GOALS, default="throughput")
             continue
         if name != "simulate":
@@ -82,11 +83,21 @@ def handle(args, home):
     from . import advisor_diagnostics, advisor_hardware, advisor_tuning
 
     if args.command in ("retest", "parameters"):
+        if "," in args.run_id:
+            raise ValueError("Select one Lab run")
         report = next(advisor._history(home, args.run_id))
         if args.command == "parameters":
             return advisor_tuning.parameters(report, args.row, args.runtime, args.out)
+        advisor._prices({"max_p95": args.max_p95})
         return advisor_tuning.retest(
-            report, args.row, home, args.model, args.url, args.goal, args.dry_run
+            report,
+            args.row,
+            home,
+            args.model,
+            args.url,
+            args.goal,
+            args.dry_run,
+            bound=args.max_p95,
         )
     if args.command == "performance-doctor":
         return advisor_diagnostics.diagnose(home, args.runs, args.language)

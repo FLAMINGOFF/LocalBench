@@ -75,6 +75,7 @@ def recommend(records, goal, need, bound):
                 "width": winner.width,
                 "suite": winner.suite,
                 "score": abs(score(winner)),
+                "max_p95": bound,
                 "candidates": len(rows),
                 "throughput_tps": winner.speed,
                 "p95_s": winner.p95,

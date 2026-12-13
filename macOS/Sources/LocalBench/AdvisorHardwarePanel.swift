@@ -231,24 +231,33 @@ struct AdvisorHardwarePanel: View {
         }
     }
 
+    private func offerView(_ item: CapacityScenario.Offer, currency: String) -> some View {
+        let name: String = "\(item.chip) · \(item.memory) GiB"
+        let prices: String = "\(currency) \(advisorAmount(item.price)) → \(advisorAmount(item.net))"
+        let base: String = tr("相对首项", "Compared with first")
+        let delta: String = "\(base) · Δ \(advisorAmount(item.netDelta)) · Δ \(advisorAmount(item.marginDeltaGib)) GiB"
+        return VStack(alignment: .leading, spacing: 10) {
+            Divider()
+            HStack {
+                if item.recommended { Image(systemName: "star.fill").foregroundStyle(.teal) }
+                Text(name).bold()
+                Spacer()
+                if !item.withinBudget { Text(tr("超预算", "Over budget")).foregroundStyle(.red) }
+                if !item.candidate { Text(tr("不推荐", "Excluded")).foregroundStyle(.orange) }
+                Text(prices)
+            }
+            footprint(item.projection)
+            Text(delta).font(.caption).foregroundStyle(.secondary)
+            if let days = item.scenarioBreakEvenDays {
+                Text(tr("假设回本天数", "Scenario payback days") + " · " + advisorAmount(days))
+            }
+        }
+    }
+
     private func offerList(_ rows: [CapacityScenario.Offer], _ result: CapacityScenario) -> some View {
         Panel(tr("自填价格与预计余量", "Your prices and projected headroom"), icon: "desktopcomputer") {
             ForEach(rows) { item in
-                Divider()
-                HStack {
-                    if item.recommended { Image(systemName: "star.fill").foregroundStyle(.teal) }
-                    Text(item.chip + " · " + String(item.memory) + " GiB").bold()
-                    Spacer()
-                    if !item.withinBudget { Text(tr("超预算", "Over budget")).foregroundStyle(.red) }
-                    if !item.candidate { Text(tr("不推荐", "Excluded")).foregroundStyle(.orange) }
-                    Text((result.currency ?? "") + " " + advisorAmount(item.price) + " → " + advisorAmount(item.net))
-                }
-                footprint(item.projection)
-                Text(tr("相对首项", "Compared with first") + " · Δ " + advisorAmount(item.netDelta) + " · Δ " + advisorAmount(item.marginDeltaGib) + " GiB")
-                    .font(.caption).foregroundStyle(.secondary)
-                if let days = item.scenarioBreakEvenDays {
-                    Text(tr("假设回本天数", "Scenario payback days") + " · " + advisorAmount(days))
-                }
+                offerView(item, currency: result.currency ?? "")
             }
             Divider()
             Text(tr("同配置实测性价比（默认缓存）", "Matched value measurements with default cache")).bold()

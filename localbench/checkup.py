@@ -42,7 +42,8 @@ def register(command):
     command("checkup-history", "体检历史 / Local checkup history")
     profile = command("checkup-protocol", "标准测试协议 / Show scoring and task fingerprints")
     profile.add_argument("--mode", choices=spec.MODES, default="standard")
-    profile.add_argument("--agent-mode", choices=("native", "portable"), default="native")
+    profile.add_argument("--agent-mode", choices=("native", "portable"))
+    profile.add_argument("--standard-reference", action="store_true", help="Show the immutable language model reference")
     profile.add_argument("--hardware", action="store_true")
 
 
@@ -82,13 +83,15 @@ def _inventory(args, stop):
             # Discovery reads headers and file sizes only. The managed runner
             # hashes every selected artifact before actual loading.
             digest = reference if selected == (backend, model) else None
+            limit = None
             if backend == "gguf":
                 endpoints._llama_server()
                 shards = endpoints._shards(Path(model))
                 if not shards:
                     raise ValueError("Missing reference shards")
                 with shards[0].open("rb") as stream:
-                    endpoints._gguf_metadata(stream)
+                    header = endpoints._gguf_metadata(stream)
+                    limit = header.get(f"{header.get('general.architecture')}.context_length")
                 weights = sum(p.stat().st_size for p in shards)
             elif backend == "mlx":
                 from .adapters import mlx
@@ -96,6 +99,9 @@ def _inventory(args, stop):
                 shards, _ = mlx._files(root)
                 if not mlx._version("mlx-lm") or not (root / "tokenizer_config.json").is_file():
                     raise ValueError("MLX runtime unavailable")
+                config = mlx._read(root / "config.json")
+                text = config.get("text_config")
+                limit = (text if isinstance(text, dict) else config).get("max_position_embeddings")
                 weights = sum((root / name).stat().st_size for name in shards)
             else:
                 meta = adapters.inspect_model(model)
@@ -103,6 +109,12 @@ def _inventory(args, stop):
                         or meta.get("errors")):
                     raise ValueError("Unsupported local model")
                 weights, digest = meta["weights"], meta["digest"]
+                limit = meta.get("max_context")
+            # Do not let a tiny model with a known 2K or 4K native window
+            # shadow every 8K-capable candidate during automatic selection.
+            if type(limit) is int and 0 < limit < spec.WINDOW and selected != (backend, model):
+                invalid += 1
+                continue
             if (digest is not None and not spec.digest(digest)) or type(weights) is not int or weights <= 0:
                 raise ValueError("Missing model fingerprint or weight size")
             models.append(dict(backend=backend, model=model, weights=weights, digest=spec.digest(digest),
@@ -550,7 +562,13 @@ def dispatch(args, home):
     from .cli import encode, exclusive, save, signals
 
     if args.command == "checkup-protocol":
-        profile = hardware.protocol(args.mode) if args.hardware else spec.protocol(args.mode, args.agent_mode)
+        if args.standard_reference:
+            if args.hardware or args.mode != "standard" or args.agent_mode == "native":
+                raise ValueError("The fixed reference uses standard mode and portable tools")
+            profile = spec.protocol("standard", "portable")
+            profile["standard_reference"] = dict(checkup_reference.REFERENCE)
+        else:
+            profile = hardware.protocol(args.mode) if args.hardware else spec.protocol(args.mode, args.agent_mode or "native")
         print(encode(profile, args.json))
         return 0
     home.mkdir(mode=0o700, parents=True, exist_ok=True)

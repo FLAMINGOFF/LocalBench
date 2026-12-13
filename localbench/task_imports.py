@@ -351,17 +351,20 @@ def _convert(row, fmt):
         return dict(prompt=prompt + "\nOnly the final answer.", expected=_list(row["answers"]), rubric="qa")
     if fmt == "ruler":
         return dict(prompt=_text(row["input"]), expected=_list(row["outputs"]), rubric="ruler")
-    if fmt in ("humaneval-plus","mbpp-plus"):
+    if fmt in ("humaneval-plus", "mbpp-plus"):
         # Preserve the release's task ID and reject cross-dataset accidental joins.
-        prefix="HumanEval/" if fmt=="humaneval-plus" else "Mbpp/"
+        prefix = "HumanEval/" if fmt == "humaneval-plus" else "Mbpp/"
         if not _text(row["task_id"]).casefold().startswith(prefix.casefold()):
             raise ValueError("invalid EvalPlus task ID")
         if not row.get("base_input") or not row.get("plus_input"):
             # A public prompt-only export is suitable for an upstream runner, never
             # substitute a small base test set and label those results as Plus.
-            return dict(prompt=_text(row["prompt"])+"\nReturn a full pure Python function, no imports.",
-                        expected=None,rubric="harness_only")
-        return convert(row,"evalplus")
+            return dict(
+                prompt=_text(row["prompt"]) + "\nReturn a full pure Python function, no imports.",
+                expected=None,
+                rubric="harness_only",
+            )
+        return convert(row, "evalplus")
     return convert(row, fmt)
 
 

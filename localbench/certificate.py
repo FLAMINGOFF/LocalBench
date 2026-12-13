@@ -20,6 +20,11 @@ SCHEMA = "localbench-hardware-certificate-v1"
 VERIFY = "https://flamingoff-localbench.fizzy-sage-8314.chatgpt.site/#verify="
 MIN_PEERS = 10
 MAX_SIZE = 1024 * 1024
+# Exact labels from telemetry._Reader. Estimated source labels are never eligible.
+POWER_SOURCES = frozenset({
+    "AppleSmartBattery SystemLoad", "powermetrics CPU+GPU+ANE", "mactop system_power",
+    "macmon sys_power", "macmon chip_power", "macmon all_power", "sidecar power_w",
+})
 INVALID = (ValueError, TypeError, KeyError, IndexError, AttributeError, OverflowError, RecursionError)
 
 
@@ -70,8 +75,7 @@ def _payload(data):
             or raw["status"] != "completed" or raw["physical"] != data["physical"]
             or set(raw["windows"]) != {"cpu", "gpu", "copy", "attention", "sustained"}):
         raise ValueError("unsupported_hardware_profile")
-    if (not isinstance(power["source"], str) or not power["source"].strip() or len(power["source"]) > 120
-            or any(ord(c) < 32 for c in power["source"]) or not positive(power["energy_j"])
+    if (power["source"] not in POWER_SOURCES or not positive(power["energy_j"])
             or not positive(power["coverage_pct"]) or not 99.999 <= power["coverage_pct"] <= 100
             or type(power["samples"]) is not int or power["samples"] < protocol["sustained_s"] // 2):
         raise ValueError("power_incomplete")
@@ -187,6 +191,8 @@ def _issue(db, run, out, archive):
             return _failure("incomplete", "hardware_required")
         if data["hardware"].get("overall") is None:
             return _failure("incomplete", "six_hardware_axes_required", *data["hardware"].get("issues", []))
+        if (data["hardware"].get("power") or {}).get("source") not in POWER_SOURCES:
+            return _failure("incomplete", "unrecognized_power_source")
         payload = _payload(data)
     except INVALID:
         return _failure("invalid", "invalid_local_evidence")

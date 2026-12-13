@@ -57,5 +57,6 @@ final class DashboardTests: XCTestCase {
         let entries = try decode([DashboardRecord].self, from: Data(rows.utf8))
         XCTAssertEqual(entries.first?.mode, "quick")
         XCTAssertNil(entries.first?.hardwareScore)
+        XCTAssertNil(entries.first?.grade)
     }
 }

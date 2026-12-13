@@ -5,7 +5,7 @@ import XCTest
 
 final class CertificateTests: XCTestCase {
     @MainActor
-    func testCertificateQRAndFileRendering() throws {
+    func testCertificateQRAndFileRendering() async throws {
         let id = String(repeating: "a1", count: 32)
         let json = """
         {"id":"\(id)","run":"fixture","chip":"Test fixture","physical":34359738368,"status":"complete",
@@ -15,6 +15,13 @@ final class CertificateTests: XCTestCase {
         """
         let record = try decode(LocalCertificate.self, from: Data(json.utf8))
         XCTAssertTrue(record.canShare)
+        XCTAssertNil(record.localJSON)
+        let local = json.replacingOccurrences(of: "user_submitted", with: "local")
+            .replacingOccurrences(of: "\"cohort\":", with: "\"json\":\"/tmp/\(id).json\",\"cohort\":")
+        let saved = try decode(LocalCertificate.self, from: Data(local.utf8))
+        XCTAssertEqual(saved.localJSON?.lastPathComponent, id + ".json")
+        let otherFile = local.replacingOccurrences(of: "/tmp/", with: "/tmp/../")
+        XCTAssertNil(try decode(LocalCertificate.self, from: Data(otherFile.utf8)).localJSON)
         XCTAssertNotNil(CertificateCard.qr(record))
         let card = CertificateCard(data: record)
         let image = try XCTUnwrap(NSBitmapImageRep(data: labPNG(card)))

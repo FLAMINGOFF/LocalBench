@@ -2,7 +2,7 @@ import Foundation
 
 public struct DashboardRecord: Decodable, Identifiable {
     public let run, created, chip, status: String
-    public let mode, model: String?
+    public let mode, model, grade: String?
     public let overall, hardwareScore, modelScore: Double?
     public var id: String { run }
 }
@@ -55,8 +55,17 @@ public struct LocalCertificate: Decodable, Identifiable {
         return candidate
     }
 
+    public var localJSON: URL? {
+        guard source == "local", canShare, let json, json.hasPrefix("/"),
+              !(json as NSString).pathComponents.contains("..") else { return nil }
+        let url = URL(fileURLWithPath: json).standardizedFileURL
+        guard url.lastPathComponent == id + ".json" else { return nil }
+        return url
+    }
+
     public var canShare: Bool {
         guard valid, status == "complete", !id.isEmpty, let score, (0...100).contains(score),
+              ["local", "verified_local", "user_submitted"].contains(source),
               let url = URL(string: verificationUrl),
               Self.identifier(in: url) == id else { return false }
         return true

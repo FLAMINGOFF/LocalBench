@@ -19,6 +19,8 @@ extension Workspace {
     }
 
     func verifyCertificate(id: String) {
+        guard let url = URL(string: "localbench://certificate/" + id),
+              LocalCertificate.identifier(in: url) == id else { return }
         requestCertificate(["certificate-verify", "--id", id])
     }
 
@@ -26,7 +28,8 @@ extension Workspace {
         let picker = NSOpenPanel()
         picker.allowedContentTypes = [.json]
         picker.allowsMultipleSelection = false
-        guard picker.runModal() == .OK, let url = picker.url else { return }
+        guard picker.runModal() == .OK, let url = picker.url, url.isFileURL,
+              url.pathExtension.lowercased() == "json" else { return }
         requestCertificate(["certificate-verify", url.path])
     }
 
@@ -105,14 +108,14 @@ struct CertificateSheet: View {
                     picker.canChooseDirectories = true
                     picker.canChooseFiles = false
                     picker.canCreateDirectories = true
-                    guard picker.runModal() == .OK, let folder = picker.url else { return }
+                    guard picker.runModal() == .OK, let folder = picker.url, folder.isFileURL else { return }
                     let path = folder.appendingPathComponent("LocalBench-" + String(UUID().uuidString.prefix(8)))
                     app.requestCertificate(["certificate", data.run, "--out", path.path])
                 }
             }
-            if data.source == "local", let file = data.json {
+            if let file = data.localJSON {
                 Button(quickText("在访达中显示", "Show in Finder", "Finder で表示", "Finder에서 보기")) {
-                    NSWorkspace.shared.activateFileViewerSelecting([URL(fileURLWithPath: file)])
+                    NSWorkspace.shared.activateFileViewerSelecting([file])
                 }
             }
             Spacer()
@@ -127,7 +130,7 @@ struct CertificateSheet: View {
         let picker = NSSavePanel()
         picker.allowedContentTypes = [type]
         picker.nameFieldStringValue = "LocalBench-" + String(data.id.prefix(12)) + (type == .pdf ? ".pdf" : ".png")
-        guard picker.runModal() == .OK, let url = picker.url else { return }
+        guard picker.runModal() == .OK, let url = picker.url, url.isFileURL else { return }
         do {
             error = nil
             let card = CertificateCard(data: data)

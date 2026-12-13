@@ -6,7 +6,7 @@ import unittest
 from pathlib import Path
 from unittest.mock import patch
 
-from localbench import advisor, advisor_tuning, cli, doctor_tools
+from localbench import advisor, advisor_tuning, cli, community, doctor_tools
 from tests.test_advisor import measured
 from tests.test_insights import run as hardware_run
 
@@ -187,6 +187,50 @@ class DoctorTests(unittest.TestCase):
         report = measured()
         report["rows"].extend(report["rows"].copy())
         self.assertFalse(advisor.analyze([report])["recommendations"])
+
+    def test_peer_diagnostics_require_distinct_matching_evidence(self):
+        report = hardware_run(1, 20)
+        peers = [community.measurement(hardware_run(i, 40 + i), 0) for i in (2, 3, 4)]
+
+        def check(entries):
+            with (
+                patch.object(advisor, "_history", return_value=[report]),
+                patch(
+                    "localbench.insights._reviewed",
+                    return_value=[{"entry": e} for e in entries],
+                ),
+            ):
+                return self.query("performance-doctor")
+
+        self.assertFalse(check([peers[0]] * 4)["findings"])
+        self.assertFalse(check(peers[:2])["findings"])
+        result = check(peers)
+        self.assertEqual(result["peer_matches"], 1)
+        self.assertEqual(result["findings"][0]["code"], "peers")
+        self.assertEqual(result["findings"][0]["source"], "reviewed")
+
+    def test_power_tuning_requires_full_single_source_coverage(self):
+        from copy import deepcopy
+
+        report = measured()
+        row = deepcopy(report["rows"][0])
+        row["variant"]["batch"] = 2
+        for sample in row["samples"].copy():
+            row["samples"].append(dict(sample, slot=1))
+        row["count"] *= 2
+        row["telemetry"]["joules_per_token"] = 0.25
+        report["rows"].append(row)
+        winner = advisor.analyze([report], goal="efficiency")["recommendations"][0]
+        self.assertEqual((winner["score"], winner["width"]), (4, 2))
+        row["telemetry"]["energy_coverage_pct"] = 98
+        self.assertFalse(
+            advisor.analyze([report], goal="efficiency")["recommendations"]
+        )
+        row["telemetry"]["energy_coverage_pct"] = 100
+        row["telemetry"]["sources"]["power_w"] = "different meter"
+        self.assertFalse(
+            advisor.analyze([report], goal="efficiency")["recommendations"]
+        )
 
     def test_demo_cli_retest_and_four_templates(self):
         request = cli.arguments(

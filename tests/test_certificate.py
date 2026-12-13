@@ -101,6 +101,9 @@ class Certificates(unittest.TestCase):
         fake = report(9)
         fake["hardware"]["power"]["samples"] = 1
         self.assertFalse(self.issue(self.insert(fake))["valid"])
+        estimated = report(10)
+        estimated["hardware"]["power"]["source"] = "estimate"
+        self.assertFalse(self.issue(self.insert(estimated))["valid"])
         self.assertFalse((self.home / "certificates").exists())
 
     def test_percentile_excludes_other_devices_sources_duplicates_and_future(self):

@@ -285,37 +285,47 @@ struct AdvisorPanel: View {
         }
     }
 
+    private func pointView(_ point: AdvisorReport.Point, selected: Int, peak: Double) -> some View {
+        let accent: Color = point.value == selected ? .teal : .secondary
+        return HStack {
+            Text(String(point.value)).frame(width: 60, alignment: .leading)
+            ProgressView(value: point.throughputTps, total: peak).tint(accent)
+            Text(rate(point.throughputTps))
+            Text("P95 \(seconds(point.p95S))")
+        }.monospacedDigit().opacity(point.eligible ? 1.0 : 0.55)
+    }
+
     private func choice(_ row: AdvisorReport.Choice) -> some View {
-        let peak = row.points.map(\.throughputTps).max() ?? 1
+        let peak: Double = row.points.map(\.throughputTps).max() ?? 1
+        let heading: String = "\(advisorName(row.axis)) · \(row.value)"
+        let model: String = "\(row.model) · \(row.backend) · \(row.context) ctx"
+        let fields: [String?] = [row.quantization, row.kv, "batch \(row.batch)", String(row.run.prefix(8))]
+        let caption: String = fields.compactMap { $0 }.joined(separator: " · ")
         return VStack(alignment: .leading, spacing: 6) {
             Divider()
             HStack {
-                Text(advisorName(row.axis) + " · " + String(row.value)).bold()
+                Text(heading).bold()
                 Spacer()
-                Text(row.model + " · " + row.backend + " · " + String(row.context) + " ctx")
+                Text(model)
             }
-            Text([row.quantization, row.kv, "batch \(row.batch)", String(row.run.prefix(8))].compactMap { $0 }.joined(separator: " · "))
-                .font(.caption).foregroundStyle(.secondary)
+            Text(caption).font(.caption).foregroundStyle(.secondary)
             ForEach(row.points) { point in
-                HStack {
-                    Text(String(point.value)).frame(width: 60, alignment: .leading)
-                    ProgressView(value: point.throughputTps, total: peak)
-                        .tint(point.value == row.value ? Color.teal : Color.secondary)
-                    Text(rate(point.throughputTps))
-                    Text("P95 " + seconds(point.p95S))
-                }.monospacedDigit().opacity(point.eligible ? 1 : 0.55)
+                pointView(point, selected: row.value, peak: peak)
             }
         }
     }
 
     private func comparison(_ row: AdvisorReport.Comparison) -> some View {
         let delta = row.metric == "accuracy" ? advisorAmount(row.difference * 100) + " pp" : advisorAmount(row.deltaPct) + "%"
+        let comparisonLine: String = "\(row.metric) · \(advisorAmount(row.before)) → \(advisorAmount(row.after))"
+        let dates: String = "\(row.fromDate.prefix(10)) \(row.fromRun.prefix(8)) → \(row.toDate.prefix(10)) \(row.toRun.prefix(8)) · \(row.context) ctx"
+        let stats: String = "n=\(row.pairs) · ↑\(row.positive) ↓\(row.negative) =\(row.ties) · p=\(advisorAmount(row.p)) · Holm p=\(advisorAmount(row.adjustedP))"
         return VStack(alignment: .leading, spacing: 5) {
             Divider()
             Text([advisorName(row.axis), row.model, row.backend, labTitle(row.suite)].joined(separator: " · ")).bold()
             Text(row.fromVersion + " → " + row.toVersion)
             HStack {
-                Text(row.metric + " · " + advisorAmount(row.before) + " → " + advisorAmount(row.after))
+                Text(comparisonLine)
                 Text(delta).bold()
                 Spacer()
                 if row.regression {
@@ -324,8 +334,8 @@ struct AdvisorPanel: View {
                     Text(adviceText("建议复测", "Retest", "再測定", "재검사")).foregroundStyle(.orange)
                 }
             }.monospacedDigit()
-            Text("\(row.fromDate.prefix(10)) \(row.fromRun.prefix(8)) → \(row.toDate.prefix(10)) \(row.toRun.prefix(8)) · \(row.context) ctx")
-            Text("n=\(row.pairs) · ↑\(row.positive) ↓\(row.negative) =\(row.ties) · p=\(advisorAmount(row.p)) · Holm p=\(advisorAmount(row.adjustedP))")
+            Text(dates)
+            Text(stats)
             if let saved = row.savedGib, saved != 0 {
                 Text(adviceText("节省", "Saved", "節約量", "절감량") + " " + advisorAmount(saved) + " GiB")
             }

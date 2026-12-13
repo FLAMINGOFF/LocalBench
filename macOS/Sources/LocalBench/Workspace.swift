@@ -250,6 +250,11 @@ final class Workspace: NSObject, ObservableObject, NSApplicationDelegate {
             page = .home
             discovered = []
             insights = nil
+            dashboardRecords = []
+            dashboardLatest = nil
+            checkupSelection = nil
+            quickHardware = false
+            certificate = nil
             history = []
             labHistory = []
             labPlan = nil

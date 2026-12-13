@@ -3,11 +3,11 @@
 from __future__ import annotations
 
 import hashlib
+import http.client
 import os
 import shutil
 import stat
 import tempfile
-import urllib.error
 import urllib.request
 from pathlib import Path
 from urllib.parse import urlsplit
@@ -55,7 +55,7 @@ def _download(path):
                         raise ValueError("Reference response exceeds pinned size")
                     stream.write(block)
                     sha.update(block)
-        except (OSError, urllib.error.URLError):
+        except (OSError, http.client.HTTPException):
             raise ValueError("Reference download failed. Check connectivity or supply the local GGUF.") from None
         if total != SIZE or sha.hexdigest() != DIGEST:
             raise ValueError("Reference model failed size or SHA-256 verification")
