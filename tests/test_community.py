@@ -35,6 +35,9 @@ class CommunityTests(unittest.TestCase):
     def setUp(self):
         tmp = tempfile.TemporaryDirectory()
         self.addCleanup(tmp.cleanup)
+        env = patch.dict(community.os.environ, LOCALBENCH_COMMUNITY_TOKEN="", GH_TOKEN="unrelated")
+        env.start()
+        self.addCleanup(env.stop)
         self.home = Path(tmp.name)
         self.file = self.home / "entry.json"
 
@@ -159,3 +162,19 @@ class CommunityTests(unittest.TestCase):
             with self.assertRaises(RuntimeError):
                 community.board(self.home, sync=True)
             self.assertEqual(connection.call_count, before + 1)
+
+    @patch.object(community.http.client, "HTTPSConnection")
+    def test_only_dedicated_sync_token_and_rate_limit(self, connection):
+        response = MagicMock(status=200)
+        response.read.return_value = b"[]"
+        connection.return_value.getresponse.return_value.__enter__.return_value = response
+        with patch.dict(community.os.environ, LOCALBENCH_COMMUNITY_TOKEN="read-only-fixture"):
+            outcome = community.board(self.home, sync=True)
+            headers = connection.return_value.request.call_args.kwargs["headers"]
+            self.assertEqual(headers["Authorization"], "Bearer read-only-fixture")
+            self.assertNotIn("read-only-fixture", json.dumps(outcome))
+            self.assertNotIn("read-only-fixture", (self.home / "community-v1.json").read_text())
+            response.status = 403
+            response.getheader.return_value = "0"
+            with self.assertRaisesRegex(RuntimeError, "读取次数"):
+                community.board(self.home, sync=True)

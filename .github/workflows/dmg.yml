@@ -10,6 +10,7 @@ on:
       - 'pyproject.toml'
 permissions:
   contents: read
+  issues: read
 jobs:
   package:
     runs-on: macos-15
@@ -22,7 +23,18 @@ jobs:
         run: ./macOS/build-dmg.sh
         env:
           LOCALBENCH_TEST_GUI: '1'
-          LOCALBENCH_TEST_COMMUNITY: '1'
+      - name: Read public scores with the packaged CLI
+        env:
+          LOCALBENCH_COMMUNITY_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          volume="$RUNNER_TEMP/board-volume"
+          mkdir -p "$volume" "$RUNNER_TEMP/board-test"
+          hdiutil attach -readonly -nobrowse -mountpoint "$volume" dist/LocalBench-arm64.dmg
+          trap 'hdiutil detach "$volume"' EXIT
+          export LOCALBENCH_HOME="$RUNNER_TEMP/board-test"
+          "$volume/LocalBench.app/Contents/MacOS/localbench" community list --sync --json |
+            jq -e '.synced == true and (.entries | type == "array")'
       - uses: actions/upload-artifact@v4
         with:
           name: LocalBench-arm64

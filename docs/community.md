@@ -31,7 +31,7 @@ localbench community list --sync
 
 Listing and importing work offline. You can also import a JSON array of entries. The importer validates each entry, recomputes ranks, ignores supplied origin labels and counts rejected records. Invalid JSON or an oversized file stops the import. Keep each input and the local cache below 4 MiB.
 
-Only `--sync` reads GitHub. It requests up to five pages of 50 recent open issues from `api.github.com/repos/FLAMINGOFF/LocalBench/issues` using anonymous HTTPS GET requests. Each connection has a six-second timeout. Redirects and responses over 4 MiB are rejected. No local results are sent. A failed refresh preserves the previous cache. A successful refresh replaces the GitHub part, retaining offline imports. Close your issue to remove it from future refreshes. Existing copies and GitHub history may remain.
+Only `--sync` reads GitHub. It requests up to five pages of 50 recent open issues from `api.github.com/repos/FLAMINGOFF/LocalBench/issues` using HTTPS GET requests. These are anonymous by default. If a shared IP hits the anonymous quota, retry later or explicitly set `LOCALBENCH_COMMUNITY_TOKEN` for this command with read-only access to public issues. It is sent only to the fixed GitHub API host and excluded from the cache. Each connection has a six-second timeout. Redirects and responses over 4 MiB are rejected. No local results are sent. A failed refresh preserves the previous cache. A successful refresh replaces the GitHub part, retaining offline imports. Close your issue to remove it from future refreshes. Existing copies and GitHub history may remain.
 
 Each cohort shares a LocalBench version, context, requested input and output lengths, repetitions, warm-ups, concurrency setting and seed. Higher mean generation tokens per second ranks first. Equal rates share a rank. Tokenizers, actual generated lengths and execution paths can differ even inside a cohort. API results with unverified hardware need particular care. Community data lives in `community-v1.json` under `LOCALBENCH_HOME` (default `~/.localbench`). Removing this cache clears both downloaded and imported entries, leaving benchmark history intact.
 
@@ -66,7 +66,7 @@ localbench community list --sync
 
 查看和导入都能离线使用。也可导入成绩组成的 JSON 数组。导入时逐条校验，重新计算排名，忽略外部指定的来源，并统计拒收条数。JSON 格式损坏或文件过大会中止导入。输入文件和本机缓存分别限制为 4 MiB。
 
-只有 `--sync` 会读取 GitHub。程序向 `api.github.com/repos/FLAMINGOFF/LocalBench/issues` 匿名发送 HTTPS GET 请求，最多读取最近五页、每页 50 条开放的 Issue。单次连接超时为 6 秒，拒绝重定向和超过 4 MiB 的响应。同步不会上传本地成绩。失败时保留原缓存，成功时替换 GitHub 部分，离线导入的记录会保留。关闭 Issue 后，新同步的榜单将移除该条目，已有副本和 GitHub 历史仍可能存在。
+只有 `--sync` 会读取 GitHub。程序向 `api.github.com/repos/FLAMINGOFF/LocalBench/issues` 发送 HTTPS GET 请求（默认匿名），最多读取最近五页、每页 50 条开放的 Issue。共享网络触发匿名限额后，可稍后重试，或仅为同步命令设置只读公开 Issue 的 `LOCALBENCH_COMMUNITY_TOKEN`。该值仅发往固定的 GitHub API 主机，不写入缓存。单次连接超时为 6 秒，拒绝重定向和超过 4 MiB 的响应。同步不会上传本地成绩。失败时保留原缓存，成功时替换 GitHub 部分，离线导入的记录会保留。关闭 Issue 后，新同步的榜单将移除该条目，已有副本和 GitHub 历史仍可能存在。
 
 同组成绩使用相同的 LocalBench 版本、上下文、请求输入与输出长度、重复次数、预热次数、并发设置和种子。按平均生成速度从高到低排名，同速并列。即使在同组内，分词器、实际生成长度和执行路径也可能不同。应谨慎解读硬件未核实的 API 成绩。社区缓存为 `LOCALBENCH_HOME` 下的 `community-v1.json`，默认目录为 `~/.localbench`。移除该缓存会清空同步和离线导入的条目，保留本机测试历史。
 

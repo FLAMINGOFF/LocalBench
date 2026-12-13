@@ -204,10 +204,18 @@ def _page(number):
     try:
         path = (f"/repos/{_REPO}/issues?state=open&sort=created&direction=desc"
                 f"&per_page={_PAGE_SIZE}&page={number}")
-        conn.request("GET", path, headers={"User-Agent": "LocalBench",
-                                         "Accept": "application/vnd.github+json"})
+        headers = {"User-Agent": "LocalBench", "Accept": "application/vnd.github+json"}
+        # Do not borrow GH_TOKEN, Git credentials or model API keys.
+        token = os.environ.get("LOCALBENCH_COMMUNITY_TOKEN")
+        if token:
+            if not re.fullmatch(r"[!-~]{1,8192}", token):
+                raise RuntimeError("社区只读凭据格式无效")
+            headers["Authorization"] = "Bearer " + token
+        conn.request("GET", path, headers=headers)
         with conn.getresponse() as response:
             if response.status != 200:
+                if response.status == 429 or (response.status == 403 and response.getheader("X-RateLimit-Remaining") == "0"):
+                    raise RuntimeError("GitHub 读取次数已达上限，请稍后重试。本地榜单已保留。")
                 raise RuntimeError(f"GitHub 社区请求失败，HTTP {response.status}")
             data = response.read(_LIMIT + 1)
             if len(data) > _LIMIT:
