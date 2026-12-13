@@ -1,0 +1,69 @@
+"""Smoke-test the relocated app using its own Python and a clean home."""
+
+from importlib import metadata
+import json
+import os
+from pathlib import Path
+import plistlib
+import subprocess
+import sys
+import time
+
+import localbench
+import numpy
+import psutil
+import sentencepiece
+import tokenizers
+
+
+def verify():
+    contents = Path(sys.argv[1]) / "Contents"
+    manifest = plistlib.loads((contents / "Info.plist").read_bytes())
+    gui = contents / "MacOS" / manifest["CFBundleExecutable"]
+    cli = contents / "MacOS/localbench"
+    runtime = contents / "Resources/runtime"
+    assert gui.is_file() and not gui.samefile(cli)
+    assert Path(sys.executable).is_relative_to(runtime)
+    assert sys.flags.isolated and sys.dont_write_bytecode
+    for module in (localbench, numpy, psutil, sentencepiece, tokenizers):
+        assert Path(module.__file__).is_relative_to(runtime)
+    doctor = json.loads(Path(sys.argv[2]).read_text())
+    assert doctor["version"] == manifest["CFBundleShortVersionString"] == localbench.__version__
+    assert doctor["mlx_lm"] == metadata.version("mlx") == metadata.version("mlx-metal") == "0.32.2"
+    mlx = runtime / "lib/python3.12/site-packages/mlx/lib"
+    assert (mlx / "libmlx.dylib").is_file() and (mlx / "mlx.metallib").is_file()
+    if doctor["metal"]:
+        import mlx.core as mx
+        from mlx_lm import load, stream_generate
+        assert callable(load) and callable(stream_generate)
+        assert mx.sum(mx.array([1, 2])).item() == 3
+        print("MLX Metal smoke test passed")
+    else:
+        print("No Metal device. Verified MLX files and versions, skipped GPU execution.")
+
+    # A fresh app launches doctor and then asks the CLI for its SQLite history.
+    # CI runs as a disposable user. Don't open a window on a developer's Mac.
+    if os.environ.get("LOCALBENCH_TEST_GUI") == "1":
+        state = Path.home() / "gui-state"
+        env = dict(os.environ, LOCALBENCH_HOME=str(state), PYTHONHOME="/invalid")
+        with subprocess.Popen([gui], cwd=Path.home(), env=env) as app:
+            try:
+                for _ in range(300):
+                    if app.poll() is not None:
+                        raise RuntimeError(f"Unexpected application exit {app.returncode}")
+                    if (state / "history.sqlite3").is_file():
+                        print("The installed SwiftUI app started its bundled CLI.")
+                        break
+                    time.sleep(.1)
+                else:
+                    raise RuntimeError("App did not initialize history within 30 seconds")
+            finally:
+                app.terminate()
+                try:
+                    app.wait(timeout=10)
+                except subprocess.TimeoutExpired:
+                    app.kill()
+
+
+if __name__ == "__main__":
+    verify()

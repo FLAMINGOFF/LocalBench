@@ -71,6 +71,19 @@ class TestLocalMLX(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "张量数据不完整"):
             adapters.inspect_model(str(self.root))
 
+    def test_worker_uses_isolated_read_only_interpreter(self):
+        config = adapters.inspect_model(str(self.root))
+        adapter = adapters.open_backend(dict(config, errors=[]), self.fail)
+        self.addCleanup(adapter.close)
+        with (patch.object(adapter, "launch") as launch,
+              patch.object(adapter, "_read", return_value={"type": "ready"})):
+            adapter.start()
+        argv, env = launch.call_args.args
+        self.assertEqual(argv[:4], [sys.executable, "-I", "-B", "-u"])
+        self.assertEqual(Path(argv[4]).name, "worker.py")
+        self.assertEqual(env["HF_HUB_OFFLINE"], "1")
+        self.assertEqual(env["HF_HOME"], str(Path(adapter.directory.name) / "hf"))
+
     def test_t08_worker_stream(self):
         tokenizer = SimpleNamespace(
             has_thinking=True, has_chat_template=True,
@@ -157,6 +170,9 @@ class API(BaseHTTPRequestHandler):
         global resident
         data = json.loads(self.rfile.read(int(self.headers.get("Content-Length", 0))) or b"{}")
         kind = self.path.split("/")[-1]
+        if kind == "status" and OFFLINE is None:
+            self.send_error(404)
+            return
         body = dict(status={"cloud":{"disabled":OFFLINE}}, version={"version":"0.40.0"},
                     tags={"models":[{"name":"test:latest","digest":key}]},
                     show={"manifests":[{"digest":key,"selected":True,"runner":"ggml"}],
@@ -231,6 +247,20 @@ class TestLocalOllama(unittest.TestCase):
         self.install(False)
         with self.assertRaisesRegex(RuntimeError, "离线"):
             adapters.inspect_model("test")
+
+    def test_t03_old_ollama_does_not_hide_mlx(self):
+        self.install(None)
+        local = {"backend": "mlx", "name": "/local/model"}
+        with patch.object(adapters, "discover_mlx", return_value=[local]):
+            self.assertEqual(adapters.discover(), [local])
+        with self.assertRaisesRegex(ollama.UnsupportedService, "status HTTP 404"):
+            adapters.inspect_model("test")
+
+    def test_discovery_still_surfaces_release_failure(self):
+        with (patch.object(ollama.Ollama, "boot", side_effect=ollama.UnsupportedService),
+              patch.object(ollama.Ollama, "close", return_value=False)):
+            with self.assertRaisesRegex(RuntimeError, "释放失败"):
+                adapters.discover()
 
     def test_t03_parent_and_selected_manifest_are_distinct(self):
         root = self.binary.parent
@@ -320,6 +350,8 @@ class TestLocalOllama(unittest.TestCase):
         adapter = adapters.Ollama({"backend": "ollama"}, lambda record: None)
         try:
             adapter.boot()
+            mode = "-I" if sys.flags.isolated else "-P"
+            self.assertEqual(adapter.guard.args[:3], [sys.executable, mode, "-B"])
             folder = Path(adapter.directory.name)
             adapter.guard.stdin.close()
             adapter.proc.wait(timeout=5)

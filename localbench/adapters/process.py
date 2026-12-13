@@ -92,8 +92,11 @@ class Managed:
         # macOS has no parent-death signal. A private pipe gets EOF even on
         # SIGKILL, including during the metadata-only Ollama probes.
         folder = Path(self.directory.name)
+        # Keep the bundled interpreter isolated. A developer's CLI may rely
+        # on psutil from the user site. Neither child should write into the app.
+        isolation = "-I" if sys.flags.isolated else "-P"
         self.guard = subprocess.Popen(
-            [sys.executable, "-P", __file__], stdin=subprocess.PIPE,
+            [sys.executable, isolation, "-B", __file__], stdin=subprocess.PIPE,
             stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
             start_new_session=True, env={"TMPDIR": tempfile.gettempdir()},
         )

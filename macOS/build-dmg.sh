@@ -1,0 +1,78 @@
+#!/bin/bash
+# Build, mount and test a relocatable, offline Apple Silicon distribution.
+set -euo pipefail
+cd "$(dirname "$0")"
+[[ $(uname -sm) == "Darwin arm64" ]] || { echo "Requires an Apple Silicon Mac." >&2; exit 1; }
+command -v zstd >/dev/null || { echo "Install zstd to extract CPython." >&2; exit 1; }
+work=$(mktemp -d "${TMPDIR:-/tmp}/LocalBench.XXXXXXXX")
+stage="$work/stage"
+app="$stage/LocalBench.app"
+resources="$app/Contents/Resources"
+runtime="$resources/runtime"
+python="$runtime/bin/python3.12"
+name=LocalBench-arm64.dmg
+mount="$work/volume"
+cleanup() {
+    if [[ -d "$mount/LocalBench.app" ]]; then
+        hdiutil detach "$mount" || return
+    fi
+    rm -rf "$work"
+}
+trap cleanup EXIT
+mkdir -p "$stage" "$mount" ../dist
+./build-app.sh "$app" 15.0
+xcrun clang -arch arm64 -mmacosx-version-min=15.0 -Os -Wall -Werror Packaging/launcher.c \
+    -o "$app/Contents/MacOS/localbench"
+
+echo "Fetching the pinned CPython runtime and its third-party notices"
+archive=cpython-3.12.16%2B20261211-aarch64-apple-darwin-pgo%2Blto-full.tar.zst
+sha=f73a5f7fa8539ea11608d28a237081790b43395b6a74b4f293f4fcd9b69a9de7
+curl --fail --silent --show-error --location --retry 3 \
+    "https://github.com/astral-sh/python-build-standalone/releases/download/20261211/$archive" \
+    -o "$work/python.tar.zst"
+(cd "$work" && echo "$sha  python.tar.zst" | shasum -a 256 -c -)
+zstd -dc "$work/python.tar.zst" | tar -xf - -C "$work" python/install python/licenses python/PYTHON.json
+mv "$work/python/install" "$runtime"
+mv "$work/python/licenses" "$work/python/PYTHON.json" "$resources/"
+
+# Resolve for macOS 15 even on newer builders. Use wheels only and validate
+# every hash before loading the packages into the application.
+"$python" -I -B -m pip --isolated --disable-pip-version-check install \
+    --target "$work/packages" --platform macosx_15_0_arm64 --only-binary=:all: \
+    --require-hashes --no-compile -r Packaging/runtime.lock
+mv "$work/packages/bin" "$work/scripts"
+mv "$work/packages/"* "$runtime/lib/python3.12/site-packages/"
+"$python" -I -B -m pip --isolated --disable-pip-version-check check
+"$python" -I -B Packaging/runtime.py "$app"
+codesign --force --timestamp=none --sign - "$app/Contents/MacOS/localbench"
+codesign --force --timestamp=none --sign - "$app"
+codesign --verify --deep --strict --verbose "$app"
+
+ln -s /Applications "$stage/Applications"
+hdiutil create -volname LocalBench -format UDZO -fs HFS+ -srcfolder "$stage" "$work/$name"
+hdiutil verify "$work/$name"
+hdiutil attach -readonly -nobrowse -mountpoint "$mount" "$work/$name"
+[[ $(readlink "$mount/Applications") == /Applications ]]
+installed="$work/安装测试 Applications/LocalBench.app"
+ditto "$mount/LocalBench.app" "$installed"
+hdiutil detach "$mount"
+
+echo "Checking the installed copy with isolated user data"
+cli="$installed/Contents/MacOS/localbench"
+codesign --verify --deep --strict --verbose "$installed"
+ln -s "$cli" "$work/localbench"
+mkdir "$work/home"
+(
+    cd "$work/home"
+    env -i HOME="$PWD" PATH=/usr/bin:/bin PYTHONHOME=/invalid PYTHONPATH=/invalid \
+        "$work/localbench" doctor --json | tee "$work/doctor.json"
+)
+env -i HOME="$work/home" PATH=/usr/bin:/bin HF_HUB_OFFLINE=1 LOCALBENCH_TEST_GUI="${LOCALBENCH_TEST_GUI:-0}" \
+    "$installed/Contents/Resources/runtime/bin/python3.12" -I -B \
+    Packaging/verify.py "$installed" "$work/doctor.json"
+LOCALBENCH_CLI="$cli" LOCALBENCH_HOME="$work/state" PYTHONHOME=/invalid PYTHONPATH=/invalid \
+    swift test
+codesign --verify --deep --strict --verbose "$installed"
+(cd "$work" && shasum -a 256 "$name" > "$name.sha256")
+mv "$work/$name" "$work/$name.sha256" ../dist/
+echo "Verified dist/$name"

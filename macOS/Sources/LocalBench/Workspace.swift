@@ -64,7 +64,19 @@ final class Workspace: NSObject, ObservableObject, NSApplicationDelegate {
     private var quitting = false
     private var planFile: URL?
 
-    @Published var executable = UserDefaults.standard.string(forKey: "cliPath") ?? CLI.defaultPath
+    @Published private(set) var selection = CLISelection.resolve(
+        selectedPath: UserDefaults.standard.string(forKey: "cliPath")
+    )
+    var executable: String { selection.path }
+    var cliLabel: String {
+        switch selection.source {
+        case .bundled: return "使用内置命令行"
+        case .selected: return "使用自选命令行"
+        case .searchPath: return "使用系统命令行"
+        case .missing: return "选择命令行"
+        }
+    }
+
     @Published var device: Device?
     @Published var models: [Model] = []
     @Published var history: [HistoryItem] = []
@@ -114,24 +126,59 @@ final class Workspace: NSObject, ObservableObject, NSApplicationDelegate {
                 busy = false
                 if quitting { NSApp.reply(toApplicationShouldTerminate: true) }
             }
-            do { try await body() }
-            catch { notice = error.localizedDescription }
+            do {
+                // Finder can launch from a read-only disk image. Leave external CLIs' cwd intact.
+                if selection.source == .bundled {
+                    cli.workingDirectory = try folder()
+                } else {
+                    cli.workingDirectory = nil
+                }
+                try await body()
+            } catch { notice = error.localizedDescription }
         }
     }
 
-    private func folder(_ name: String) throws -> URL {
+    private func folder(_ name: String? = nil) throws -> URL {
         let manager = FileManager.default
-        let url = try manager.url(for: .applicationSupportDirectory, in: .userDomainMask,
+        var url = try manager.url(for: .applicationSupportDirectory, in: .userDomainMask,
                                   appropriateFor: nil, create: true)
-            .appendingPathComponent("LocalBench").appendingPathComponent(name)
+            .appendingPathComponent("LocalBench", isDirectory: true)
+        if let name { url.appendPathComponent(name, isDirectory: true) }
         try manager.createDirectory(at: url, withIntermediateDirectories: true,
                                     attributes: [.posixPermissions: 0o700])
         return url
     }
 
+    private func applySelection(_ resolved: CLISelection) {
+        if resolved.source != .selected {
+            UserDefaults.standard.removeObject(forKey: "cliPath")
+        }
+        if selection != resolved {
+            selection = resolved
+            invalidate()
+            page = .plan
+            history = []
+            device = nil
+            models = []
+        }
+    }
+
     func refresh() {
+        guard !busy else { return }
+        let saved = UserDefaults.standard.string(forKey: "cliPath")
+        applySelection(CLISelection.resolve(selectedPath: saved))
         perform { [self] in
-            device = try await cli.query(Device.self, at: executable, args: ["doctor"])
+            do {
+                device = try await cli.query(Device.self, at: executable, args: ["doctor"])
+            } catch {
+                // An override can still be executable after its runtime has been removed.
+                let fallback = CLISelection.resolve()
+                guard selection.source == .selected, fallback.source == .bundled else { throw error }
+                applySelection(fallback)
+                cli.workingDirectory = try folder()
+                device = try await cli.query(Device.self, at: executable, args: ["doctor"])
+                notice = "自选命令行无法启动或输出不兼容，已恢复内置命令行。"
+            }
             try await readHistory()
             models = try await cli.query([Model].self, at: executable, args: ["models", "list"])
         }
@@ -145,13 +192,17 @@ final class Workspace: NSObject, ObservableObject, NSApplicationDelegate {
         let panel = NSOpenPanel()
         panel.message = "选择 localbench 命令行程序。按 ⌘⇧G 可输入完整路径。"
         guard panel.runModal() == .OK, let url = panel.url else { return }
-        executable = url.path
-        UserDefaults.standard.set(executable, forKey: "cliPath")
-        invalidate()
-        page = .plan
-        history = []
-        device = nil
-        models = []
+        let resolved = CLISelection.resolve(selectedPath: url.path)
+        guard resolved.path == url.path, resolved.source != .missing else {
+            notice = "选择的文件不可执行。请指定有效的 localbench 程序。"
+            return
+        }
+        UserDefaults.standard.set(url.path, forKey: "cliPath")
+        refresh()
+    }
+
+    func restoreDefaultCLI() {
+        UserDefaults.standard.removeObject(forKey: "cliPath")
         refresh()
     }
 

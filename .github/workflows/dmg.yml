@@ -1,0 +1,31 @@
+name: Build and test macOS DMG
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+    paths:
+      - '.github/workflows/dmg.yml'
+      - 'macOS/**'
+      - 'localbench/**'
+      - 'pyproject.toml'
+permissions:
+  contents: read
+jobs:
+  package:
+    runs-on: macos-15
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Build disk image and verify installation
+        run: ./macOS/build-dmg.sh
+        env:
+          LOCALBENCH_TEST_GUI: '1'
+      - uses: actions/upload-artifact@v4
+        with:
+          name: LocalBench-arm64
+          path: dist/LocalBench-arm64.dmg*
+          if-no-files-found: error
+          compression-level: 0
+          retention-days: 14

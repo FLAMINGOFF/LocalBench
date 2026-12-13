@@ -1,0 +1,106 @@
+<svg xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink"
+     width="1024" height="1024" viewBox="0 0 1024 1024">
+  <title>LocalBench</title>
+  <desc>Three illuminated teal columns above a mint workbench.</desc>
+  <defs>
+    <path id="tile" d="M377 100H647C749 100 798 108 844 140Q866 156 884 180
+      C916 226 924 275 924 377V647C924 749 916 798 884 844Q866 868 844 884
+      C798 916 749 924 647 924H377C275 924 226 916 180 884Q158 868 140 844
+      C108 798 100 749 100 647V377C100 275 108 226 140 180Q158 156 180 140
+      C226 108 275 100 377 100Z"/>
+    <clipPath id="bounds"><use xlink:href="#tile"/></clipPath>
+    <linearGradient id="body" x1=".18" y1=".01" x2=".75" y2="1">
+      <stop stop-color="#0a6066"/><stop offset=".48" stop-color="#07363f"/>
+      <stop offset="1" stop-color="#041824"/>
+    </linearGradient>
+    <radialGradient id="sky" cx=".2" cy="0" r=".85">
+      <stop stop-color="#79f9eb" stop-opacity=".34"/>
+      <stop offset=".56" stop-color="#34d8db" stop-opacity=".04"/>
+      <stop offset="1" stop-color="#22c9c2" stop-opacity="0"/>
+    </radialGradient>
+    <radialGradient id="aura" cx=".84" cy=".67" r=".64">
+      <stop stop-color="#00adac" stop-opacity=".36"/>
+      <stop offset="1" stop-color="#009d93" stop-opacity="0"/>
+    </radialGradient>
+    <linearGradient id="rim" x2=".13" y2="1">
+      <stop stop-color="#c7fff6" stop-opacity=".8"/>
+      <stop offset=".35" stop-color="#aaffe9" stop-opacity=".15"/>
+      <stop offset=".85" stop-color="#258d8e" stop-opacity=".05"/>
+      <stop offset="1" stop-color="#67f6ff" stop-opacity=".35"/>
+    </linearGradient>
+    <linearGradient id="glass" x1=".35" y1="0" x2=".58" y2="1">
+      <stop stop-color="#fff" stop-opacity=".82"/>
+      <stop offset=".22" stop-color="#fff" stop-opacity=".23"/>
+      <stop offset="1" stop-color="#fff" stop-opacity=".04"/>
+    </linearGradient>
+    <linearGradient id="edge" x2="1" y2="0">
+      <stop stop-color="#fff" stop-opacity=".32"/>
+      <stop offset=".16" stop-color="#fff" stop-opacity=".07"/>
+      <stop offset=".78" stop-color="#fff" stop-opacity="0"/>
+      <stop offset="1" stop-color="#003d55" stop-opacity=".11"/>
+    </linearGradient>
+    <linearGradient id="one" x1=".12" y1="0" x2=".84" y2="1">
+      <stop stop-color="#67f3fa"/><stop offset=".49" stop-color="#19d7df"/>
+      <stop offset="1" stop-color="#02abbf"/>
+    </linearGradient>
+    <linearGradient id="two" x1=".12" y1="0" x2=".78" y2="1">
+      <stop stop-color="#95ffe4"/><stop offset=".5" stop-color="#37edc5"/>
+      <stop offset="1" stop-color="#02bcaf"/>
+    </linearGradient>
+    <linearGradient id="three" x1=".12" y1="0" x2=".64" y2="1">
+      <stop stop-color="#edffdc"/><stop offset=".45" stop-color="#a5ffce"/>
+      <stop offset="1" stop-color="#39e5ac"/>
+    </linearGradient>
+    <linearGradient id="porcelain" x2=".02" y2="1">
+      <stop stop-color="#fcfff9"/><stop offset=".44" stop-color="#dcfff6"/>
+      <stop offset="1" stop-color="#91e6d7"/>
+    </linearGradient>
+    <filter id="drop" x="-.4" y="-.4" width="1.8" height="1.8" color-interpolation-filters="sRGB">
+      <feGaussianBlur stdDeviation="22"/>
+    </filter>
+    <filter id="shade" x="-.3" y="-.3" width="1.6" height="1.6" color-interpolation-filters="sRGB">
+      <feGaussianBlur stdDeviation="9"/>
+    </filter>
+    <rect id="short" x="282" y="453" width="118" height="161" rx="34"/>
+    <rect id="middle" x="453" y="346" width="118" height="268" rx="34"/>
+    <rect id="tall" x="624" y="239" width="118" height="375" rx="34"/>
+    <path id="bench" d="M266 664H758C782 664 794 677 794 696S782 728 759 728H741V758
+      C741 780 729 791 710 791S679 780 679 758V728H345V758
+      C345 780 333 791 314 791S283 780 283 758V728H265
+      C242 728 230 715 230 696S242 664 266 664Z"/>
+    <g id="mark">
+      <use xlink:href="#short"/><use xlink:href="#middle"/>
+      <use xlink:href="#tall"/><use xlink:href="#bench"/>
+    </g>
+  </defs>
+
+  <!-- Continuous corners, with the transparent inset used by macOS app icons. -->
+  <use xlink:href="#tile" fill="#000b12" opacity=".31" filter="url(#drop)" transform="translate(0 20)"/>
+  <use xlink:href="#tile" fill="#000b12" opacity=".26" filter="url(#shade)" transform="translate(0 6)"/>
+  <g clip-path="url(#bounds)">
+    <use xlink:href="#tile" fill="url(#body)"/>
+    <use xlink:href="#tile" fill="url(#sky)"/>
+    <use xlink:href="#tile" fill="url(#aura)"/>
+    <use xlink:href="#tile" fill="none" stroke="#001922" stroke-width="28" opacity=".28"
+         transform="translate(0 -11)" filter="url(#shade)"/>
+    <use xlink:href="#tile" fill="none" stroke="url(#rim)" stroke-width="9"/>
+  </g>
+
+  <!-- A single raised instrument, lit from the upper left. -->
+  <g transform="translate(0 -8)">
+    <use xlink:href="#mark" fill="#00101c" opacity=".64" filter="url(#drop)" transform="translate(4 29)"/>
+    <use xlink:href="#mark" fill="#00121f" opacity=".53" filter="url(#shade)" transform="translate(1 14)"/>
+    <use xlink:href="#mark" fill="#007f82" transform="translate(0 8)"/>
+    <use xlink:href="#short" fill="url(#one)"/>
+    <use xlink:href="#middle" fill="url(#two)"/>
+    <use xlink:href="#tall" fill="url(#three)"/>
+    <use xlink:href="#bench" fill="url(#porcelain)"/>
+    <use xlink:href="#short" fill="url(#edge)"/>
+    <use xlink:href="#middle" fill="url(#edge)"/>
+    <use xlink:href="#tall" fill="url(#edge)"/>
+    <g fill="none" stroke="url(#glass)" stroke-width="4">
+      <use xlink:href="#short"/><use xlink:href="#middle"/>
+      <use xlink:href="#tall"/><use xlink:href="#bench"/>
+    </g>
+  </g>
+</svg>

@@ -20,6 +20,10 @@ LOCAL = "127.0.0.1"
 STARTUP_TIMEOUT = 30
 
 
+class UnsupportedService(RuntimeError):
+    """The installed Ollama cannot establish required offline capabilities."""
+
+
 def check_tag(name):
     if (not re.fullmatch(r"[\w.-]+(?:/[\w.-]+){0,2}(?::[\w.-]+)?", name)
             or re.search(r"(^|[-:/])cloud($|[-:/])", name, re.I)
@@ -184,6 +188,8 @@ class Ollama(Managed):
                                headers={"Content-Type": "application/json"})
             with connection.getresponse() as response:
                 if response.status != 200:
+                    if path in ("status", "version"):
+                        raise UnsupportedService(f"Ollama 无法核实离线能力 · {path} HTTP {response.status}")
                     raise RuntimeError(f"Ollama {path} 返回 HTTP {response.status}")
                 yield response
         finally:
@@ -229,9 +235,12 @@ class Ollama(Managed):
                 raise RuntimeError(f"专用 Ollama 提前退出 · {self.proc.returncode}")
             if time.monotonic() >= until:
                 raise RuntimeError(f"无法确认专用 Ollama 回环监听 · 离线日志已核实={self.offline}")
-        if not self.offline or self._api("status").get("cloud", {}).get("disabled") is not True:
-            raise RuntimeError("无法确认 Ollama 已离线")
-        self.version = self._api("version")["version"]
+        cloud = self._api("status").get("cloud") if self.offline else None
+        if not isinstance(cloud, dict) or cloud.get("disabled") is not True:
+            raise UnsupportedService("无法确认 Ollama 已离线")
+        self.version = self._api("version").get("version")
+        if not isinstance(self.version, str) or not self.version:
+            raise UnsupportedService("无法确认 Ollama 版本")
         match = re.match(r"^(\d+)\.(\d+)\.(\d+)", self.version)
         self.no_truncation = bool(match and tuple(map(int, match.groups())) >= (0, 40, 0))
 

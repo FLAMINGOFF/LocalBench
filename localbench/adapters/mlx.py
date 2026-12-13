@@ -234,7 +234,7 @@ class MLX(Managed):
         self.stream = self.conn.makefile("rb")
         with child:
             self.launch(
-                [sys.executable, "-I", "-u", str(Path(__file__).with_name("worker.py")),
+                [sys.executable, "-I", "-B", "-u", str(Path(__file__).with_name("worker.py")),
                  str(child.fileno()), str(target)],
                 dict(HF_HUB_OFFLINE="1", TRANSFORMERS_OFFLINE="1",
                      HF_HUB_DISABLE_TELEMETRY="1", TOKENIZERS_PARALLELISM="false",

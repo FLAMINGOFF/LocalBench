@@ -72,9 +72,14 @@ struct Dashboard: View {
                 .listStyle(.sidebar)
                 Divider()
                 HStack {
-                    Button { app.chooseExecutable() } label: {
-                        Label("命令行路径", systemImage: "terminal")
-                    }.help(app.executable)
+                    Menu {
+                        Button("选择命令行程序…") { app.chooseExecutable() }
+                        if app.selection.source == .selected {
+                            Button("恢复默认命令行") { app.restoreDefaultCLI() }
+                        }
+                    } label: {
+                        Label(app.cliLabel, systemImage: "terminal")
+                    }.help(app.executable).fixedSize()
                     Spacer()
                     Button { app.refresh() } label: {
                         Label("刷新", systemImage: "arrow.clockwise").labelStyle(.iconOnly)

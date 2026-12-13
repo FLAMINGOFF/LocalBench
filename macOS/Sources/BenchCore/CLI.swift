@@ -17,15 +17,9 @@ public final class CLI {
 
     public init() {}
 
-    public static var defaultPath: String {
-        let home = FileManager.default.homeDirectoryForCurrentUser.path
-        let standard = ["\(home)/.local/bin", "/opt/homebrew/bin", "/usr/local/bin"]
-        let search = (ProcessInfo.processInfo.environment["PATH"] ?? "").components(separatedBy: ":")
-        return (search + standard).filter { $0.hasPrefix("/") }
-            .map { "\($0)/localbench" }
-            .first { FileManager.default.isExecutableFile(atPath: $0) }
-            ?? "\(home)/.local/bin/localbench"
-    }
+    public static var defaultPath: String { CLISelection.resolve().path }
+
+    public var workingDirectory: URL?
 
     public func signal(stop: Bool) {
         guard let child, child.isRunning else { return }
@@ -51,6 +45,7 @@ public final class CLI {
         let output = Pipe()
         let errors = Pipe()
         process.executableURL = URL(fileURLWithPath: path)
+        if let workingDirectory { process.currentDirectoryURL = workingDirectory }
         process.arguments = args + ["--json"]
         // Finder launches with a much smaller PATH than a login shell.
         var environment = ProcessInfo.processInfo.environment

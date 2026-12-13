@@ -1,56 +1,74 @@
+<img src="macOS/Resources/LocalBench.png" alt="" width="88" height="88" align="right">
+
 # LocalBench
 
-在 Apple Silicon 上对比本地 MLX-LM 和 Ollama 模型。先预检可用内存，再跑同题测试。报告分别给出等待时间、正确率、长文检索、稳定性和单位时间完成量。
+[English](#english) · [简体中文](#简体中文) · [macOS app guide / 客户端指南](macOS/README.md)
 
-[设计文档](LocalBench_Design_v0.2_zh-CN.md) · [SwiftUI 客户端](macOS/README.md) · [容量预检](docs/capacity.md) · [验收记录](docs/validation.md) · [离线双列报告](examples/studio.html)
+**[Download for Apple Silicon / 下载 macOS 安装包](https://github.com/FLAMINGOFF/LocalBench/releases/latest/download/LocalBench-arm64.dmg)** · [SHA-256](https://github.com/FLAMINGOFF/LocalBench/releases/latest/download/LocalBench-arm64.dmg.sha256) · [Releases / 历史版本](https://github.com/FLAMINGOFF/LocalBench/releases)
 
-**当前为 0.2.0 开发版。** 仓库内的演示数据来自虚拟时钟。M5 Ultra 512 GB 的承载能力、实机速度及安全阈值仍需目标机验收。程序不会自动下载模型、拉取 Docker 镜像或修改系统限制。
+## English
 
-## 先跑一次完整演示
+LocalBench checks whether a local model fits in memory, then compares one or two MLX-LM or Ollama configurations on the same tasks. The report separates response time, accuracy, retrieval, stability and work completed in a fixed window.
 
-需要 Python 3.11 或更新版本。macOS 和 Linux 均可回放。下列命令在仓库根目录执行，安装时仅需 Python 包依赖。
+### Install v0.2.1
+
+**Apple Silicon · macOS 15 or later.** Download the DMG and its SHA-256 file above. The app includes the SwiftUI interface, command-line tool, CPython, psutil, MLX-LM 0.32.2 and its MLX dependencies. No Python setup is required.
+
+1. Check the download in Terminal with `shasum -a 256 ~/Downloads/LocalBench-arm64.dmg`. Compare all 64 characters with the checksum in the `.sha256` file from the same release. Stop if they differ.
+2. Open the DMG and drag **LocalBench.app** into **Applications**. Eject the disk image, then open LocalBench from Applications.
+3. This build is ad hoc signed and has not been notarized by Apple. If Gatekeeper blocks it because the developer cannot be verified, use **System Settings → Privacy & Security → Open Anyway** only after verifying the checksum and trusting the source. The checksum confirms file integrity. Verify the release source separately.
+
+Model weights, Ollama and Docker are separate. You can run the demo without any of them. LocalBench does not fetch missing weights, pull container images or change system limits.
+
+### Try a benchmark
+
+In the app, click **载入合成示例** (Load demo), **生成预检清单** (Preflight), then **立即开始** (Start). Open a result from history to compare individual answers or export an offline report. The app and reports currently use Chinese labels.
+
+For Terminal, this optional alias points to the bundled CLI for the current shell session. Source installs already provide `localbench` in the activated environment.
 
 ```sh
-python3 -m venv .venv
-source .venv/bin/activate
-python -m pip install .
+alias localbench='/Applications/LocalBench.app/Contents/MacOS/localbench'
 localbench doctor
 localbench plan --a demo:a --b demo:b --preset studio --python \
   --mode quantization --seed 42 --out plan.json
 localbench run plan.json
-run_id=$(localbench history --json | python -c 'import json,sys; print(json.load(sys.stdin)[0]["run"])')
-localbench report "$run_id" --formats html,json --out reports
+localbench history
 ```
 
-打开 `reports/` 内的 HTML 即可展开查看每题证据。演示中的 Python 题回放既定判定，不启动 Docker。两套配置各做 73 次固定请求，再各跑 30 分钟虚拟持续测试。示例中的 A 答对 44/45，B 答对 30/30，二者均稳定，窗口内分别完成 45 和 30 次。可用 `python -m scripts.replay --check` 核对仓库内的示例。
+Replace `RUN_ID` with the ID shown by `history`. Open the HTML file in `reports/` to inspect the evidence behind each result.
 
-在有 Swift 5.9 及以上工具链的 macOS 13+ 上，可从已激活的虚拟环境执行 `swift run --package-path macOS LocalBench`。也可用 `./macOS/build-app.sh` 构建本机应用。客户端通过同一 CLI 获取预检结果、进度和报告。
+```sh
+localbench report RUN_ID --formats html,json --out reports
+```
 
-## 使用真实模型
+The [sample report](examples/studio.html) uses a virtual clock and simulated Python grading. Each configuration runs 73 fixed requests plus a simulated 30-minute test. A answers 44 of 45 correctly and B answers 30 of 30 correctly. Both pass the stability check. These results show how to read the report. Capacity, speed and safety thresholds on the M5 Ultra 512 GB target still need hardware validation.
 
-- **MLX-LM** 在 Apple Silicon 上安装可选依赖 `python -m pip install '.[mlx]'`。用已有模型的绝对目录，目录内需有配置、分词器和完整 safetensors 分片。程序逐个校验选中分片，超大模型的摘要计算可能耗时较长。可用 `LOCALBENCH_MLX_PATH` 指定额外搜索目录，多个路径以冒号分隔。
-- **Ollama** 需要本机已有 `ollama` 程序和本地模型。先核实启动日志和 `/api/status` 的离线状态，再访问本轮独立的回环服务。使用默认模型目录或 `OLLAMA_MODELS`。不连接共享实例，不接受云标签、代理或外部地址。缺乏模板分词和完整输入证据时，检索保持未验证，不能据此升档。
-- 所有实测串行执行。规划时可能启动仅查询元数据的本地 Ollama 服务，只有运行命令会发起推理。MLX 使用受管离线子进程，拒绝仓库自定义代码。
+### Use local models
+
+- **MLX-LM** accepts an absolute path to an existing model folder containing its configuration, tokenizer and complete safetensors shards. Hashing large shards can take time. Add search folders with `LOCALBENCH_MLX_PATH`, separated by colons. The managed worker runs offline and rejects models requiring custom repository code.
+- **Ollama** requires a local `ollama` executable and an installed model tag. LocalBench uses the default model store or `OLLAMA_MODELS`. It starts a private loopback service, checks startup logs and `/api/status` for offline operation and rejects cloud tags, proxies and external endpoints. Missing tokenization or truncation evidence leaves a retrieval tier unverified.
+
+Replace the example tag and path with models already on your Mac. Omit `--b` to check a single model against your targets.
 
 ```sh
 localbench models list
-# 将下面的标签和目录替换为本机实际存在的模型
 localbench plan --a local-4bit --b /absolute/path/to/mlx --preset standard \
   --max-ttft 1 --min-zh 18 --out compare.json
-localbench run compare.json --calibrate
 ```
 
-先复核每个档位的风险和缺项。默认使用目标机策略，预留 32 GiB，预警线为 16 GiB，紧急线为 8 GiB。可在计划中显式指定 `--reserve-gib`、`--warning-gib`、`--emergency-gib` 和 `--swap-growth-gib`。默认策略可能阻止在小内存设备上运行。**容量预检不能保证安全**，不要为了通过预检而虚填容量。
+`plan` inspects metadata and may start Ollama for local queries. Inference begins only when you execute a plan. Requests run serially. Review each tier’s memory margin and missing evidence before running `localbench run compare.json`.
 
-已知超预算、缺失组件或架构不兼容时不加载。证据不足时默认暂停。`--calibrate` 表示前台有人值守，仍须符合校准条件并逐档复核。若需要无人值守，先阅读[实测容量证据和风险规则](docs/capacity.md)。工具不会用一次峰值自动补齐工作集或锁定需求。
+**Preflight cannot guarantee safety.** The default policy reserves 32 GiB, warns below 16 GiB available and stops in an emergency below 8 GiB. These defaults may block smaller Macs. Plan flags include `--reserve-gib`, `--warning-gib`, `--emergency-gib` and `--swap-growth-gib`. Never invent capacity measurements to pass a check.
 
-## 选择计划
+Missing components, unsupported architectures and known budget overruns block loading. Incomplete evidence can pause a run. Use `localbench run compare.json --calibrate` only while supervising an eligible plan. Each tier is checked again. For unattended runs, read the [capacity and evidence guide](docs/capacity.md) before using `profile` and `--evidence`. A single peak cannot establish every memory requirement.
 
-| 预设 | 每套配置的默认内容 | 适合判断 |
+### Choose a test
+
+| Preset | Default work per configuration | What it measures |
 | --- | --- | --- |
-| `quick` | 首跑、预热、5 道短题 | 兼容性和交互速度 |
-| `standard` | quick 加 20 道中文题 | 同题正确率和判定差异 |
-| `studio` | standard 加 8K、32K、64K、128K 各 9 道检索题，32K 通过后持续 30 分钟 | 输入完整性、检索和稳定性 |
+| `quick` | First run, warm-up, 5 short prompts | Compatibility and latency |
+| `standard` | Quick plus 20 Chinese questions | Accuracy on the same questions |
+| `studio` | Standard plus 9 retrieval questions at each of 8K, 32K, 64K and 128K, then 30 minutes at 32K if that tier passes | Input integrity, retrieval and stability |
 
 ```sh
 localbench plan --a /absolute/path/to/4bit --b /absolute/path/to/8bit \
@@ -58,36 +76,191 @@ localbench plan --a /absolute/path/to/4bit --b /absolute/path/to/8bit \
   --mode quantization --seed 42 --out studio.json
 ```
 
-- 把 K 按 1024 计算。检索题按各自分词器填满扣除 256 个输出 token 后的 98% 至 100%。`--same-document` 另外每档生成三份完全相同的文本，只有两侧均完整接收且摘要一致时才配对计时。
-- `--soak-at 0` 关闭持续测试。省略 32K 档且未指定其他目标时，持续测试也关闭。可用 `--soak-seconds` 指定其他时长。缩短时长可能导致稳定性证据不足。
-- 默认 `--mode experience`。量化对照 `quantization` 和运行时对照 `runtime` 会核验可归因条件。资料不全时报告列明降级原因。单模型只判断目标。
-- `--review` 使用 ABBA 顺序，每轮短题重复三次。质量题只取首答。`--sampling recommended` 为独立采样计划，质量题各做三个固定种子。默认温度 0.7、top-p 0.9、top-k 40，可按模型卡用 `--temperature`、`--top-p`、`--top-k` 覆盖。固定档为贪心解码。两档均尝试关闭思考。
-- 初次计划提供工作量、条件算例和共同限时。后续从同设备、相同配置的已完成记录估时，外推会标明。每档限时生成后即锁定。
+- **Context.** K means 1,024 tokens. Retrieval fills 98–100% of the input window after reserving 256 output tokens, using each model’s tokenizer. `--same-document` adds three shared documents per tier. Timings pair only when both sides receive the complete text and the digests match.
+- **Sustained runs.** `--soak-at 0` disables the test. Omitting 32K without specifying another target also disables it. `--soak-seconds` adjusts duration. A shorter run may leave too few samples to verify stability.
+- **Attribution.** The default `--mode experience` compares complete configurations. `quantization` and `runtime` require matching evidence for the other variables. The report explains any downgrade. Single-model runs only check targets.
+- **Repetitions.** `--review` uses ABBA order with three repetitions per short prompt in each leg. First answers determine quality scores. The separate `--sampling recommended` plan uses three fixed seeds per quality question. Its defaults are temperature 0.7, top-p 0.9 and top-k 40. Set `--temperature`, `--top-p` and `--top-k` to match a model card. Fixed sampling uses greedy decoding. Both modes request reasoning off.
+- **Time budget.** The first plan shows workload, example scenarios and common timeouts. Later estimates use completed runs on the same device and configuration. Extrapolations are marked. Timeouts stay fixed within each plan.
 
-### 可选 Python 判题
+### Optional Python grading
 
-加 `--python --image 'python@sha256:…' --min-python 9` 启用内置 10 题。请使用已安装且可信的 Linux Python 镜像完整摘要或 `sha256:…` 镜像 ID。模型全部释放后才检查本地 Docker 上下文和资源限制。候选函数在独立、非 root、断网、只读、无宿主挂载的容器内运行。每题 1 核、256 MiB、无额外交换、32 个进程、5 秒、64 KiB 输出。容器仍有风险。设施不满足条件时标为未完成，绝不在宿主 Python 中执行候选代码。
+For `standard` or `studio`, add `--python --image 'python@sha256:…' --min-python 9` to run ten built-in questions and set a nine-pass target. Supply a trusted, locally installed Linux Python image by full digest or `sha256:…` image ID.
 
-### 夜间运行、恢复与复测
+After models are released, LocalBench checks the local Docker context and resource controls. Each candidate runs in a separate non-root, read-only container with no network or host mounts. Limits are 1 CPU, 256 MiB of memory, no extra swap, 32 processes, 5 seconds and 64 KiB of output. Container execution still carries risk. If isolation is unavailable, grading remains incomplete. Candidate code never falls back to host Python.
+
+### Schedule, resume or repeat
+
+Choose either a manual run or a scheduled window. Replace the dates with a future local window and `RUN_ID` with the appropriate history entry.
 
 ```sh
 localbench schedule studio.json --zone Australia/Melbourne \
   --start 2026-12-15T22:00 --end 2026-12-16T07:00
 localbench history
-localbench resume "$run_id"
-localbench repeat "$run_id"
-localbench repeat "$run_id" --seed 73
+localbench resume RUN_ID
+localbench repeat RUN_ID
+localbench repeat RUN_ID --seed 73
 ```
 
-日期按需要替换。手动运行和排程二选一。排程进程需要保持运行，电脑需要清醒。重复时刻可带明确 UTC 偏移，未指定时采用第一次出现的时刻。到点停止派题，在途请求最多宽限 60 秒且不超过原截止。相同计划和绝对起止时间只登记一次。
+Keep the scheduler running and the Mac awake. Missed windows are skipped. For an ambiguous time, supply a UTC offset or the first occurrence is used. The same plan and absolute window register once. Dispatch stops at the deadline. An in-flight request gets at most 60 seconds of grace, bounded by its original timeout.
 
-运行中按 Ctrl-C 暂停，SIGTERM 停止。恢复前检查资源归属和配置变化。已提交题不重复计分，崩溃时已派发但未提交的质量题保留缺口，短测和持续测试另开整轮。模型、引擎、题库或设备变化会暂停并要求复核关联记录。复测始终新建记录。
+During a run, Ctrl-C pauses and SIGTERM stops. Recovery checks resource ownership and configuration identity, skips committed scores and preserves gaps for dispatched but uncommitted quality questions. Interrupted short and sustained tests restart as full rounds. Model, engine, suite or device changes require review of a linked record. `repeat` always creates a new record.
+
+### History and privacy
+
+SQLite history lives at `~/.localbench/history.sqlite3`. Set `LOCALBENCH_HOME` to choose another directory. Protect the database and plans because they contain local model paths and run metadata. Prompts, raw answers and candidate code are excluded by default. Explicitly opt in with `plan --retain-raw` to save answers locally, then separately use `report --include-raw` for a distinct export containing them. HTML reports have no scripts or external assets.
+
+Append `--json` to a subcommand for machine-readable output. Runs emit one flushed v2 event per line. Exit code 0 means the command succeeded. Code 2 includes paused, blocked and incomplete runs. A wrong answer alone does not cause a process error.
+
+### Run from source
+
+Use Python 3.11 or newer in a fresh shell from the repository root. Synthetic replay works on macOS and Linux. The source CLI needs the optional `python -m pip install '.[mlx]'` for real MLX-LM models on Apple Silicon.
+
+```sh
+python3 -m venv .venv
+source .venv/bin/activate
+python -m pip install .
+localbench doctor
+python -m unittest discover -v
+python -m scripts.replay --check
+```
+
+To run the native interface, keep the virtual environment active and use `swift run --package-path macOS LocalBench`.
+
+- `./macOS/build-app.sh` builds the SwiftUI app for development. It uses a separately installed CLI.
+- `./macOS/build-dmg.sh` builds the self-contained app and writes `dist/LocalBench-arm64.dmg` and its checksum. Building requires an Apple Silicon Mac with macOS 15 or later, Xcode command-line tools, `zstd` and network access to fetch dependencies. The installed app can run offline.
+
+See the [macOS build guide](macOS/README.md#english), [design](LocalBench_Design_v0.2_zh-CN.md), [capacity policy](docs/capacity.md) and [protocol and validation record](docs/validation.md). The technical references are in Chinese.
+
+[简体中文 ↓](#简体中文)
+
+---
+
+## 简体中文
+
+LocalBench 先预检内存，再用相同任务评测一套或两套本地 MLX-LM、Ollama 配置。报告分开展示响应时间、正确率、长文检索、运行稳定性和固定时间内的完成量。
+
+### 安装 v0.2.1
+
+**仅适用于 Apple Silicon，需 macOS 15 或更新版本。** 下载 [LocalBench-arm64.dmg](https://github.com/FLAMINGOFF/LocalBench/releases/latest/download/LocalBench-arm64.dmg) 和同一版本的 [SHA-256 校验文件](https://github.com/FLAMINGOFF/LocalBench/releases/latest/download/LocalBench-arm64.dmg.sha256)。安装包内含 SwiftUI 客户端、命令行、CPython、psutil、MLX-LM 0.32.2 及其 MLX 依赖，无需另装或配置 Python。
+
+1. 在终端运行 `shasum -a 256 ~/Downloads/LocalBench-arm64.dmg`。将结果中的 64 个字符与 `.sha256` 文件逐一核对。如不一致，请停止安装。
+2. 打开 DMG，将 **LocalBench.app** 拖入**应用程序**文件夹。推出磁盘映像，从“应用程序”打开 LocalBench。
+3. 本版本采用临时签名，未经 Apple 公证。若 macOS 因无法验证开发者而阻止打开，只有在核对校验值且信任来源后，才可前往**系统设置 → 隐私与安全性 → 仍要打开**。校验值用于确认文件完整性，发布来源需单独核实。
+
+模型权重、Ollama 和 Docker 均需按用途另行准备。演示不依赖这三项。LocalBench 不会自动下载模型、拉取容器镜像或修改系统限制。
+
+### 先跑一次演示
+
+打开应用，依次点击**载入合成示例**、**生成预检清单**、**立即开始**。在历史记录中选择结果，可查看同题判定依据或导出离线报告。客户端和报告目前使用中文。
+
+如需使用终端，可为当前会话设置以下别名。若从源码安装并已激活虚拟环境，请跳过别名设置。
+
+```sh
+alias localbench='/Applications/LocalBench.app/Contents/MacOS/localbench'
+localbench doctor
+localbench plan --a demo:a --b demo:b --preset studio --python \
+  --mode quantization --seed 42 --out plan.json
+localbench run plan.json
+localbench history
+```
+
+把 `RUN_ID` 换成 `history` 显示的运行编号。打开 `reports/` 中的 HTML 文件即可逐题查看证据。
+
+```sh
+localbench report RUN_ID --formats html,json --out reports
+```
+
+[示例报告](examples/studio.html)采用虚拟时钟，Python 题回放预设判定结果。每套配置各做 73 次固定请求，再各跑 30 分钟虚拟持续测试。A 答对 44/45，B 答对 30/30，两者稳定性均通过。以上数据仅用于说明报告读法。M5 Ultra 512 GB 目标机的承载能力、速度和安全阈值仍需实机验收。
+
+### 使用本地模型
+
+- **MLX-LM** 接受已有模型目录的绝对路径，目录内需有配置、分词器和完整的 safetensors 分片。计算大分片的摘要可能较慢。可用 `LOCALBENCH_MLX_PATH` 添加搜索目录，多个目录以冒号分隔。受管子进程离线运行，拒绝依赖仓库自定义代码的模型。
+- **Ollama** 需要本机已有 `ollama` 程序和本地模型标签。LocalBench 使用默认模型目录或 `OLLAMA_MODELS`，启动独立的回环服务，通过启动日志和 `/api/status` 核实离线状态，拒绝云标签、代理和外部地址。分词或截断证据不全时，检索档标为未验证。
+
+将示例标签和路径换成本机已有模型。省略 `--b` 即可仅检查单个模型是否满足目标。
+
+```sh
+localbench models list
+localbench plan --a local-4bit --b /absolute/path/to/mlx --preset standard \
+  --max-ttft 1 --min-zh 18 --out compare.json
+```
+
+`plan` 检查元数据，可能启动 Ollama 进行本地查询。只有执行计划时才发起推理。请求串行执行。请先复核各档内存余量和缺失证据，再运行 `localbench run compare.json`。
+
+**容量预检不能保证安全。** 默认预留 32 GiB，可用内存低于 16 GiB 时预警，低于 8 GiB 时紧急停止。这些默认值可能阻止小内存设备加载模型。可在计划中指定 `--reserve-gib`、`--warning-gib`、`--emergency-gib` 和 `--swap-growth-gib`。不要为了通过预检而虚填实测数据。
+
+缺少组件、架构不兼容或已知超预算时会阻止加载。证据不足时可能暂停。只有符合校准条件且有人值守时，才使用 `localbench run compare.json --calibrate`，程序会逐档复核。无人值守前请先阅读[容量和测量依据](docs/capacity.md)，了解 `profile` 和 `--evidence`。单次峰值无法证明所有内存需求。
+
+### 选择测试内容
+
+| 预设 | 每套配置的默认任务 | 适合判断 |
+| --- | --- | --- |
+| `quick` | 首跑、预热、5 道短题 | 兼容性和交互速度 |
+| `standard` | quick 加 20 道中文题 | 同题正确率 |
+| `studio` | standard 加 8K、32K、64K、128K 各 9 道检索题，32K 通过后持续测试 30 分钟 | 输入完整性、检索和稳定性 |
+
+```sh
+localbench plan --a /absolute/path/to/4bit --b /absolute/path/to/8bit \
+  --preset studio --contexts 8192,32768 --soak-at 32768 --same-document \
+  --mode quantization --seed 42 --out studio.json
+```
+
+- **上下文**　K 按 1,024 个 token 计算。检索题用各自的分词器将扣除 256 个输出 token 后的窗口填到 98% 至 100%。`--same-document` 每档另加三份相同文档，只有双方均完整接收且摘要一致才配对计时。
+- **持续测试**　`--soak-at 0` 可关闭持续测试。省略 32K 且未指定其他目标档时也会关闭。`--soak-seconds` 可调整时长。时长过短可能导致稳定性证据不足。
+- **对照模式**　默认 `--mode experience` 比较完整配置。`quantization` 和 `runtime` 会核验其他变量的对照条件，证据不足时报告会说明降级原因。单模型仅检查目标。
+- **复核与采样**　`--review` 使用 ABBA 顺序，每轮短题重复三次。质量题只取首答计分。`--sampling recommended` 为独立采样计划，每道质量题使用三个固定种子。默认温度 0.7、top-p 0.9、top-k 40，可按模型卡用 `--temperature`、`--top-p`、`--top-k` 覆盖。固定档采用贪心解码。两档均尝试关闭思考。
+- **时间预算**　初次计划提供工作量、条件算例和共同限时。后续从同设备、相同配置的已完成记录估时，外推值会标明。每档限时生成后即锁定。
+
+### 可选 Python 判题
+
+在 `standard` 或 `studio` 计划中加 `--python --image 'python@sha256:…' --min-python 9`，启用内置 10 题并设置通过 9 题的目标。请用已安装且可信的 Linux Python 镜像完整摘要或 `sha256:…` 镜像 ID。
+
+全部模型释放后，LocalBench 才检查本机 Docker 上下文和资源限制。每道题使用独立容器，非 root、断网、只读且无宿主挂载。每题限 1 核、256 MiB 内存、无额外交换、32 个进程、5 秒和 64 KiB 输出。容器执行仍有风险。隔离条件不满足时判题记为未完成，候选代码不会在宿主 Python 中运行。
+
+### 排程、恢复与复测
+
+手动执行和排程二选一。请换成未来的本地时间窗口，并用历史记录中对应的运行编号替换 `RUN_ID`。
+
+```sh
+localbench schedule studio.json --zone Australia/Melbourne \
+  --start 2026-12-15T22:00 --end 2026-12-16T07:00
+localbench history
+localbench resume RUN_ID
+localbench repeat RUN_ID
+localbench repeat RUN_ID --seed 73
+```
+
+排程进程需保持运行，电脑需保持清醒。错过窗口不补跑。遇到重复时刻可指定 UTC 偏移，未指定时取第一次。相同计划和绝对起止时间只登记一次。到点停止派题，在途请求最多宽限 60 秒且不超过原截止时间。
+
+运行中按 Ctrl-C 暂停，SIGTERM 停止。恢复前检查资源归属和配置变化。已提交题不重复计分，已派发但未提交的质量题保留缺口。中断的短测和持续测试另开整轮。模型、引擎、题库或设备有变化时，需先复核关联记录。`repeat` 始终新建记录。
 
 ### 历史与隐私
 
-SQLite 位于 `~/.localbench/history.sqlite3`，可用 `LOCALBENCH_HOME` 更换目录。请保护本机数据库和计划文件，它们包含本地模型路径和运行信息。默认不存提示词、回答原文或候选源码。需回看时用 `plan --retain-raw` 主动保留回答，再用 `report --include-raw` 单独导出。原文导出使用不同文件名。HTML 无脚本、无外部资源，可断网打开。
+SQLite 历史存放在 `~/.localbench/history.sqlite3`，可用 `LOCALBENCH_HOME` 更换目录。数据库和计划包含本地模型路径及运行信息，请妥善保管。默认不存提示词、回答原文或候选源码。需回看时用 `plan --retain-raw` 主动保留回答，再用 `report --include-raw` 单独导出。含原文的报告使用不同文件名。HTML 无脚本、无外部资源。
 
-所有子命令可在末尾加 `--json`。运行命令输出逐行刷新的 v2 事件。详见[协议与验收](docs/validation.md)。退出码 0 表示命令成功，2 包括计划暂停、被阻止或未完成。模型答错不等于进程失败。
+各子命令可在末尾加 `--json`。运行时逐行刷新 v2 事件。退出码 0 表示命令成功，2 包括暂停、被阻止或未完成。单题答错不会导致进程报错。
+
+### 从源码运行
+
+在新终端中进入仓库根目录，使用 Python 3.11 或更新版本。macOS 和 Linux 均可运行合成回放。若要在 Apple Silicon 上实测 MLX-LM 模型，还需在虚拟环境中执行 `python -m pip install '.[mlx]'`。
+
+```sh
+python3 -m venv .venv
+source .venv/bin/activate
+python -m pip install .
+localbench doctor
+python -m unittest discover -v
+python -m scripts.replay --check
+```
+
+激活虚拟环境后，可执行 `swift run --package-path macOS LocalBench` 启动原生客户端。
+
+- `./macOS/build-app.sh` 仅构建开发用 SwiftUI 客户端，需配合已另行安装的命令行使用。
+- `./macOS/build-dmg.sh` 构建内置运行环境的完整应用，生成 `dist/LocalBench-arm64.dmg` 及其校验文件。构建需使用运行 macOS 15 或更新版本的 Apple Silicon Mac，并安装 Xcode 命令行工具和 `zstd`。构建时需联网获取依赖，安装后的应用可离线运行。
+
+另见[客户端构建指南](macOS/README.md#简体中文)、[设计文档](LocalBench_Design_v0.2_zh-CN.md)、[容量策略](docs/capacity.md)和[协议与验收记录](docs/validation.md)。
+
+[English ↑](#english)
 
 ## Contributors
 

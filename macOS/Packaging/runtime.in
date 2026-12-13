@@ -1,0 +1,5 @@
+# Keep in sync with layout verification in localbench/adapters/mlx.py.
+psutil==7.2.2
+mlx-lm==0.32.2
+mlx==0.32.2
+mlx-metal==0.32.2
