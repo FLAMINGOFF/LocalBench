@@ -145,13 +145,13 @@ final class Workspace: NSObject, ObservableObject, NSApplicationDelegate {
     }
 
     func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication) -> Bool {
-        running && page == .lab
+        running && (page == .lab || page == .hardware)
     }
 
     func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {
         guard running else { return .terminateNow }
         quitting = true
-        cli.signal(stop: page == .lab)
+        cli.signal(stop: page == .lab || page == .hardware)
         return .terminateLater
     }
 

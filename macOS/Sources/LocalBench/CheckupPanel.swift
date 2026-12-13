@@ -192,31 +192,56 @@ private struct CheckupResults: View {
         }
     }
 
-    @ViewBuilder private var details: some View {
+    private var detailLines: [String] {
+        var lines: [String] = []
         if let largest = data.largestModel {
-            Text(tr("已试载", "Load tested") + " · " + largest.model + " · " + (largest.quantization ?? "—"))
+            let title = tr("已试载", "Load tested")
+            lines.append([title, largest.model, largest.quantization ?? "—"].joined(separator: " · "))
         }
         if data.status == "completed", let n = data.verifiedContext {
-            Text(tr("实测起点", "Measured starting point") + " · " + (data.model ?? "—") + " · "
-                 + (data.identity.quantization ?? "—") + " · \(n / 1024)K")
+            let fields: [String] = [tr("实测起点", "Measured starting point"), data.model ?? "—",
+                                     data.identity.quantization ?? "—", "\(n / 1024)K"]
+            lines.append(fields.joined(separator: " · "))
         }
         if !data.bottlenecks.isEmpty {
-            Text(tr("需关注", "Review") + " · " + data.bottlenecks.map(checkLabel).joined(separator: " · "))
+            let fields: [String] = [tr("需关注", "Review")] + data.bottlenecks.map(checkLabel)
+            lines.append(fields.joined(separator: " · "))
         }
+        return lines
+    }
+
+    @ViewBuilder private var details: some View {
+        ForEach(detailLines, id: \.self) { line in Text(line) }
         if let failure = data.failure {
-            Text(tr("已中止后续探测", "Further probes halted") + " · " + failure).foregroundStyle(.orange)
+            let title = tr("已中止后续探测", "Further probes halted")
+            Text("\(title) · \(failure)").foregroundStyle(.orange)
         }
         Text(tr("仅表示本轮测试通过的最高档。短时稳定性不代表长时间负载。评分同时受模型和硬件影响。",
                 "Limits cover tested tiers only. Short runs cannot establish long-term stability. Scores reflect both model and hardware."))
             .font(.caption).foregroundStyle(.secondary)
+        fingerprints
+    }
+
+    private var probeLines: [String] {
+        var lines: [String] = []
+        for item in data.contexts {
+            lines.append("\(item.context / 1024)K · \(checkLabel(item.status))")
+        }
+        for item in data.models {
+            let size = gib(item.weights / 1073741824.0)
+            lines.append([item.model, size, checkLabel(item.status)].joined(separator: " · "))
+        }
+        if let j = data.telemetry.joulesPerToken {
+            let power = data.telemetry.sources?["power_w"] ?? "—"
+            lines.append([String(format: "%.3f J/token", j), power].joined(separator: " · "))
+        }
+        return lines
+    }
+
+    private var fingerprints: some View {
         DisclosureGroup(tr("查看探测与指纹", "Probe results and fingerprints")) {
-            ForEach(data.contexts) { item in Text("\(item.context / 1024)K · " + checkLabel(item.status)) }
-            ForEach(data.models) { item in
-                Text(item.model + " · " + gib(item.weights / 1073741824) + " · " + checkLabel(item.status))
-            }
-            if let j = data.telemetry.joulesPerToken {
-                Text(String(format: "%.3f J/token", j) + " · " + (data.telemetry.sources?["power_w"] ?? "—"))
-            }
+            let lines = probeLines
+            ForEach(lines.indices, id: \.self) { index in Text(lines[index]) }
             Text("SHA-256 · " + (data.identity.digest ?? "—")).font(.caption).textSelection(.enabled)
             Text("LocalBench · " + data.fingerprint).font(.caption).textSelection(.enabled)
         }

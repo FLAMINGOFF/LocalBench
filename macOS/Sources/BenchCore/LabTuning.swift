@@ -111,7 +111,7 @@ public struct LabHistoryChange: Decodable {
 
 public extension LabReport {
     func retryArguments(rows indices: Set<Int>) -> [String]? {
-        guard !indices.isEmpty, indices.allSatisfy({ rows.indices.contains($0) }) else { return nil }
+        guard !indices.isEmpty, indices.allSatisfy({ rows.indices.contains($0) && rows[$0].status != "complete" }) else { return nil }
         return ["lab-resume", run, "--retry-rows", indices.sorted().map { String($0) }.joined(separator: ",")]
     }
 }

@@ -44,6 +44,7 @@ struct LabSetup: View {
                 .keyboardShortcut(.return, modifiers: .command)
             }.padding()
         }.disabled(app.busy)
+        .onDisappear { if !app.running { app.sleepAfterRun = false } }
         .sheet(item: $app.labModelInfo) { info in LabModelDetails(info: info) }
     }
 }
@@ -200,11 +201,40 @@ private struct LabModels: View {
 @MainActor
 private struct LabSuites: View {
     @EnvironmentObject var app: Workspace
+    @State private var group = 0
+
+    private var suiteList: [LabSuite] {
+        switch group {
+        case 1: return [.performance, .prefill, .decode, .startup, .soak, .resident, .stress, .mixed]
+        case 2: return [.math, .logic, .code, .bilingual, .consistency, .contamination, .hallucination,
+                         .engineering, .instruction, .structured, .memory, .tools, .agent]
+        case 3: return [.vision, .audio, .video, .chart, .table, .document, .long, .rag, .embedding, .reranker, .custom]
+        case 4: return LabSuite.allCases.filter { app.labDraft.suites.contains($0) }
+        default: return LabSuite.allCases
+        }
+    }
+
+    private var categories: some View {
+        HStack {
+            Picker(tr("评测分类", "Suite category"), selection: $group) {
+                Text(tr("全部", "All")).tag(0)
+                Text(tr("性能", "Speed")).tag(1)
+                Text(tr("能力", "Skills")).tag(2)
+                Text(tr("多模态与检索", "Media and retrieval")).tag(3)
+                Text(tr("已选", "Selected")).tag(4)
+            }.labelsHidden().pickerStyle(.segmented)
+            Button(tr("清空", "Clear")) {
+                group = 0
+                app.labDraft.suites = []
+            }
+        }
+    }
 
     var body: some View {
         Panel(tr("评测内容", "Suites"), icon: "checklist") {
+            categories
             LazyVGrid(columns: [GridItem(.adaptive(minimum: 172), spacing: 10)], spacing: 10) {
-                ForEach(LabSuite.allCases) { suite in
+                ForEach(suiteList) { suite in
                     let supported = app.labDraft.backend.supports(suite)
                     let selected = app.labDraft.suites.contains(suite)
                     Button {

@@ -1,5 +1,4 @@
 """Performance matrix, real loopback requests, privacy and bounded endurance."""
-import json
 import threading
 import unittest
 from unittest.mock import patch

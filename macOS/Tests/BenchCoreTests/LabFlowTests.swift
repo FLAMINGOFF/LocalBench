@@ -83,6 +83,7 @@ final class LabFlowTests: XCTestCase {
         """.utf8)
         let report = try decode(LabReport.self, from: bytes)
         XCTAssertNil(report.retryArguments(rows: []))
+        XCTAssertNil(report.retryArguments(rows: [0]))
         XCTAssertNil(report.retryArguments(rows: [2]))
         XCTAssertEqual(report.retryArguments(rows: [1]), ["lab-resume", "example", "--retry-rows", "1"])
     }

@@ -24,94 +24,114 @@ class SiteTests(unittest.TestCase):
         self.path = self.home / "entry.json"
 
     def issues(self):
-        rows=[]
-        for i,speed in enumerate((42,48,55,43)):
-            report=fixture(speed)
-            report["device"]["chip"]="Apple M3 Pro" if not i else "Apple M4 Max"
-            fields=issue(community.export(report,self.path))
-            rows.append(fields|{"number":31+i,"created_at":f"2026-01-0{i+1}T01:00:00Z"})
+        rows = []
+        for i, speed in enumerate((42, 48, 55, 43)):
+            report = fixture(speed)
+            report["device"]["chip"] = "Apple M3 Pro" if not i else "Apple M4 Max"
+            fields = issue(community.export(report, self.path))
+            rows.append(
+                fields | {"number": 31 + i, "created_at": f"2026-01-0{i + 1}T01:00:00Z"}
+            )
         return rows
 
     def synced(self):
-        issues=self.issues()
-        issues.append(issues[0]|{"body":"</script><img src=private-data>"})
-        with patch.object(community,"_page",return_value=issues):
-            return build_site.build(self.out,sync=True)
+        issues = self.issues()
+        issues.append(issues[0] | {"body": "</script><img src=private-data>"})
+        with patch.object(community, "_page", return_value=issues):
+            return build_site.build(self.out, sync=True)
 
-    @patch.object(community,"_page",side_effect=AssertionError("unexpected network"))
-    def test_default_ignores_home_and_local_source_is_explicit(self,_):
-        raw=community.export(fixture(),self.path)["entry"]
-        community.board(self.home,source=self.path)
-        with patch.dict(os.environ,LOCALBENCH_HOME=str(self.home)):
-            self.assertEqual(build_site.build(self.out)["entries"],[])
-        modified=raw|{"generation_tps":999}
-        self.path.write_text(json.dumps([raw,modified]))
-        preview=build_site.build(self.out,source=self.path)
-        self.assertEqual(preview["source"],"preview")
-        self.assertEqual(len(preview["entries"]),1)
+    @patch.object(community, "_page", side_effect=AssertionError("unexpected network"))
+    def test_default_ignores_home_and_local_source_is_explicit(self, _):
+        raw = community.export(fixture(), self.path)["entry"]
+        community.board(self.home, source=self.path)
+        with patch.dict(os.environ, LOCALBENCH_HOME=str(self.home)):
+            self.assertEqual(build_site.build(self.out)["entries"], [])
+        modified = raw | {"generation_tps": 999}
+        self.path.write_text(json.dumps([raw, modified]))
+        preview = build_site.build(self.out, source=self.path)
+        self.assertEqual(preview["source"], "preview")
+        self.assertEqual(len(preview["entries"]), 1)
         with self.assertRaises(ValueError):
-            build_site.build(self.out,sync=True,source=self.path)
+            build_site.build(self.out, sync=True, source=self.path)
 
     def test_sync_preserves_verifier_and_snapshot(self):
-        data=self.synced()
-        self.assertEqual(data["stats"]["entries"],4)
-        self.assertEqual([e["rank"] for e in data["entries"]],[1,2,3,4])
-        self.assertEqual(data["stats"]["cohorts"][0]["median_generation_tps"],45.5)
-        for name, value in (("scores",data),("stats",data["stats"]),("profiles",data["profiles"])):
-            raw=(self.out/"api"/"v1"/f"{name}.json").read_text()
-            self.assertEqual(json.loads(raw),value)
-            self.assertNotIn("private-",raw)
-        page=(self.out/"index.html").read_text()
-        self.assertNotIn("private-",page)
-        code=re.search(r"<script>(.*?)</script>",page,re.DOTALL)[1]
-        self.assertIn("sha256-"+base64.b64encode(hashlib.sha256(code.encode()).digest()).decode(),page)
-        self.assertNotIn("<script src=",page)
+        data = self.synced()
+        self.assertEqual(data["stats"]["entries"], 4)
+        self.assertEqual([e["rank"] for e in data["entries"]], [1, 2, 3, 4])
+        self.assertEqual(data["stats"]["cohorts"][0]["median_generation_tps"], 45.5)
+        for name, value in (
+            ("scores", data),
+            ("stats", data["stats"]),
+            ("profiles", data["profiles"]),
+        ):
+            raw = (self.out / "api" / "v1" / f"{name}.json").read_text()
+            self.assertEqual(json.loads(raw), value)
+            self.assertNotIn("private-", raw)
+        page = (self.out / "index.html").read_text()
+        self.assertNotIn("private-", page)
+        code = re.search(r"<script>(.*?)</script>", page, re.DOTALL)[1]
+        self.assertIn(
+            "sha256-"
+            + base64.b64encode(hashlib.sha256(code.encode()).digest()).decode(),
+            page,
+        )
+        self.assertNotIn("<script src=", page)
 
-    @unittest.skipUnless(os.getenv("LOCALBENCH_CHROMIUM"),"optional headless Chromium")
+    @unittest.skipUnless(os.getenv("LOCALBENCH_CHROMIUM"), "optional headless Chromium")
     def test_interactions_and_explicit_refresh(self):
         from playwright.sync_api import sync_playwright
-        data=self.synced()
-        api=(self.out/"api"/"v1"/"scores.json").read_text()
+
+        data = self.synced()
+        api = (self.out / "api" / "v1" / "scores.json").read_text()
         build_site.build(self.out)
-        page=(self.out/"index.html").read_text()
+        page = (self.out / "index.html").read_text()
         with sync_playwright() as driver:
-            browser=driver.chromium.launch(executable_path=os.environ["LOCALBENCH_CHROMIUM"])
-            tab=browser.new_page(locale="en-US")
-            errors=[]
-            tab.on("pageerror",lambda err:errors.append(str(err)))
-            seen=[]
+            browser = driver.chromium.launch(
+                executable_path=os.environ["LOCALBENCH_CHROMIUM"]
+            )
+            tab = browser.new_page(locale="en-US")
+            errors = []
+            tab.on("pageerror", lambda err: errors.append(str(err)))
+            seen = []
+
             def respond(route):
                 seen.append(route.request.url)
-                route.fulfill(body=api if len(seen)==1 else '{"invalid":true}',
-                              headers={"access-control-allow-origin":"*"},content_type="application/json")
-            tab.route("**/*",respond)
+                route.fulfill(
+                    body=api if len(seen) == 1 else '{"invalid":true}',
+                    headers={"access-control-allow-origin": "*"},
+                    content_type="application/json",
+                )
+
+            tab.route("**/*", respond)
             tab.set_content(page)
             self.assertFalse(seen)
             tab.locator("#refresh").click()
             tab.locator("#refresh:enabled").wait_for(timeout=3000)
-            self.assertEqual(len(seen),1)
-            self.assertIn("/board-data/api/v1/scores.json",seen[0])
-            self.assertEqual(tab.locator("#results tbody tr").count(),4)
-            self.assertEqual(tab.locator(".trend circle").count(),3)
-            for width in (1420,390):
-                tab.set_viewport_size({"width":width,"height":940})
-                self.assertTrue(tab.evaluate("document.documentElement.scrollWidth<=innerWidth"))
+            self.assertEqual(len(seen), 1)
+            self.assertIn("/board-data/api/v1/scores.json", seen[0])
+            self.assertEqual(tab.locator("#results tbody tr").count(), 4)
+            self.assertEqual(tab.locator(".trend circle").count(), 3)
+            for width in (1420, 390):
+                tab.set_viewport_size({"width": width, "height": 940})
+                self.assertTrue(
+                    tab.evaluate("document.documentElement.scrollWidth<=innerWidth")
+                )
             tab.locator("#refresh").click()
             tab.locator("#refresh:enabled").wait_for(timeout=3000)
-            self.assertEqual(tab.locator("#results tbody tr").count(),4)
+            self.assertEqual(tab.locator("#results tbody tr").count(), 4)
             tab.locator("#language").click()
             tab.locator("[data-filter=chip]").select_option("Apple M3 Pro")
-            self.assertEqual(tab.locator("#results tbody tr").count(),1)
+            self.assertEqual(tab.locator("#results tbody tr").count(), 1)
             tab.locator("#results .textLink").click()
             tab.locator("dialog").wait_for()
-            self.assertIn("#result=",tab.url)
+            self.assertIn("#result=", tab.url)
             tab.locator("[data-action=close]").click()
             with tab.expect_download() as dl:
                 tab.locator("#saveHTML").click()
-            saved=dl.value.path().read_text()
-            self.assertIn(data["entries"][0]["id"],saved)
-            another=browser.new_page()
+            saved = dl.value.path().read_text()
+            self.assertIn(data["entries"][0]["id"], saved)
+            another = browser.new_page()
             another.set_content(saved)
-            self.assertEqual(another.locator("#results tbody tr").count(),4)
+            self.assertEqual(another.locator("#results tbody tr").count(), 4)
             self.assertFalse(errors)
             browser.close()

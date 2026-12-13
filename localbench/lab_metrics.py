@@ -108,7 +108,7 @@ def summarize(row):
     if pairs:
         from statistics import correlation
         for repeat, values in pairs.items():
-            expected, observed = zip(*values)
+            expected, observed = zip(*values, strict=True)
             if len(set(expected)) > 1 and len(set(observed)) > 1:
                 groups["spearman"][repeat].append(correlation(_ranks(expected), _ranks(observed)))
     row["metrics"] = {k: describe([fmean(v) for v in rounds.values()]) for k, rounds in groups.items()}

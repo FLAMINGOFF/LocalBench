@@ -47,7 +47,7 @@ struct LabRetryPanel: View {
     private var unfinished: [Int] {
         report.rows.indices.filter { i in
             let row = report.rows[i]
-            return row.status != "complete" || row.errors > 0
+            return row.status != "complete"
         }
     }
 

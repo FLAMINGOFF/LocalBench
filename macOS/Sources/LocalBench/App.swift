@@ -67,12 +67,12 @@ struct Dashboard: View {
                     .buttonStyle(.plain)
                     .disabled(app.busy)
                     .listRowBackground(app.page == .plan ? Color.teal.opacity(0.15) : Color.clear)
-                    if !app.live.run.isEmpty || (app.running && app.page != .lab) {
+                    if !app.live.run.isEmpty || (app.running && app.page == .progress) {
                         Button {
                             app.page = .progress
                         } label: {
                             Label(tr("运行进度", "Progress"), systemImage: "waveform.path.ecg")
-                        }.buttonStyle(.plain).disabled(app.busy && app.page == .lab)
+                        }.buttonStyle(.plain).disabled(app.busy && app.page != .progress)
                     }
                     route(.preferences, tr("设置与诊断", "Settings & diagnostics"), "gearshape")
                     Section(tr("经典测试记录", "Classic runs")) {

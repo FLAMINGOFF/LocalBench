@@ -358,7 +358,7 @@ def memory_trend(samples):
     if len(swap) >= 2:
         result["swap_growth_bytes"] = max(swap) - swap[0]
     if len(memory) >= 5 and memory[-1][0] - memory[0][0] >= 30:
-        elapsed, used = zip(*memory)
+        elapsed, used = zip(*memory, strict=True)
         result["memory_slope_bytes_s"] = statistics.linear_regression(elapsed, used).slope
         span = max(1, len(used) // 5)
         result["memory_drift_bytes"] = statistics.median(used[-span:]) - statistics.median(used[:span])

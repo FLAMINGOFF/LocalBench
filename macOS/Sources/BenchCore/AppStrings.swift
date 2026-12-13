@@ -217,7 +217,7 @@ let appStrings: [String: [String]] = [
     "The command stopped or returned incompatible output. Check your run history.": ["コマンドが中断されたか出力に互換性がありません。実行履歴を確認してください。", "명령이 중단되었거나 출력이 호환되지 않습니다. 실행 기록을 확인하세요."],
 ]
 
-private let translations = [appStrings, communityStrings, hardwareStrings, planStrings]
+private let translations = [appStrings, communityStrings, hardwareStrings, planStrings, chartsStrings, suiteStrings]
 
 public func tr(_ zh: String, _ en: String) -> String {
     switch UserDefaults.standard.string(forKey: "appLanguage") {

@@ -141,7 +141,9 @@ struct MenuIndicator: View {
     @ObservedObject var app: Workspace
 
     var body: some View {
-        if app.running {
+        if app.running && app.page == .hardware {
+            Text("LB …")
+        } else if app.running {
             let lab = app.page == .lab
             let done = lab ? app.labLive.completed : app.live.completed
             let total = lab ? app.labLive.total : (app.live.total ?? 0)
@@ -160,7 +162,10 @@ struct StatusPanel: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
             Text("LocalBench").font(.headline)
-            if app.running {
+            if app.running && app.page == .hardware {
+                Text(tr("AI 体检", "AI checkup"))
+                Button(tr("停止", "Stop"), role: .destructive) { app.signal(stop: true) }
+            } else if app.running {
                 let lab = app.page == .lab
                 let current = lab ? labTitle(app.labLive.suite) : label(app.live.phase)
                 Text(current.isEmpty ? tr("正在准备…", "Preparing…") : current)
