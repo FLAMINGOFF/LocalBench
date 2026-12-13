@@ -183,6 +183,21 @@ class AdvisorTests(unittest.TestCase):
             {"accuracy"},
         )
 
+    def test_usage_only_backend_drives_sweep_without_decode_claims(self):
+        first = measured(context=2048)
+        second = measured(context=4096)
+        first["rows"].extend(second["rows"])
+        for row in first["rows"][::2]:
+            for sample in row["samples"]:
+                sample["calls"][0]["generation_source"] = "estimated"
+            signature, metrics = advisor_stats.units(row, 12)
+            self.assertTrue(signature)
+            self.assertFalse(metrics)
+        self.assertEqual(advisor.analyze([first])["choices"][0]["value"], 4096)
+        for sample in first["rows"][0]["samples"]:
+            sample["calls"][0]["generation_source"] = "synthetic"
+        self.assertFalse(advisor.analyze([first])["choices"])
+
     def test_quantization_and_kv_use_matching_rows(self):
         for axis, base, target in (
             (

@@ -47,6 +47,7 @@ struct AdvisorPanel: View {
     @State private var cache = false
     @State private var inputs = ["100000", "0.5", "0.30", "2", "8", "0", "", ""]
     @State private var manual = false
+    @State private var expanded = false
     @State private var view = 0
     @State private var limit = 20
 
@@ -151,7 +152,7 @@ struct AdvisorPanel: View {
 
     private var costPanel: some View {
         Panel(adviceText("本地电费与 API 成本", "Electricity vs API", "電気料金と API 費用", "전기료와 API 비용"), icon: "bolt.circle") {
-            DisclosureGroup(adviceText("费用参数（同一货币）", "Prices in one currency", "同一通貨で入力", "같은 통화로 입력")) {
+            DisclosureGroup(adviceText("费用参数（同一货币）", "Prices in one currency", "同一通貨で入力", "같은 통화로 입력"), isExpanded: $expanded) {
                 LazyVGrid(columns: [GridItem(.adaptive(minimum: 158))], alignment: .leading, spacing: 12) {
                     input(0, adviceText("每日 token 总量", "Total tokens/day", "1 日の総トークン数", "일일 총 토큰 수"))
                     input(1, adviceText("输入占比 0–<1", "Input share [0,1)", "入力比率 [0,1)", "입력 비율 [0,1)"))
@@ -167,6 +168,7 @@ struct AdvisorPanel: View {
             }
             HStack {
                 Toggle(adviceText("手动输入功耗和速度", "Use manual watts and speed", "電力と速度を手入力", "전력 및 속도 직접 입력"), isOn: $manual)
+                    .onChange(of: manual) { enabled in if enabled { expanded = true } }
                 Spacer()
                 Button(tr("计算", "Calculate"), action: refresh)
             }

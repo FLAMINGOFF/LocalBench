@@ -80,7 +80,7 @@ def adjust(tests):
         )
 
 
-def units(row, repeats):
+def units(row, repeats, *, synthetic=False):
     """Return a pairing signature and keyed observations for one completed row.
 
     Timing requires exact request counts and token lengths, a uniform timing
@@ -140,8 +140,13 @@ def units(row, repeats):
             return None, {}
         signatures.append(wave)
     source = {item[-1] for wave in signatures for item in wave}
-    if len(source) != 1 or not source.issubset({"native", "server", "synthetic"}):
+    allowed = {"synthetic"} if synthetic else {"native", "server", "estimated", None}
+    if len(source) != 1 or not source.issubset(allowed):
         return None, {}
+    if source & {"estimated", None}:
+        # A backend can supply exact usage without a decode clock. This still
+        # supports the observed wave throughput, but no paired decode claims.
+        return community._digest(signatures), {}
     compact = {}
     for name, rounds in values.items():
         if len(rounds) != repeats or any(len(v) != width for v in rounds.values()):

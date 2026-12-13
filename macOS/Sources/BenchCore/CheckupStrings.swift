@@ -45,4 +45,6 @@ public let checkupStrings: [String: [String]] = [
     "FFN/s measures rows through a fixed network. Copy bandwidth and 32K single-head attention are workload-specific.": ["FFN/sは固定ネットワークで毎秒処理する行数です。コピー帯域幅と32K単一ヘッドの結果は各負荷に固有です。", "FFN/s는 고정 네트워크에서 초당 처리하는 행 수입니다. 복사 대역폭과 32K 단일 헤드 측정은 해당 부하에만 적용됩니다."],
     "External comparison (unverified)": ["外部比較（未検証）", "외부 비교(미검증)"],
     "Changes are relative to the selected report.": ["選択したレポートに対する変化です。", "선택한 보고서 대비 변화입니다."],
+    "Required free": ["必要な空き容量", "필요한 여유 메모리"],
+    "Close unused large apps and retry once memory pressure is normal.": ["不要な大きいアプリを閉じ、メモリ負荷が正常に戻ってから再試行してください。", "사용하지 않는 대형 앱을 닫고 메모리 압력이 정상화되면 다시 시도하세요."],
 ]

@@ -55,6 +55,7 @@ public struct CheckupReport: Decodable {
         }
         public let status: String
         public let overall: Double?
+        public let available, requiredAvailable: Double?
         public let measured: [String: Double]
         public let scores: [Score]
         public let power: Energy?

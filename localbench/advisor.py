@@ -175,7 +175,9 @@ class Record:
             variant.get("concurrency", 1) if self.suite == "stress" else self.batch
         )
         self.repeats = settings["repeat"]
-        self.signature, self.observations = advisor_stats.units(row, self.repeats)
+        self.signature, self.observations = advisor_stats.units(
+            row, self.repeats, synthetic=report["synthetic"]
+        )
         self.digest = identity.get("digest")
         engine = identity.get("engine")
         self.engine = (

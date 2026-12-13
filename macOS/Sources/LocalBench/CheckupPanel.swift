@@ -157,10 +157,12 @@ struct CheckupPanel: View {
                     Button(tr("停止", "Stop"), role: .destructive) { app.signal(stop: true) }
                 }
             }
-            Text(tr("默认从可识别的最小本地模型开始。逐档预检，单个加载，自动释放。请保持前台运行。不会下载模型。",
-                    "Starts with the smallest recognized local model. Each step checks memory, runs alone and unloads. Keep the app open. No downloads."))
-                .font(.callout).foregroundStyle(.secondary)
-            if subject != "hardware" { modelOptions }
+            if subject != "hardware" {
+                Text(tr("默认从可识别的最小本地模型开始。逐档预检，单个加载，自动释放。请保持前台运行。不会下载模型。",
+                        "Starts with the smallest recognized local model. Each step checks memory, runs alone and unloads. Keep the app open. No downloads."))
+                    .font(.callout).foregroundStyle(.secondary)
+                modelOptions
+            }
             referenceControls
         }
         if let report { CheckupResults(data: report) }
@@ -443,6 +445,17 @@ private struct HardwareScores: View {
             Text(tr("FFN/s 为固定前馈网络每秒处理的行数。复制带宽和 32K 单查询单头注意力仅代表各自负载。",
                     "FFN/s measures rows through a fixed network. Copy bandwidth and 32K single-head attention are workload-specific."))
                 .font(.caption).foregroundStyle(.secondary)
+            if hardware.issues.contains("memory_guard") {
+                let available = hardware.available.map { $0 / 1073741824.0 }
+                let required = hardware.requiredAvailable.map { $0 / 1073741824.0 }
+                HStack {
+                    Metric(tr("当前可用", "Available"), gib(available))
+                    Metric(tr("需要可用", "Required free"), gib(required))
+                }
+                Text(tr("关闭闲置的大型应用，等内存压力恢复正常后重试。",
+                        "Close unused large apps and retry once memory pressure is normal."))
+                    .font(.caption)
+            }
             if !hardware.issues.isEmpty {
                 Text(hardware.issues.map(checkLabel).joined(separator: " · ")).foregroundStyle(.orange)
             }

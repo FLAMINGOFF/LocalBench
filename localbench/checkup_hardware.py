@@ -157,8 +157,10 @@ def run(host, mode, check, progress):
             "status": "blocked", "power": None}
     executable = _tool()
     policy = capacity.default_policy(host.get("physical"))
+    data["required_available"] = policy["reserve"] + (512 << 20)
+    data["available"] = host.get("available")
     if (host.get("pressure") in ("warning", "critical") or not host.get("available")
-            or host["available"] < policy["reserve"] + (512 << 20)):
+            or host["available"] < data["required_available"]):
         data["issues"].append("memory_guard")
         return score(data)
     halt = threading.Event()
