@@ -1,6 +1,6 @@
 cask "localbench" do
-  version "0.5.0"
-  sha256 "98c075c94c04e3696fd89a4cd03c41b8740a85f382ec87101674b5b339c093de"
+  version "0.6.0"
+  sha256 "021bf90066208c0b8810a8998970d01a67112c1b1255f672818b798d1abe4e7f"
 
   url "https://github.com/FLAMINGOFF/LocalBench/releases/download/v#{version}/LocalBench-arm64.dmg"
   name "LocalBench"
