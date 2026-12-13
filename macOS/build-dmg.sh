@@ -44,6 +44,24 @@ mv "$work/packages/bin" "$work/scripts"
 mv "$work/packages/"* "$runtime/lib/python3.12/site-packages/"
 "$python" -I -B -m pip --isolated --disable-pip-version-check check
 "$python" -I -B Packaging/runtime.py "$app"
+echo "Bundling the pinned llama.cpp server, local libraries and license"
+llama=llama-b13171-bin-macos-arm64.tar.gz
+curl --fail --silent --show-error --location --retry 3 \
+    "https://github.com/ggml-org/llama.cpp/releases/download/b13171/$llama" -o "$work/$llama"
+(cd "$work" && echo "2aabc6be47f7287c30c734c6af2118a765b8e1db17bde84af3a34c134561d84b  $llama" | shasum -a 256 -c -)
+tar -xzf "$work/$llama" -C "$work"
+mkdir "$resources/llama"
+(
+    cd "$work/llama-b13171"
+    cp -p LICENSE llama-server libllama-server-impl.dylib "$resources/llama/"
+    # All dependencies are @rpath/*.1.dylib, with @loader_path as the run path.
+    for library in *.1.dylib; do
+        cp -pL "$library" "$resources/llama/$library"
+    done
+)
+for binary in "$resources/llama/"*.dylib "$resources/llama/llama-server"; do
+    codesign --force --timestamp=none --sign - "$binary"
+done
 codesign --force --timestamp=none --sign - "$app/Contents/MacOS/localbench"
 codesign --force --timestamp=none --sign - "$app"
 codesign --verify --deep --strict --verbose "$app"

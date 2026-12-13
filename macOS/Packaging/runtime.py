@@ -40,6 +40,7 @@ def main():
     shutil.copyfile(next(site.glob("transformers-*.dist-info/licenses/LICENSE")),
                     licenses / "Apache-2.0.txt")
     notices = [
+        "llama.cpp b13171 · https://github.com/ggml-org/llama.cpp/tree/b13171 · see llama/LICENSE",
         "CPython 3.12.16 and linked libraries: python-build-standalone 20261211.",
         "See licenses/ and PYTHON.json for license texts and build information.",
         "Python packages retain their licenses and metadata in runtime/lib/python3.12/site-packages.",

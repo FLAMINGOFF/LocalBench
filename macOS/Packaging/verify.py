@@ -45,6 +45,24 @@ def verify():
     else:
         print("No Metal device. Verified MLX files and versions, skipped GPU execution.")
 
+    from localbench.endpoints import _llama_server
+    server = Path(_llama_server())
+    assert server.samefile(contents / "Resources/llama/llama-server")
+    subprocess.run([server, "--version"], check=True, timeout=30)
+    env = dict(os.environ, LOCALBENCH_HOME=str(Path.home() / "lab-check"))
+    request = [cli, "lab", "--backend", "demo", "--model", "demo:a", "--quant-sweep", "--json"]
+    for suite in ("performance", "stress", "math", "logic", "code", "long", "vision", "tools", "agent", "custom"):
+        request += ["--suite", suite]
+    request += ["--dataset", str(Path(__file__).resolve().parents[2] / "examples/sample.jsonl")]
+    output = subprocess.check_output(request, env=env, timeout=90)
+    end = json.loads(output.splitlines()[-1])
+    assert end["status"] == "complete" and end["completed"] == end["total"] == 60
+    report = json.loads(subprocess.check_output(
+        [cli, "lab-show", end["run"], "--json", "--out", Path.home() / "lab-exports"], env=env, timeout=30))
+    assert report["synthetic"] and len(report["rows"]) == 20
+    assert Path(report["html"]).is_file() and Path(report["json"]).is_file()
+    print("Bundled llama-server and 20 Lab rows verified")
+
     # A fresh app launches doctor and then asks the CLI for its SQLite history.
     # CI runs as a disposable user. Don't open a window on a developer's Mac.
     if os.environ.get("LOCALBENCH_TEST_GUI") == "1":

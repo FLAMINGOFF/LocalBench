@@ -57,7 +57,7 @@ struct ReportPage: View {
                 Button("原样复测") {
                     app.repeatRun(report.run, seed: nil, calibrate: calibrate)
                 }
-                Button("换种子扩样") {
+                Button("换种子复测") {
                     app.repeatRun(report.run, seed: UInt32.random(in: 0...2_147_483_647),
                                   calibrate: calibrate)
                 }

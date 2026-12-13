@@ -157,6 +157,30 @@ def _amount(value):
     return value if type(value) is int and value >= 0 else None
 
 
+def default_policy(physical: int | None) -> dict:
+    """Return planning and monitoring thresholds for the host, in bytes.
+
+    These are initial protective settings, not measured working-set limits.
+    Small hosts keep at least 4 GiB of reserve and trip on less swap growth.
+    Unknown hosts retain the original workstation policy.
+    """
+    settings = (32, 16, 8, 8)
+    if _amount(physical):
+        for upper, profile in (
+            (16, (4, 3, 2, 1)),
+            (24, (6, 4, 2, 2)),
+            (32, (8, 6, 3, 2)),
+            (48, (12, 8, 4, 3)),
+            (64, (16, 10, 5, 4)),
+            (96, (24, 14, 7, 6)),
+        ):
+            if physical <= upper * GIB:
+                settings = profile
+                break
+    return dict(zip(("reserve", "warning", "emergency", "swap_growth"),
+                    (value * GIB for value in settings)))
+
+
 def kv_bytes(kv: dict, context: int) -> int | None:
     """Compute actual per-layout allocations, including optional grouped scales.
 
@@ -208,8 +232,9 @@ def preflight(config: dict, context: int, base: dict, policy: dict) -> dict:
         raise ValueError("上下文必须为正整数")
     blocked = list(config.get("errors") or [])
     high, near, missing = [], [], []
-    reserve = policy.get("reserve", 32 * GIB)
-    warning = policy.get("warning", 16 * GIB)
+    policy = default_policy(base.get("physical")) | policy
+    reserve = policy["reserve"]
+    warning = policy["warning"]
     if _amount(reserve) is None or _amount(warning) is None:
         raise ValueError("内存策略必须使用非负整数字节数")
     available = _amount(base.get("available"))
@@ -302,6 +327,8 @@ def preflight(config: dict, context: int, base: dict, policy: dict) -> dict:
     provisional = lower
     if not verified and cache:
         provisional = max(lower, max(sum(x or 0 for x in terms[k]) for k in ("prefill", "decode")) + cache)
+        if budget is not None and provisional * 10 >= budget * 9:
+            high.append(f"按未核实的 KV 布局估计为 {_gib(provisional)}，达到预算 90%，不宜试载")
     eligible = (
         not (blocked or high or near)
         and weights is not None
@@ -383,7 +410,7 @@ class Monitor:
     """
 
     def __init__(self, policy, base, on_stop, on_sample):
-        self.policy = policy
+        self.policy = default_policy(base.get("physical")) | policy
         self.base = base
         self.on_stop = on_stop
         self.on_sample = on_sample
@@ -423,7 +450,7 @@ class Monitor:
         pressure = row.get("pressure")
         if pressure == "critical":
             self._signal("emergency", "系统内存压力 critical")
-        elif available is not None and available < self.policy.get("emergency", 8 * GIB):
+        elif available is not None and available < self.policy["emergency"]:
             self._signal("emergency", f"可用内存仅 {_gib(available)}")
         self._check_gap(now)
         if available is not None:
@@ -432,9 +459,9 @@ class Monitor:
             self._signal("warning", "系统内存压力 warning")
         swap = row.get("swap")
         initial = self.base.get("swap")
-        low = available is not None and available < self.policy.get("warning", 16 * GIB)
+        low = available is not None and available < self.policy["warning"]
         growth = (swap is not None and initial is not None
-                  and swap - initial >= self.policy.get("swap_growth", 8 * GIB))
+                  and swap - initial >= self.policy["swap_growth"])
         for condition, reason in ((low, "可用内存持续偏低"), (growth, "交换空间持续超出增量阈值")):
             if not condition:
                 self._since.pop(reason, None)

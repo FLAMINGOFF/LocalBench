@@ -1,0 +1,160 @@
+"""Offline exercise of the export → GitHub draft → public board wire format."""
+
+import json
+import tempfile
+import unittest
+from pathlib import Path
+from unittest.mock import MagicMock, patch
+from urllib.parse import parse_qs, urlsplit
+
+from localbench import community
+
+
+def fixture(tps=45.0, **settings):
+    workload = dict(context=8192, input_tokens=256, output_tokens=128, concurrency=1,
+                    seed=0, repeat=3, warmup=1)
+    stats = {k: dict(mean=v, n=3) for k, v in
+             [("ttft_s", .24), ("total_s", 3.1), ("generation_tps", tps)]}
+    return dict(
+        version="0.3.0", backend="mlx", synthetic=False, status="complete",
+        run="private-run", created="private-time", settings=workload | settings,
+        device=dict(chip="Apple M5 Ultra", physical=512 << 30, uuid="private-id"),
+        rows=[dict(suite="performance", status="complete", model="/Users/private-account/Qwen3-32B-4bit",
+                   errors=0, count=3, identity=dict(digest="private-digest", key="private-auth"),
+                   prompt="private-prompt", raw="private-reply", metrics=stats)],
+    )
+
+
+def issue(export):
+    link = urlsplit(export["url"])
+    fields = {k: v[0] for k, v in parse_qs(link.query).items()}
+    return dict(fields, user={"login": "private-author"}, number=123, state="open")
+
+
+class CommunityTests(unittest.TestCase):
+    def setUp(self):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.home = Path(tmp.name)
+        self.file = self.home / "entry.json"
+
+    @patch.object(community.http.client, "HTTPSConnection", side_effect=AssertionError("unexpected network"))
+    def test_export_is_manual_and_redacted(self, _):
+        draft = community.export(fixture(), self.file)
+        link = urlsplit(draft["url"])
+        self.assertEqual((link.scheme, link.netloc, link.path),
+                         ("https", "github.com", "/FLAMINGOFF/LocalBench/issues/new"))
+        self.assertEqual(set(parse_qs(link.query)), {"title", "body"})
+        self.assertEqual(draft["entry"], json.loads(self.file.read_text()))
+        self.assertIn(self.file.read_text().strip(), issue(draft)["body"])
+        self.assertNotIn("private-", issue(draft)["body"])
+        self.assertEqual(draft["entry"]["model"], "qwen3-32b-4bit")
+        self.assertEqual(draft["entry"]["memory_gib"], 512)
+        self.assertIsNone(draft["entry"]["throughput_tps"])
+        self.assertFalse(self.file.stat().st_mode & 0o077)
+        self.assertEqual(community.board(self.home)["entries"], [])
+        config = fixture()
+        config["device"]["chip"] = "private-serial"
+        config["rows"][0]["model"] = "/Users/private-account/private-name"
+        self.assertNotIn("private-", issue(community.export(config, self.file))["body"])
+        config["backend"] = "openai"
+        config["rows"][0]["model"] = "https://private-host/v1/gpt-4"
+        exported = community.export(config, self.file)["entry"]
+        self.assertEqual((exported["chip"], exported["memory_gib"], exported["model"]), ("Unknown", 0, "other"))
+
+    def test_reject_synthetic_failed_and_ineligible_rows(self):
+        for override in (dict(synthetic=True), dict(backend="demo"), dict(status="paused")):
+            with self.assertRaises(ValueError):
+                community.export(fixture() | override, self.file)
+        for bad in (dict(status="failed"), dict(errors=1), dict(suite="custom"), dict(count=0)):
+            report = fixture()
+            report["rows"].insert(0, report["rows"][0] | bad)
+            for index in (0, -1, True, 2):
+                with self.assertRaises(ValueError):
+                    community.export(report, self.file, row=index)
+            self.assertEqual(community.export(report, self.file, row=1)["entry"]["suite"], "performance")
+        for bad in (0, -1, True, float("inf"), float("nan"), None):
+            with self.assertRaises(ValueError):
+                community.export(fixture(bad), self.file)
+
+    @patch.object(community.http.client, "HTTPSConnection", side_effect=AssertionError("unexpected network"))
+    def test_import_board_and_recompute_cohort_ranks(self, _):
+        values = [community.export(r, self.file)["entry"] for r in
+                  (fixture(), fixture(70), fixture(81, seed=2), fixture(82, repeat=6))]
+        self.file.write_text(json.dumps([*values, values[0]]))
+        board = community.board(self.home, source=self.file)
+        self.assertEqual((board["imported"], board["rejected"], board["synced"]), (4, 0, False))
+        self.assertEqual({r["generation_tps"]: r["rank"] for r in board["entries"]},
+                         {45: 2, 70: 1, 81: 1, 82: 1})
+        self.assertEqual(community.board(self.home, source=self.file)["imported"], 0)
+        self.assertEqual(community.board(self.home)["entries"], board["entries"])
+        board["entries"][0].update(rank=999, source="github", issue=45)
+        self.file.write_text(json.dumps(board))
+        shared = community.board(self.home / "peer", source=self.file)
+        self.assertEqual(shared["imported"], 4)
+        self.assertTrue(all(e["rank"] < 999 and e["issue"] is None and e["source"] == "local"
+                            for e in shared["entries"]))
+
+    def test_cache_and_import_are_untrusted(self):
+        good = community.export(fixture(), self.file)["entry"]
+        invalid = [None, [], dict(good, synthetic=True), dict(good, backend="demo"),
+                   dict(good, status="failed"), dict(good, generation_tps=1e7),
+                   dict(good, model="private-project"), dict(good, prompt="private-prompt"),
+                   dict(good, cohort="forged"), dict(good, chip="private-id")]
+        self.file.write_text(json.dumps([*invalid, good]))
+        board = community.board(self.home, source=self.file)
+        self.assertEqual((board["imported"], board["rejected"]), (1, len(invalid)))
+        cache = self.home / "community-v1.json"
+        self.assertNotIn("private-", cache.read_text())
+        for data in ('{"a":1,"a":2}', " " * (community._LIMIT + 1), "[" * 1500):
+            self.file.write_text(data)
+            with self.assertRaises(ValueError):
+                community.board(self.home, source=self.file)
+        cache.write_text(json.dumps(dict(local=[dict(good, chip="private-id")], github=[])))
+        with self.assertRaises(ValueError):
+            community.board(self.home)
+
+    @patch.object(community, "_page")
+    def test_sync_discards_github_metadata_and_closed_issues(self, page):
+        submission = issue(community.export(fixture(), self.file))
+        self.file.write_text(json.dumps(community.export(fixture(40), self.file)["entry"]))
+        community.board(self.home, source=self.file)
+        page.return_value = [
+            dict(title="normal issue"), dict(submission, pull_request={}),
+            dict(submission, body="malformed"), dict(submission, body="x" * 3000),
+            dict(submission, title=submission["title"][:-1]),
+            dict(submission, body=submission["body"].replace("\n", "\r\n")), submission,
+        ]
+        board = community.board(self.home, sync=True)
+        self.assertEqual((board["imported"], board["rejected"], board["synced"]), (1, 3, True))
+        self.assertEqual([r["issue"] for r in board["entries"]], [123, None])
+        self.assertNotIn("private-", (self.home / "community-v1.json").read_text())
+        page.side_effect = RuntimeError("unavailable")
+        with self.assertRaises(RuntimeError):
+            community.board(self.home, sync=True)
+        self.assertEqual(community.board(self.home)["entries"], board["entries"])
+        page.side_effect = None
+        page.return_value = []
+        entries = community.board(self.home, sync=True)["entries"]
+        self.assertEqual([r["source"] for r in entries], ["local"])
+
+    @patch.object(community.http.client, "HTTPSConnection")
+    def test_only_fixed_public_https_origin_size_pages_and_no_redirect(self, connection):
+        response = MagicMock(status=200)
+        response.read.return_value = json.dumps([{}] * community._PAGE_SIZE).encode()
+        connection.return_value.getresponse.return_value.__enter__.return_value = response
+        community.board(self.home, sync=True)
+        self.assertEqual(connection.call_count, community._PAGES)
+        connection.assert_called_with("api.github.com", timeout=6)
+        response.read.assert_called_with(community._LIMIT + 1)
+        for n, call in enumerate(connection.return_value.request.call_args_list, 1):
+            self.assertEqual(call.args[0], "GET")
+            self.assertTrue(call.args[1].startswith("/repos/FLAMINGOFF/LocalBench/issues?"))
+            self.assertTrue(call.args[1].endswith(f"&page={n}"))
+            self.assertEqual(set(call.kwargs["headers"]), {"User-Agent", "Accept"})
+        for status, data in ((302, b"[]"), (403, b"[]"), (200, b" " * (community._LIMIT + 1))):
+            response.status, response.read.return_value = status, data
+            before = connection.call_count
+            with self.assertRaises(RuntimeError):
+                community.board(self.home, sync=True)
+            self.assertEqual(connection.call_count, before + 1)

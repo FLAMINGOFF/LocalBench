@@ -6,13 +6,17 @@
 
 ## English
 
-### Install v0.2.1
+### Install v0.3.0
 
 The DMG is for **Apple Silicon Macs running macOS 15 or later**. It bundles the SwiftUI app, CLI, CPython, psutil, MLX-LM 0.32.2 and its MLX dependencies. You can run the demo without installing Python, Xcode, a model or a container service.
 
 1. Download the disk image and checksum above. In Terminal, run `shasum -a 256 ~/Downloads/LocalBench-arm64.dmg`. Compare the entire 64-character result with the checksum from the same release. If they differ, stop.
 2. Open the disk image and drag **LocalBench.app** into **Applications**. Eject the image, then launch LocalBench from Applications.
 3. This build is ad hoc signed and has not been notarized by Apple. If macOS blocks the first launch because it cannot verify the developer, use **System Settings → Privacy & Security → Open Anyway** only after checking the checksum and confirming that you trust the source. The checksum confirms file integrity. Verify the release source separately.
+
+### Benchmark Lab
+
+Choose **评测实验室 → 新建评测**. Select a backend, add one or more models and choose the suites. Start with the demo to explore **对比结果** and **本地历史** without weights. Use **社区榜单** for voluntary local imports or explicit GitHub sync. Review the [Lab guide](../docs/lab.md#english) before sharing data. The DMG includes the pinned llama.cpp b13171 server for local GGUF files. Existing API servers remain under your control.
 
 ### Run your first comparison
 
@@ -81,13 +85,17 @@ The script writes `dist/LocalBench-arm64.dmg` and `dist/LocalBench-arm64.dmg.sha
 
 ## 简体中文
 
-### 安装 v0.2.1
+### 安装 v0.3.0
 
 DMG 仅适用于 **Apple Silicon Mac，需 macOS 15 或更新版本**。安装包包含 SwiftUI 客户端、命令行、CPython、psutil、MLX-LM 0.32.2 及其 MLX 依赖。运行演示无需另装 Python、Xcode、模型或容器服务。
 
 1. 下载 [LocalBench-arm64.dmg](https://github.com/FLAMINGOFF/LocalBench/releases/latest/download/LocalBench-arm64.dmg) 和同一版本的 [SHA-256 校验文件](https://github.com/FLAMINGOFF/LocalBench/releases/latest/download/LocalBench-arm64.dmg.sha256)。在终端执行 `shasum -a 256 ~/Downloads/LocalBench-arm64.dmg`，逐一核对校验值的 64 个字符。如不一致，请停止安装。
 2. 打开磁盘映像，将 **LocalBench.app** 拖入**应用程序**文件夹。推出磁盘映像，从“应用程序”打开 LocalBench。
 3. 本版本采用临时签名，未经 Apple 公证。首次启动时，若 macOS 因无法验证开发者而阻止打开，只有在核对校验值且信任来源后，才可前往**系统设置 → 隐私与安全性 → 仍要打开**。校验值用于确认文件完整性，发布来源需单独核实。
+
+### 评测实验室
+
+选择**评测实验室 → 新建评测**，指定后端，添加一个或多个模型并选择套件。合成回放无需权重，可直接体验**对比结果**和**本地历史**。**社区榜单**支持本地导入，点击同步才读取 GitHub。分享前请阅读[实验室指南](../docs/lab.md#简体中文)。DMG 内置固定版本的 llama.cpp b13171，可直接选择本机 GGUF 文件。已有的 API 服务由你自行管理。
 
 ### 第一次对比
 

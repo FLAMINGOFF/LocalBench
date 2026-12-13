@@ -98,6 +98,7 @@ public struct PlanPreview: Decodable {
 }
 
 public struct Event: Decodable {
+    public let model, suite: String?
     public let run, event, config, phase, status, reason: String?
     public let `case`: String?
     public let context, completed, total, inputTokens: Int?

@@ -1,0 +1,5 @@
+{"id":"capital","prompt":"What is the capital of Australia? Only the city name.","expected":"Canberra"}
+{"id":"extract","prompt":"甲组有七人，乙组有九人。仅输出 JSON 对象，键为 A 和 B，值为对应人数整数。","rubric":"json","expected":{"A":7,"B":9}}
+{"id":"ratio","prompt":"Write 2/3 as a decimal with at least three digits after the point.","rubric":"number","expected":0.6666666667,"tolerance":0.0005}
+{"id":"keywords","prompt":"请用一句中文同时提到日出和日落。","rubric":"contains","expected":["日出","日落"]}
+{"id":"colour","prompt":"What colour is a ripe lemon? One word only.","rubric":"any_of","expected":["yellow","Yellow"]}

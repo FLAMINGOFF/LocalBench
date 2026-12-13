@@ -1,0 +1,333 @@
+"""Loopback-only backend integration with no model downloads."""
+
+import hashlib
+import json
+import os
+import struct
+import sys
+import tempfile
+import threading
+import unittest
+from concurrent.futures import ThreadPoolExecutor
+from http.server import BaseHTTPRequestHandler
+from pathlib import Path
+from socketserver import TCPServer, ThreadingMixIn
+from unittest.mock import patch
+
+import psutil
+
+from localbench import endpoints
+
+MESSAGES = [{"role": "user", "content": "prompt"}]
+
+
+class API(BaseHTTPRequestHandler):
+    def log_message(self, *args):
+        pass
+
+    def respond(self, body, status=200, kind="application/json"):
+        self.send_response(status)
+        self.send_header("Content-Type", kind)
+        self.send_header("Content-Length", str(len(body)))
+        self.end_headers()
+        self.wfile.write(body)
+
+    def do_GET(self):
+        self.server.requests.append((self.path, self.headers.get("Authorization"), None))
+        if self.path == "/v1/models":
+            self.respond(b'{"data":[{"id":"local"},{"id":"model:cloud"}]}')
+        else:
+            self.send_response(302)
+            self.send_header("Location", "/v1/models")
+            self.end_headers()
+
+    def do_POST(self):
+        data = json.loads(self.rfile.read(int(self.headers["Content-Length"])))
+        self.server.requests.append((self.path, self.headers.get("Authorization"), data))
+        if self.path == "/apply-template":
+            self.respond(b'{"prompt":"rendered"}')
+            return
+        if self.path == "/tokenize":
+            self.respond(b'{"tokens":[1,2,3]}')
+            return
+        model = data["model"]
+        if model == "busy":
+            self.send_response(200)
+            self.send_header("Content-Type", "text/event-stream")
+            self.end_headers()
+            self.server.busy.set()
+            self.server.release.wait(3)
+            return
+        if model == "error":
+            self.respond(b'{"error":"sensitive marker"}', 401)
+            return
+        if model == "legacy":
+            if data["stream"]:
+                self.respond(b'{"error":"stream unsupported"}', 422)
+            else:
+                self.respond(b'{"choices":[{"message":{"content":"ok"}}]}')
+            return
+        if model == "tools":
+            deltas = [
+                {
+                    "tool_calls": [
+                        {
+                            "id": "t",
+                            "index": 0,
+                            "type": "function",
+                            "function": {"name": "calc", "arguments": '{"a":'},
+                        }
+                    ]
+                },
+                {"tool_calls": [{"index": 0, "function": {"arguments": "4}"}}]},
+            ]
+        elif model in ("estimate", "hidden"):
+            deltas = [{"content": "a"}, {"content": "b"}]
+            if model == "hidden":
+                deltas.insert(0, {"reasoning_content": "hidden"})
+        else:
+            deltas = [{"reasoning_content": "hidden"}, {"content": "   "}, {"content": "结果"}]
+        chunks = [{"choices": [{"delta": d}]} for d in deltas]
+        if model != "broken":
+            chunks.append(
+                {
+                    "choices": [],
+                    "usage": {"prompt_tokens": 12, "completion_tokens": 7},
+                    "timings": {"predicted_per_second": 21.5},
+                }
+            )
+        if model in ("estimate", "hidden"):
+            del chunks[-1]["timings"]
+        data = b": heartbeat\n\n" + b"".join(
+            b"data: " + json.dumps(chunk).encode() + b"\n\n" for chunk in chunks
+        )
+        if model != "broken":
+            data += b"data: [DONE]\n\n"
+        self.respond(data, kind="text/event-stream")
+
+
+class Server(ThreadingMixIn, TCPServer):
+    daemon_threads = True
+
+
+class Endpoints(unittest.TestCase):
+    def setUp(self):
+        self.server = Server(("127.0.0.1", 0), API)
+        self.server.requests = []
+        self.server.busy = threading.Event()
+        self.server.release = threading.Event()
+        self.url = f"http://localhost:{self.server.server_address[1]}"
+        self.addCleanup(self.server.server_close)
+        self.addCleanup(self.server.shutdown)
+        self.addCleanup(self.server.release.set)
+        worker = threading.Thread(target=self.server.serve_forever, args=(0.01,), daemon=True)
+        worker.start()
+
+    def test_reject_remote_credentials_proxies_redirects(self):
+        for url in (
+            "http://127.0.0.1.example.org/v1",
+            "http://example.com:8000",
+            "http://127.0.0.1@localhost",
+            "https://localhost?api-key=secret",
+            "http://[2001:db8::1]:80",
+            "file:///tmp",
+            "http://127.1",
+        ):
+            with self.assertRaises(ValueError):
+                endpoints.Client("openai", "model", url=url)
+        with self.assertRaisesRegex(RuntimeError, "302"):
+            endpoints.list_models("openai", self.url + "/redirect")
+        self.assertEqual(len(self.server.requests), 1)
+        with patch.dict(os.environ, HTTP_PROXY="http://127.0.0.1:1", LOCALBENCH_API_KEY="key"):
+            for backend in endpoints.DEFAULT_URLS:
+                models = endpoints.list_models(backend, self.url + "/v1/")
+                self.assertIn("local", models)
+                self.assertEqual("model:cloud" in models, backend != "ollama-api")
+                self.assertEqual(self.server.requests[-1][1], "Bearer key")
+        with self.assertRaises(ValueError):
+            endpoints.Client("ollama-api", "model:cloud")
+
+    def test_stream_and_concurrency(self):
+        with (
+            endpoints.Client("lmstudio", "normal", url=self.url, concurrency=3) as client,
+            ThreadPoolExecutor(3) as pool,
+        ):
+            results = list(pool.map(client.chat, [MESSAGES] * 6))
+        self.assertEqual(len(results), 6)
+        for result in results:
+            self.assertTrue(result["streamed"])
+            self.assertEqual(result["text"].strip(), "结果")
+            self.assertEqual(result["completion_tokens"], 7)
+            self.assertEqual(result["prompt_tokens"], 12)
+            self.assertEqual(result["generation_tps"], 21.5)
+            self.assertEqual(result["generation_source"], "server")
+            self.assertLessEqual(result["ttft_s"], result["total_s"])
+
+    def test_estimation_requires_visible_reasoning_free_boundaries(self):
+        with endpoints.Client("openai", "estimate", url=self.url) as client:
+            result = client.chat(MESSAGES)
+            self.assertEqual(result["generation_source"], "estimated")
+            self.assertGreater(result["generation_tps"], 0)
+        with endpoints.Client("openai", "hidden", url=self.url) as client:
+            self.assertIsNone(client.chat(MESSAGES)["generation_tps"])
+
+    def test_image_tool_fragments(self):
+        tools = [{"type": "function", "function": {"name": "calc"}}]
+        image = {"type": "image_url", "image_url": {"url": "data:image/png;base64,YQ=="}}
+        parts = [{"role": "user", "content": [image]}]
+        with endpoints.Client("openai", "tools", url=self.url) as client:
+            result = client.chat(parts, tools=tools)
+            self.assertIsNone(result["ttft_s"])
+            call = result["tool_calls"][0]
+            self.assertEqual(call["function"], {"name": "calc", "arguments": '{"a":4}'})
+            self.assertEqual(self.server.requests[-1][2]["tools"], tools)
+            image["image_url"]["url"] = "https://example.invalid/a.jpg"
+            with self.assertRaises(ValueError):
+                client.chat(parts)
+
+    def test_count(self):
+        with endpoints.Client("omlx", "m", url=self.url) as client, self.assertRaises(NotImplementedError):
+            client.count("test")
+        with endpoints.Client("llama.cpp", "m", url=self.url) as client:
+            self.assertEqual(client.count("test"), 3)
+        self.assertEqual(
+            self.server.requests[-1][2], {"content": "rendered", "add_special": True, "parse_special": True}
+        )
+
+    def test_no_disclosure_or_partial_replay(self):
+        with endpoints.Client("openai", "error", url=self.url) as client:
+            with self.assertRaises(RuntimeError) as caught:
+                client.chat(MESSAGES)
+            self.assertNotIn("sensitive", str(caught.exception))
+        with (
+            endpoints.Client("openai", "broken", url=self.url) as client,
+            self.assertRaises(ConnectionError),
+        ):
+            client.chat(MESSAGES)
+        self.assertEqual(len(self.server.requests), 2)
+
+    def test_rejected_stream_fallback(self):
+        with endpoints.Client("openai", "legacy", url=self.url) as client:
+            result = client.chat(MESSAGES)
+            self.assertFalse(result["streamed"])
+            self.assertIsNone(result["ttft_s"])
+            self.assertIsNone(result["generation_tps"])
+            self.assertEqual(result["text"], "ok")
+        self.assertEqual([r[2]["stream"] for r in self.server.requests], [True, False])
+
+    def test_timeout_and_cancel(self):
+        with (
+            endpoints.Client("openai", "busy", url=self.url, timeout=0.15) as client,
+            self.assertRaises(TimeoutError),
+        ):
+            client.chat(MESSAGES)
+        self.server.busy.clear()
+        with (
+            endpoints.Client("openai", "busy", url=self.url, timeout=10) as client,
+            ThreadPoolExecutor(1) as pool,
+        ):
+            task = pool.submit(client.chat, MESSAGES)
+            self.assertTrue(self.server.busy.wait(1))
+            client.cancel()
+            with self.assertRaises(InterruptedError):
+                task.result(timeout=1)
+
+
+FAKE = r"""
+import json, os, sys
+from http.server import BaseHTTPRequestHandler
+from pathlib import Path
+from socketserver import TCPServer
+
+def arg(name):
+    return sys.argv[sys.argv.index(name)+1]
+
+assert "--offline" in sys.argv and "--no-webui" in sys.argv and "--jinja" in sys.argv
+assert arg("--host") == "127.0.0.1" and arg("--ctx-size") == "16384" and arg("--parallel") == "2"
+assert "HTTP_PROXY" not in os.environ and "LOCALBENCH_API_KEY" not in os.environ
+Path(arg("-m")).with_suffix(".pid").write_text(str(os.getpid()))
+
+class API(BaseHTTPRequestHandler):
+    def do_GET(self):
+        assert self.headers["Authorization"] == "Bearer " + os.environ["LLAMA_API_KEY"]
+        self.send_response(200)
+        self.end_headers()
+        if self.path == "/props":
+            self.wfile.write(b'{"default_generation_settings":{"n_ctx":8192}}')
+        else:
+            self.wfile.write(json.dumps({"data":[{"id":arg("--alias")}]}).encode())
+    def do_POST(self):
+        request = json.loads(self.rfile.read(int(self.headers["Content-Length"])))
+        assert self.path == "/tokenize" or request["model"] == arg("--alias")
+        self.send_response(200)
+        self.end_headers()
+        if self.path == "/apply-template":
+            self.wfile.write(b'{"prompt":"rendered"}')
+        elif self.path == "/tokenize":
+            self.wfile.write(b'{"tokens":[1,2,3]}')
+        else:
+            self.wfile.write(b'{"choices":[{"message":{"content":"ok"}}],"usage":{"prompt_tokens":3}}')
+TCPServer(("127.0.0.1", int(arg("--port"))), API).serve_forever()
+"""
+
+
+class ManagedGGUF(unittest.TestCase):
+    def setUp(self):
+        folder = tempfile.TemporaryDirectory()
+        self.addCleanup(folder.cleanup)
+        server = Path(folder.name) / "llama-server"
+        server.write_text("#!" + sys.executable + "\n" + FAKE)
+        server.chmod(0o700)
+        self.model = Path(folder.name) / "tiny model.gguf"
+
+        def field(s):
+            return struct.pack("<Q", len(s)) + s.encode()
+
+        self.blob = (
+            b"GGUF"
+            + struct.pack("<IQQ", 3, 1, 2)
+            + field("general.architecture")
+            + struct.pack("<I", 8)
+            + field("llama")
+            + field("general.file_type")
+            + struct.pack("<II", 4, 15)
+            + b"weights"
+        )
+        self.model.write_bytes(self.blob)
+        env = patch.dict(
+            os.environ,
+            LOCALBENCH_LLAMA_SERVER=str(server),
+            LOCALBENCH_GGUF_PATH=folder.name,
+            LOCALBENCH_API_KEY="secret",
+        )
+        env.start()
+        self.addCleanup(env.stop)
+
+    def test_discovery_and_missing_or_malformed_gguf(self):
+        self.assertEqual(endpoints.list_models("gguf"), [str(self.model)])
+        with self.assertRaises(ValueError):
+            endpoints.Client("gguf", "relative.gguf")
+        self.model.write_bytes(b"not a model")
+        with self.assertRaises(ValueError), endpoints.Client("gguf", str(self.model)):
+            self.fail("invalid GGUF started")
+
+    def test_preflight_and_owned_shutdown(self):
+        with (
+            patch("localbench.lab_local.gguf_preflight", return_value=({}, {}, {})) as check,
+            patch("localbench.capacity.Monitor"),
+            endpoints.Client("gguf", str(self.model), concurrency=2, timeout=3) as client,
+        ):
+            pid = int(self.model.with_suffix(".pid").read_text())
+            self.assertTrue(psutil.pid_exists(pid))
+            self.assertEqual(client.identity["digest"], hashlib.sha256(self.blob).hexdigest())
+            self.assertEqual(client.identity["quantization"], "Q4_K_M")
+            self.assertEqual(client.identity["bits"], 4)
+            self.assertEqual(check.call_args.kwargs["metadata"]["general.architecture"], "llama")
+            self.assertEqual(check.call_args.kwargs["weights"], len(self.blob))
+            self.assertEqual(client.count("prompt"), 3)
+            reply = client.chat(MESSAGES)
+            self.assertEqual(reply["text"], "ok")
+            self.assertIs(reply["truncated"], False)
+            self.assertEqual(reply["context"], 8192)
+            self.assertNotIn("secret", str(client.identity))
+        self.assertFalse(psutil.pid_exists(pid))

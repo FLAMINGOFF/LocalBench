@@ -28,6 +28,16 @@ struct Dashboard: View {
             VStack(spacing: 0) {
                 List {
                     Button {
+                        app.page = .lab
+                        if app.labTab != .community { app.refreshLabHistory() }
+                    } label: {
+                        Label("评测实验室", systemImage: "testtube.2")
+                            .font(.headline).foregroundStyle(.teal)
+                    }
+                    .buttonStyle(.plain)
+                    .disabled(app.busy)
+                    .listRowBackground(app.page == .lab ? Color.teal.opacity(0.15) : Color.clear)
+                    Button {
                         app.page = .plan
                     } label: {
                         Label("测试计划", systemImage: "slider.horizontal.3").font(.headline)
@@ -35,12 +45,12 @@ struct Dashboard: View {
                     .buttonStyle(.plain)
                     .disabled(app.busy)
                     .listRowBackground(app.page == .plan ? Color.teal.opacity(0.15) : Color.clear)
-                    if !app.live.run.isEmpty || app.running {
+                    if !app.live.run.isEmpty || (app.running && app.page != .lab) {
                         Button {
                             app.page = .progress
                         } label: {
                             Label("运行进度", systemImage: "waveform.path.ecg")
-                        }.buttonStyle(.plain)
+                        }.buttonStyle(.plain).disabled(app.busy && app.page == .lab)
                     }
                     Section("运行历史") {
                         if app.history.isEmpty {
@@ -102,6 +112,7 @@ struct Dashboard: View {
                 }
                 if app.busy && !app.running { ProgressView().progressViewStyle(.linear) }
                 switch app.page {
+                case .lab: LabPage()
                 case .plan: Planner()
                 case .progress: ProgressPage()
                 case .report:
@@ -168,7 +179,7 @@ func label(_ key: String) -> String {
         "pass": "通过", "fail": "未通过", "unverified": "未验证", "untested": "未测",
         "na": "不适用", "complete": "已完成", "completed": "已完成", "incomplete": "未完成",
         "paused": "暂停", "stopped": "已停止", "interrupted": "已中断", "running": "运行中",
-        "scheduled": "待执行", "expired": "已过期", "failed": "故障", "cancelled": "已取消",
+        "error": "错误", "partial": "部分完成", "scheduled": "待执行", "expired": "已过期", "failed": "故障", "cancelled": "已取消",
         "first": "首跑", "warmup": "预热", "short": "短测", "zh": "中文", "python": "Python",
         "document": "同文档测速", "retrieval": "长文检索", "soak": "持续测试", "done": "完成", "skipped": "跳过",
         "dispatch": "派题", "result": "判定完成", "verified": "已验证", "prefill": "读入",

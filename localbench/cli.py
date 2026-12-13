@@ -77,6 +77,8 @@ def arguments(argv):
     export.add_argument("--formats", default="html,json")
     export.add_argument("--out", type=Path, default=Path("reports"))
     export.add_argument("--include-raw", action="store_true", help="导出主动保留的回答原文")
+    from . import lab_cli
+    lab_cli.register(command)
     return root.parse_args(argv)
 
 
@@ -237,6 +239,9 @@ def main(argv=None):
     args = arguments(argv)
     try:
         home = Path(os.environ.get("LOCALBENCH_HOME", "~/.localbench")).expanduser()
+        if args.command in ("lab", "lab-history", "lab-models", "lab-show", "community"):
+            from . import lab_cli
+            return lab_cli.dispatch(args, home)
         if args.command == "doctor":
             from importlib import metadata
             from shutil import which

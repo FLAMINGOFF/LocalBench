@@ -8,11 +8,11 @@
 
 ## English
 
-LocalBench checks whether a local model fits in memory, then compares one or two MLX-LM or Ollama configurations on the same tasks. The report separates response time, accuracy, retrieval, stability and work completed in a fixed window.
+LocalBench benchmarks local language and vision models on Apple Silicon. Compare runtimes, model sizes and quantizations using repeatable workloads. The report separates response time, accuracy, retrieval, stability and work completed in a fixed window.
 
-### Install v0.2.1
+### Install v0.3.0
 
-**Apple Silicon · macOS 15 or later.** Download the DMG and its SHA-256 file above. The app includes the SwiftUI interface, command-line tool, CPython, psutil, MLX-LM 0.32.2 and its MLX dependencies. No Python setup is required.
+**Apple Silicon · macOS 15 or later.** Download the DMG and its SHA-256 file above. The app includes the SwiftUI interface, command-line tool, CPython, psutil, llama.cpp b13171, MLX-LM 0.32.2 and its MLX dependencies. No Python setup is required.
 
 1. Check the download in Terminal with `shasum -a 256 ~/Downloads/LocalBench-arm64.dmg`. Compare all 64 characters with the checksum in the `.sha256` file from the same release. Stop if they differ.
 2. Open the DMG and drag **LocalBench.app** into **Applications**. Eject the disk image, then open LocalBench from Applications.
@@ -20,7 +20,32 @@ LocalBench checks whether a local model fits in memory, then compares one or two
 
 Model weights, Ollama and Docker are separate. You can run the demo without any of them. LocalBench does not fetch missing weights, pull container images or change system limits.
 
-### Try a benchmark
+### Benchmark Lab
+
+Open **评测实验室** in the sidebar. Pick a backend, add models in the order to test, then select one or more suites. For a no-setup preview, keep the demo models. Results, history, HTML/JSON export and the voluntary community board are available from this page. The original **测试计划** workflow remains available for supervised calibration, paired comparisons and scheduled runs.
+
+| Goal | Lab options |
+| --- | --- |
+| Measure speed alone | `performance` separates time to first text, input and generation speeds where reported, and end-to-end throughput. |
+| Compare models | Repeat `--model` for a serial queue. `--quant-sweep` discovers matching quantization names and compares with the first completed model. Check the identity and workload before interpreting a delta. |
+| Measure variability | `--repeat` sets measured rounds. Warm-up waves are excluded. Reports give a 95% bootstrap interval when at least two rounds supply a metric. |
+| Exercise model skills | `math`, `logic`, `code`, multi-target and cross-passage `long`, `vision`, `tools`, multi-step `agent` and `custom` [JSONL](examples/sample.jsonl). |
+| Test concurrency | `stress` issues 1–16 simultaneous requests per wave and reports aggregate tokens/s, error rate and request P50/P95. |
+| Run local inference | Managed MLX-LM, Ollama and GGUF, or loopback LM Studio, llama.cpp, oMLX, Ollama API and other OpenAI-compatible services. |
+
+```sh
+alias localbench='/Applications/LocalBench.app/Contents/MacOS/localbench'
+localbench lab --backend demo --model demo:a --quant-sweep --suite performance --suite math --suite stress --repeat 5 --out reports
+localbench lab-models --backend lmstudio
+localbench lab --backend gguf --model "$HOME/Models/Example-8B-Q4_K_M.gguf" --quant-sweep --repeat 5
+localbench lab-history
+```
+
+Only the first benchmark uses synthetic data. For the other commands, start LM Studio or substitute your own local GGUF path. Managed MLX and Ollama accept serial text. Use a compatible vision server for images. Tool and agent tasks use simulated functions without executing model-generated code. A loopback service can log or forward input. Check its policies before sending sensitive data.
+
+[Lab guide](docs/lab.md#english) · [Backends](docs/endpoints.md#english) · [Task and JSONL formats](docs/tasks.md#english) · [Opt-in leaderboard](docs/community.md#english)
+
+### Try a classic benchmark
 
 In the app, click **载入合成示例** (Load demo), **生成预检清单** (Preflight), then **立即开始** (Start). Open a result from history to compare individual answers or export an offline report. The app and reports currently use Chinese labels.
 
@@ -58,7 +83,7 @@ localbench plan --a local-4bit --b /absolute/path/to/mlx --preset standard \
 
 `plan` inspects metadata and may start Ollama for local queries. Inference begins only when you execute a plan. Requests run serially. Review each tier’s memory margin and missing evidence before running `localbench run compare.json`.
 
-**Preflight cannot guarantee safety.** The default policy reserves 32 GiB, warns below 16 GiB available and stops in an emergency below 8 GiB. These defaults may block smaller Macs. Plan flags include `--reserve-gib`, `--warning-gib`, `--emergency-gib` and `--swap-growth-gib`. Never invent capacity measurements to pass a check.
+**Preflight cannot guarantee safety.** Default thresholds [scale with physical memory](docs/capacity.md). A 16 GiB Mac reserves 4 GiB, warns below 3 GiB available and stops below 2 GiB. Plan flags include `--reserve-gib`, `--warning-gib`, `--emergency-gib` and `--swap-growth-gib`. Never invent capacity measurements to pass a check.
 
 Missing components, unsupported architectures and known budget overruns block loading. Incomplete evidence can pause a run. Use `localbench run compare.json --calibrate` only while supervising an eligible plan. Each tier is checked again. For unattended runs, read the [capacity and evidence guide](docs/capacity.md) before using `profile` and `--evidence`. A single peak cannot establish every memory requirement.
 
@@ -109,7 +134,7 @@ During a run, Ctrl-C pauses and SIGTERM stops. Recovery checks resource ownershi
 
 SQLite history lives at `~/.localbench/history.sqlite3`. Set `LOCALBENCH_HOME` to choose another directory. Protect the database and plans because they contain local model paths and run metadata. Prompts, raw answers and candidate code are excluded by default. Explicitly opt in with `plan --retain-raw` to save answers locally, then separately use `report --include-raw` for a distinct export containing them. HTML reports have no scripts or external assets.
 
-Append `--json` to a subcommand for machine-readable output. Runs emit one flushed v2 event per line. Exit code 0 means the command succeeded. Code 2 includes paused, blocked and incomplete runs. A wrong answer alone does not cause a process error.
+Append `--json` to a subcommand for machine-readable output. Classic runs emit v2 events. Lab emits one JSON event per line. Exit code 0 means the command succeeded. Code 2 includes paused, blocked and incomplete runs. A wrong answer alone does not cause a process error.
 
 ### Run from source
 
@@ -137,11 +162,11 @@ See the [macOS build guide](macOS/README.md#english), [design](LocalBench_Design
 
 ## 简体中文
 
-LocalBench 先预检内存，再用相同任务评测一套或两套本地 MLX-LM、Ollama 配置。报告分开展示响应时间、正确率、长文检索、运行稳定性和固定时间内的完成量。
+LocalBench 用可重复的任务在 Apple Silicon 上测试本地语言和视觉模型，比较不同推理框架、模型规模和量化版本。报告分开展示响应时间、正确率、长文检索、运行稳定性和固定时间内的完成量。
 
-### 安装 v0.2.1
+### 安装 v0.3.0
 
-**仅适用于 Apple Silicon，需 macOS 15 或更新版本。** 下载 [LocalBench-arm64.dmg](https://github.com/FLAMINGOFF/LocalBench/releases/latest/download/LocalBench-arm64.dmg) 和同一版本的 [SHA-256 校验文件](https://github.com/FLAMINGOFF/LocalBench/releases/latest/download/LocalBench-arm64.dmg.sha256)。安装包内含 SwiftUI 客户端、命令行、CPython、psutil、MLX-LM 0.32.2 及其 MLX 依赖，无需另装或配置 Python。
+**仅适用于 Apple Silicon，需 macOS 15 或更新版本。** 下载 [LocalBench-arm64.dmg](https://github.com/FLAMINGOFF/LocalBench/releases/latest/download/LocalBench-arm64.dmg) 和同一版本的 [SHA-256 校验文件](https://github.com/FLAMINGOFF/LocalBench/releases/latest/download/LocalBench-arm64.dmg.sha256)。安装包内含 SwiftUI 客户端、命令行、CPython、psutil、llama.cpp b13171、MLX-LM 0.32.2 及其 MLX 依赖，无需另装或配置 Python。
 
 1. 在终端运行 `shasum -a 256 ~/Downloads/LocalBench-arm64.dmg`。将结果中的 64 个字符与 `.sha256` 文件逐一核对。如不一致，请停止安装。
 2. 打开 DMG，将 **LocalBench.app** 拖入**应用程序**文件夹。推出磁盘映像，从“应用程序”打开 LocalBench。
@@ -149,7 +174,32 @@ LocalBench 先预检内存，再用相同任务评测一套或两套本地 MLX-L
 
 模型权重、Ollama 和 Docker 均需按用途另行准备。演示不依赖这三项。LocalBench 不会自动下载模型、拉取容器镜像或修改系统限制。
 
-### 先跑一次演示
+### 评测实验室
+
+打开侧栏的**评测实验室**，选择后端，按顺序添加模型，再勾选一项或多项测试。保留默认合成模型即可体验。结果对比、历史、HTML/JSON 导出和自愿参与的社区榜单都在此页。原有**测试计划**保留前台校准、双模型对照与定时执行。
+
+| 目标 | 操作与指标 |
+| --- | --- |
+| 独立测速 | `performance` 分开显示首段正文等待、可获得的输入与生成速度、端到端吞吐量。 |
+| 批量对比 | 多次指定 `--model` 建立串行队列。`--quant-sweep` 按名称寻找相同规模的量化版本，以首个完成的模型为基准。解读差异前请核对模型身份与实际负载。 |
+| 评估波动 | `--repeat` 指定正式轮数，不计预热。至少两轮有数据时给出均值的 95% 自助法置信区间。 |
+| 专项能力 | 数学 `math`、逻辑 `logic`、代码 `code`、多目标检索与跨段推理 `long`、视觉 `vision`、工具调用 `tools`、多步任务 `agent`、[自定义 JSONL](examples/sample.jsonl) `custom`。 |
+| 并发压力 | `stress` 每轮并发 1 至 16 个请求，统计总吞吐量、错误率与请求延迟 P50/P95。 |
+| 运行后端 | 受管 MLX-LM、Ollama、GGUF，或连接本机 LM Studio、llama.cpp、oMLX、Ollama API 和其他 OpenAI 兼容服务。 |
+
+```sh
+alias localbench='/Applications/LocalBench.app/Contents/MacOS/localbench'
+localbench lab --backend demo --model demo:a --quant-sweep --suite performance --suite math --suite stress --repeat 5 --out reports
+localbench lab-models --backend lmstudio
+localbench lab --backend gguf --model "$HOME/Models/Example-8B-Q4_K_M.gguf" --quant-sweep --repeat 5
+localbench lab-history
+```
+
+第一条评测用合成数据。其他示例需先启动 LM Studio 或换成本机 GGUF 路径。受管 MLX 与 Ollama 支持串行文本，图片题请连接支持视觉的本机服务。工具和多步任务采用模拟函数，不执行模型生成的代码。本机服务可能记录或转发输入，发送敏感内容前请先确认服务设置。
+
+[实验室指南](docs/lab.md#简体中文) · [后端配置](docs/endpoints.md#简体中文) · [专项题与 JSONL 格式](docs/tasks.md#简体中文) · [自愿参与的社区榜单](docs/community.md#简体中文)
+
+### 经典测试演示
 
 打开应用，依次点击**载入合成示例**、**生成预检清单**、**立即开始**。在历史记录中选择结果，可查看同题判定依据或导出离线报告。客户端和报告目前使用中文。
 
@@ -187,7 +237,7 @@ localbench plan --a local-4bit --b /absolute/path/to/mlx --preset standard \
 
 `plan` 检查元数据，可能启动 Ollama 进行本地查询。只有执行计划时才发起推理。请求串行执行。请先复核各档内存余量和缺失证据，再运行 `localbench run compare.json`。
 
-**容量预检不能保证安全。** 默认预留 32 GiB，可用内存低于 16 GiB 时预警，低于 8 GiB 时紧急停止。这些默认值可能阻止小内存设备加载模型。可在计划中指定 `--reserve-gib`、`--warning-gib`、`--emergency-gib` 和 `--swap-growth-gib`。不要为了通过预检而虚填实测数据。
+**容量预检不能保证安全。** 默认阈值[根据物理内存分档](docs/capacity.md)。例如 16 GiB 的 Mac 默认预留 4 GiB，可用内存低于 3 GiB 时预警，低于 2 GiB 时紧急停止。可在计划中指定 `--reserve-gib`、`--warning-gib`、`--emergency-gib` 和 `--swap-growth-gib`。不要为了通过预检而虚填实测数据。
 
 缺少组件、架构不兼容或已知超预算时会阻止加载。证据不足时可能暂停。只有符合校准条件且有人值守时，才使用 `localbench run compare.json --calibrate`，程序会逐档复核。无人值守前请先阅读[容量和测量依据](docs/capacity.md)，了解 `profile` 和 `--evidence`。单次峰值无法证明所有内存需求。
 
@@ -238,7 +288,7 @@ localbench repeat RUN_ID --seed 73
 
 SQLite 历史存放在 `~/.localbench/history.sqlite3`，可用 `LOCALBENCH_HOME` 更换目录。数据库和计划包含本地模型路径及运行信息，请妥善保管。默认不存提示词、回答原文或候选源码。需回看时用 `plan --retain-raw` 主动保留回答，再用 `report --include-raw` 单独导出。含原文的报告使用不同文件名。HTML 无脚本、无外部资源。
 
-各子命令可在末尾加 `--json`。运行时逐行刷新 v2 事件。退出码 0 表示命令成功，2 包括暂停、被阻止或未完成。单题答错不会导致进程报错。
+各子命令可在末尾加 `--json`。经典运行逐行刷新 v2 事件，实验室逐行输出 JSON 事件。退出码 0 表示命令成功，2 包括暂停、被阻止或未完成。单题答错不会导致进程报错。
 
 ### 从源码运行
 

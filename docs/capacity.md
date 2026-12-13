@@ -1,4 +1,28 @@
-# 核实本机容量与测量依据
+# Local memory checks · 核实本机容量与测量依据
+
+Planning and live monitoring use the same thresholds. The first matching physical memory tier applies. Unknown capacity keeps the workstation settings. The defaults are initial safeguards pending hardware validation. A new plan stores the selected byte values. An existing plan retains its original settings. For a custom classic plan use `--reserve-gib`, `--warning-gib`, `--emergency-gib` and `--swap-growth-gib`.
+
+| Physical RAM 物理内存 (GiB) | Reserve 预留 (GiB) | Warning 预警 (GiB) | Emergency 紧急 (GiB) | Swap growth 交换增量 (GiB) |
+| --- | ---: | ---: | ---: | ---: |
+| ≤ 16 | 4 | 3 | 2 | 1 |
+| ≤ 24 | 6 | 4 | 2 | 2 |
+| ≤ 32 | 8 | 6 | 3 | 2 |
+| ≤ 48 | 12 | 8 | 4 | 3 |
+| ≤ 64 | 16 | 10 | 5 | 4 |
+| ≤ 96 | 24 | 14 | 7 | 6 |
+| > 96 or unknown / 未知 | 32 | 16 | 8 | 8 |
+
+Read the live baseline and the preflight decision before loading. A 16 GiB Mac reporting 12 GiB available has an 8 GiB budget. Even a small model can remain high risk when workspace or GPU measurements are missing. Only a foreground calibration with spare room can proceed in that case. The measured capacity file for a classic plan must match the device, model, runtime, options and tier. It cannot authorize unsupported configurations. LocalBench checks the reference digest format. The operator must verify the original measurement independently.
+
+The managed MLX and Ollama lab clients accept one text request at a time. They monitor memory throughout loading, inference and shutdown. Managed GGUF checks the sum of all shards before launch. For supported dense attention layouts, the provisional KV estimate includes every concurrent slot. It assumes two bytes per element and retains an unverified status. Unknown layouts require a single slot. The lab cannot automatically promote a configuration with missing evidence above 8,192 tokens per slot.
+
+## 按设备选择保护阈值
+
+上表从上到下取第一个匹配的档位。预检与实时监控共用同一组阈值。小内存主机保留至少 4 GiB，交换增量的预警线更低。容量未知时沿用大内存工作站的保护设置。新计划会保存本次阈值，已保存的计划不会自动更改。常规计划可用 `--reserve-gib`、`--warning-gib`、`--emergency-gib` 和 `--swap-growth-gib` 调整。各档默认值仍需实机验证。
+
+例如，16 GiB 主机基线可用量为 12 GiB 时，整机预算为 8 GiB。即使模型权重较小，缺少工作区或 GPU 实测数据仍标高风险。只有满足安全余量的前台校准才可尝试。
+
+实验模式中的受管 MLX 和 Ollama 客户端一次只接受一条文本请求，加载、推理和释放期间持续监测。受管 GGUF 在启动前核对全部分片大小。支持的常规注意力布局按每元素两字节临时估计所有并发槽的 KV 占用，并保留未核实状态。布局未知时仅允许单并发。证据不全时实验模式不会自行升到每个并发槽超过 8,192 token 的窗口。
 
 每次加载前，LocalBench 重新采集约 5 秒的空闲基线。可用量中位数减预留容量得到本轮预算。基线可用量的极差超过 1 GiB 与物理内存 2% 中的较大值时，基线标记为不稳定。512 GB 档默认预留 32 GiB，所有计算使用整数字节。Metal 建议工作集只提示性能风险。只有明确要求锁定且需求超过已知限制时，才因锁定限制阻止加载。
 

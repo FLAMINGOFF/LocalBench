@@ -3,7 +3,7 @@ import BenchCore
 import SwiftUI
 
 enum Page: Hashable {
-    case plan, progress, report(String)
+    case plan, progress, report(String), lab
 }
 
 struct LiveRun {
@@ -60,8 +60,8 @@ struct LiveRun {
 
 @MainActor
 final class Workspace: NSObject, ObservableObject, NSApplicationDelegate {
-    private let cli = CLI()
-    private var quitting = false
+    let cli = CLI()
+    private(set) var quitting = false
     private var planFile: URL?
 
     @Published private(set) var selection = CLISelection.resolve(
@@ -81,6 +81,13 @@ final class Workspace: NSObject, ObservableObject, NSApplicationDelegate {
     @Published var models: [Model] = []
     @Published var history: [HistoryItem] = []
     @Published var page = Page.plan
+    @Published var labTab = LabTab.setup
+    @Published var labDraft = LabDraft()
+    @Published var labHistory: [LabHistory] = []
+    @Published var labReport: LabReport?
+    @Published var labImported = false
+    @Published var labDiscovered: [String] = []
+    @Published var labLive = LabProgress()
     @Published var notice: String?
     @Published var busy = false
     @Published var running = false
@@ -103,10 +110,14 @@ final class Workspace: NSObject, ObservableObject, NSApplicationDelegate {
         refresh()
     }
 
+    func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication) -> Bool {
+        running && page == .lab
+    }
+
     func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {
         guard running else { return .terminateNow }
         quitting = true
-        cli.signal(stop: false)
+        cli.signal(stop: page == .lab)
         return .terminateLater
     }
 
@@ -117,7 +128,7 @@ final class Workspace: NSObject, ObservableObject, NSApplicationDelegate {
         night = false
     }
 
-    private func perform(_ body: @escaping () async throws -> Void) {
+    func perform(_ body: @escaping () async throws -> Void) {
         guard !busy else { return }
         busy = true
         notice = nil
@@ -138,7 +149,7 @@ final class Workspace: NSObject, ObservableObject, NSApplicationDelegate {
         }
     }
 
-    private func folder(_ name: String? = nil) throws -> URL {
+    func folder(_ name: String? = nil) throws -> URL {
         let manager = FileManager.default
         var url = try manager.url(for: .applicationSupportDirectory, in: .userDomainMask,
                                   appropriateFor: nil, create: true)
@@ -158,6 +169,10 @@ final class Workspace: NSObject, ObservableObject, NSApplicationDelegate {
             invalidate()
             page = .plan
             history = []
+            labHistory = []
+            labReport = nil
+            labDiscovered = []
+            labTab = .setup
             device = nil
             models = []
         }

@@ -192,10 +192,6 @@ def make_plan(a, b=None, *, preset="quick", contexts=None, soak_at=None,
     for key, maximum in (("zh", 20), ("python", 10), ("ttft", 900)):
         if key in thresholds and not 0 <= thresholds[key] <= maximum:
             raise ValueError(f"{key} 门槛超出范围")
-    limits = dict(reserve=32 * GIB, warning=16 * GIB, emergency=8 * GIB, swap_growth=8 * GIB)
-    limits.update(policy or {})
-    if not limits["reserve"] >= limits["warning"] > limits["emergency"] > 0 or limits["swap_growth"] <= 0:
-        raise ValueError("预留容量应 ≥ 预警线 > 紧急线 > 0，交换增长阈值需为正")
     configs, synthetic = snapshot([a, b] if b else [a], fault)
     if python and not synthetic and not image:
         raise ValueError("Python 判题需用 --image 指定已安装的镜像摘要")
@@ -205,6 +201,9 @@ def make_plan(a, b=None, *, preset="quick", contexts=None, soak_at=None,
     else:
         random.Random(seed).shuffle(order)
     base = simulation.machine() if synthetic else capacity.baseline()
+    limits = capacity.default_policy(base.get("physical")) | (policy or {})
+    if not limits["reserve"] >= limits["warning"] > limits["emergency"] > 0 or limits["swap_growth"] <= 0:
+        raise ValueError("预留容量应 ≥ 预警线 > 紧急线 > 0，交换增长阈值需为正")
     plan = dict(v=2, version=__version__, synthetic=synthetic, configs=configs,
                 preset=preset, same_document=same_document, contexts=contexts or [], soak_at=soak_at or None,
                 soak_seconds=soak_seconds, seed=seed, order=order, mode=mode,
