@@ -1,0 +1,527 @@
+{
+  "version": "0.2.0",
+  "python": "3.12.14",
+  "host": "Linux-6.18.64-x86_64-with-glibc2.41",
+  "chip": "x86_64",
+  "fixture": "synthetic pipe, fixed sleeps 10/70/200 ms",
+  "unit": "ns",
+  "command": "python3 -m scripts.sampling_overhead",
+  "fixture_digest": "de46d5a71e3b4cf6eb6f87bdc0e990f0b18427ce383dda19032189495c05538a",
+  "expected": "30 pairs, unbuffered, ≥2 samples when enabled, |median paired delta| < 1%",
+  "median_delta_pct": 0.3192178098797793,
+  "streamed": true,
+  "observed": true,
+  "passed": true,
+  "pairs": [
+    {
+      "off": {
+        "thinking": 10177162,
+        "first_text": 80312150,
+        "done": 280449337,
+        "total_ns": 280452156,
+        "samples": 0
+      },
+      "on": {
+        "thinking": 10200732,
+        "first_text": 81513707,
+        "done": 281521290,
+        "total_ns": 282325511,
+        "samples": 2
+      },
+      "delta_pct": 0.667976679772786
+    },
+    {
+      "on": {
+        "thinking": 10361738,
+        "first_text": 80480975,
+        "done": 280655789,
+        "total_ns": 281762580,
+        "samples": 2
+      },
+      "off": {
+        "thinking": 10185906,
+        "first_text": 80325806,
+        "done": 280475639,
+        "total_ns": 280477986,
+        "samples": 0
+      },
+      "delta_pct": 0.4580017199638631
+    },
+    {
+      "off": {
+        "thinking": 10226714,
+        "first_text": 80408308,
+        "done": 280644857,
+        "total_ns": 280648913,
+        "samples": 0
+      },
+      "on": {
+        "thinking": 10714364,
+        "first_text": 80413832,
+        "done": 280553740,
+        "total_ns": 281526539,
+        "samples": 2
+      },
+      "delta_pct": 0.3127131299453856
+    },
+    {
+      "on": {
+        "thinking": 10163872,
+        "first_text": 80293050,
+        "done": 280526257,
+        "total_ns": 281583501,
+        "samples": 2
+      },
+      "off": {
+        "thinking": 10268024,
+        "first_text": 80399481,
+        "done": 280500845,
+        "total_ns": 280502337,
+        "samples": 0
+      },
+      "delta_pct": 0.3854384999295135
+    },
+    {
+      "off": {
+        "thinking": 10127226,
+        "first_text": 80244736,
+        "done": 281998742,
+        "total_ns": 282034796,
+        "samples": 0
+      },
+      "on": {
+        "thinking": 10258413,
+        "first_text": 80423557,
+        "done": 280511927,
+        "total_ns": 281858540,
+        "samples": 2
+      },
+      "delta_pct": -0.06249441646909437
+    },
+    {
+      "on": {
+        "thinking": 10237797,
+        "first_text": 80348210,
+        "done": 280465081,
+        "total_ns": 281401048,
+        "samples": 2
+      },
+      "off": {
+        "thinking": 10156872,
+        "first_text": 80290476,
+        "done": 280389705,
+        "total_ns": 280391365,
+        "samples": 0
+      },
+      "delta_pct": 0.3600977512271175
+    },
+    {
+      "off": {
+        "thinking": 10128904,
+        "first_text": 80248690,
+        "done": 280359802,
+        "total_ns": 280361259,
+        "samples": 0
+      },
+      "on": {
+        "thinking": 10153503,
+        "first_text": 80265060,
+        "done": 280362038,
+        "total_ns": 281127038,
+        "samples": 2
+      },
+      "delta_pct": 0.27314009172714204
+    },
+    {
+      "on": {
+        "thinking": 10136316,
+        "first_text": 80270380,
+        "done": 280415424,
+        "total_ns": 281242527,
+        "samples": 2
+      },
+      "off": {
+        "thinking": 10154551,
+        "first_text": 80260476,
+        "done": 280784306,
+        "total_ns": 280820186,
+        "samples": 0
+      },
+      "delta_pct": 0.15039552747821983
+    },
+    {
+      "off": {
+        "thinking": 10148778,
+        "first_text": 80277621,
+        "done": 280385953,
+        "total_ns": 280387971,
+        "samples": 0
+      },
+      "on": {
+        "thinking": 10213441,
+        "first_text": 80373064,
+        "done": 280500148,
+        "total_ns": 281231138,
+        "samples": 2
+      },
+      "delta_pct": 0.3007143983362992
+    },
+    {
+      "on": {
+        "thinking": 10231933,
+        "first_text": 80416234,
+        "done": 280515142,
+        "total_ns": 281148709,
+        "samples": 2
+      },
+      "off": {
+        "thinking": 10139807,
+        "first_text": 80247605,
+        "done": 280361779,
+        "total_ns": 280363520,
+        "samples": 0
+      },
+      "delta_pct": 0.2800610436050954
+    },
+    {
+      "off": {
+        "thinking": 10130124,
+        "first_text": 80242625,
+        "done": 280396007,
+        "total_ns": 280397578,
+        "samples": 0
+      },
+      "on": {
+        "thinking": 10134660,
+        "first_text": 80362576,
+        "done": 280448377,
+        "total_ns": 281202418,
+        "samples": 2
+      },
+      "delta_pct": 0.28703528958442526
+    },
+    {
+      "on": {
+        "thinking": 10140728,
+        "first_text": 80305451,
+        "done": 281714522,
+        "total_ns": 282674995,
+        "samples": 2
+      },
+      "off": {
+        "thinking": 10259387,
+        "first_text": 80715568,
+        "done": 280896778,
+        "total_ns": 280898608,
+        "samples": 0
+      },
+      "delta_pct": 0.6323943762654771
+    },
+    {
+      "off": {
+        "thinking": 10166501,
+        "first_text": 80276753,
+        "done": 280384454,
+        "total_ns": 280386064,
+        "samples": 0
+      },
+      "on": {
+        "thinking": 10156596,
+        "first_text": 80394480,
+        "done": 280545032,
+        "total_ns": 281613948,
+        "samples": 2
+      },
+      "delta_pct": 0.43792618737286126
+    },
+    {
+      "on": {
+        "thinking": 10274821,
+        "first_text": 80374689,
+        "done": 280493420,
+        "total_ns": 281191637,
+        "samples": 2
+      },
+      "off": {
+        "thinking": 10126149,
+        "first_text": 80236604,
+        "done": 280358088,
+        "total_ns": 280359772,
+        "samples": 0
+      },
+      "delta_pct": 0.29671339581485157
+    },
+    {
+      "off": {
+        "thinking": 10148215,
+        "first_text": 80256132,
+        "done": 280397425,
+        "total_ns": 280399344,
+        "samples": 0
+      },
+      "on": {
+        "thinking": 10308410,
+        "first_text": 80421111,
+        "done": 281584278,
+        "total_ns": 282567752,
+        "samples": 2
+      },
+      "delta_pct": 0.7733284853904676
+    },
+    {
+      "on": {
+        "thinking": 10206446,
+        "first_text": 80342476,
+        "done": 280517744,
+        "total_ns": 281332296,
+        "samples": 2
+      },
+      "off": {
+        "thinking": 10165926,
+        "first_text": 80256302,
+        "done": 280374584,
+        "total_ns": 280376134,
+        "samples": 0
+      },
+      "delta_pct": 0.3410283130589109
+    },
+    {
+      "off": {
+        "thinking": 10198933,
+        "first_text": 80302168,
+        "done": 280431721,
+        "total_ns": 280433973,
+        "samples": 0
+      },
+      "on": {
+        "thinking": 10172461,
+        "first_text": 80276294,
+        "done": 280401744,
+        "total_ns": 281713465,
+        "samples": 2
+      },
+      "delta_pct": 0.4562542784358081
+    },
+    {
+      "on": {
+        "thinking": 10251660,
+        "first_text": 80354519,
+        "done": 280478268,
+        "total_ns": 281165822,
+        "samples": 2
+      },
+      "off": {
+        "thinking": 10143454,
+        "first_text": 80264558,
+        "done": 280749918,
+        "total_ns": 280751907,
+        "samples": 0
+      },
+      "delta_pct": 0.14743087746862393
+    },
+    {
+      "off": {
+        "thinking": 10438871,
+        "first_text": 80384991,
+        "done": 280499576,
+        "total_ns": 280501203,
+        "samples": 0
+      },
+      "on": {
+        "thinking": 14036275,
+        "first_text": 82015991,
+        "done": 282186808,
+        "total_ns": 283013621,
+        "samples": 2
+      },
+      "delta_pct": 0.8956888502185789
+    },
+    {
+      "on": {
+        "thinking": 10177369,
+        "first_text": 80362346,
+        "done": 280481803,
+        "total_ns": 281668858,
+        "samples": 2
+      },
+      "off": {
+        "thinking": 10129945,
+        "first_text": 80276978,
+        "done": 280462238,
+        "total_ns": 280464657,
+        "samples": 0
+      },
+      "delta_pct": 0.4293592686082981
+    },
+    {
+      "off": {
+        "thinking": 10139752,
+        "first_text": 80262103,
+        "done": 280437797,
+        "total_ns": 280441177,
+        "samples": 0
+      },
+      "on": {
+        "thinking": 10165887,
+        "first_text": 80303172,
+        "done": 280428107,
+        "total_ns": 281430461,
+        "samples": 2
+      },
+      "delta_pct": 0.3527598944572885
+    },
+    {
+      "on": {
+        "thinking": 10250113,
+        "first_text": 80362143,
+        "done": 286044281,
+        "total_ns": 286863884,
+        "samples": 2
+      },
+      "off": {
+        "thinking": 10298968,
+        "first_text": 80469284,
+        "done": 280592753,
+        "total_ns": 280594528,
+        "samples": 0
+      },
+      "delta_pct": 2.234311568613334
+    },
+    {
+      "off": {
+        "thinking": 10235443,
+        "first_text": 80360378,
+        "done": 280493306,
+        "total_ns": 280495221,
+        "samples": 0
+      },
+      "on": {
+        "thinking": 12916504,
+        "first_text": 83040629,
+        "done": 283182281,
+        "total_ns": 284040262,
+        "samples": 2
+      },
+      "delta_pct": 1.2638507662845244
+    },
+    {
+      "on": {
+        "thinking": 10136571,
+        "first_text": 80242810,
+        "done": 280373652,
+        "total_ns": 281217518,
+        "samples": 2
+      },
+      "off": {
+        "thinking": 10128127,
+        "first_text": 80243217,
+        "done": 280412161,
+        "total_ns": 280414526,
+        "samples": 0
+      },
+      "delta_pct": 0.2863589170840619
+    },
+    {
+      "off": {
+        "thinking": 10129616,
+        "first_text": 80244401,
+        "done": 280381965,
+        "total_ns": 280384749,
+        "samples": 0
+      },
+      "on": {
+        "thinking": 10122799,
+        "first_text": 80239944,
+        "done": 280375676,
+        "total_ns": 281252529,
+        "samples": 2
+      },
+      "delta_pct": 0.30949614880799725
+    },
+    {
+      "on": {
+        "thinking": 10134686,
+        "first_text": 80263132,
+        "done": 280369126,
+        "total_ns": 281194584,
+        "samples": 2
+      },
+      "off": {
+        "thinking": 10129076,
+        "first_text": 80243203,
+        "done": 280387605,
+        "total_ns": 280389579,
+        "samples": 0
+      },
+      "delta_pct": 0.28710232486921505
+    },
+    {
+      "off": {
+        "thinking": 10108685,
+        "first_text": 80233908,
+        "done": 282104988,
+        "total_ns": 282128121,
+        "samples": 0
+      },
+      "on": {
+        "thinking": 10225274,
+        "first_text": 80348137,
+        "done": 280462230,
+        "total_ns": 281286336,
+        "samples": 2
+      },
+      "delta_pct": -0.29836976087895817
+    },
+    {
+      "on": {
+        "thinking": 10139637,
+        "first_text": 80257384,
+        "done": 280372424,
+        "total_ns": 281194871,
+        "samples": 2
+      },
+      "off": {
+        "thinking": 10117704,
+        "first_text": 80262165,
+        "done": 280419815,
+        "total_ns": 280421764,
+        "samples": 0
+      },
+      "delta_pct": 0.2756943644359966
+    },
+    {
+      "off": {
+        "thinking": 10117256,
+        "first_text": 80260709,
+        "done": 280381009,
+        "total_ns": 280383157,
+        "samples": 0
+      },
+      "on": {
+        "thinking": 10145597,
+        "first_text": 80266008,
+        "done": 280379101,
+        "total_ns": 281296428,
+        "samples": 2
+      },
+      "delta_pct": 0.32572248981417307
+    },
+    {
+      "on": {
+        "thinking": 10184638,
+        "first_text": 80292631,
+        "done": 280405882,
+        "total_ns": 281208311,
+        "samples": 2
+      },
+      "off": {
+        "thinking": 10186778,
+        "first_text": 80296346,
+        "done": 282459218,
+        "total_ns": 282480877,
+        "samples": 0
+      },
+      "delta_pct": -0.45049633572187275
+    }
+  ]
+}

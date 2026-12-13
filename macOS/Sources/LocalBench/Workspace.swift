@@ -1,0 +1,258 @@
+import AppKit
+import BenchCore
+import SwiftUI
+
+enum Page: Hashable {
+    case plan, progress, report(String)
+}
+
+struct LiveRun {
+    var run = ""
+    var lastEvent = ""
+    var phase = ""
+    var side = ""
+    var question = ""
+    var status = ""
+    var pressure = ""
+    var reason = ""
+    var inputTokens: Int?
+    var context: Int?
+    var available: Double?
+    var completed = 0
+    var total: Int?
+    var eta: Date?
+    var grace: Date?
+    var lastUpdate: Date?
+    var end: Date?
+    var soakEnd: Date?
+    var synthetic = false
+
+    mutating func receive(_ event: Event) {
+        let now = Date()
+        if let id = event.run { run = id }
+        if let name = event.event { lastEvent = name }
+        if let flag = event.synthetic { synthetic = flag }
+        if event.event == "soak_start", let planned = event.plannedS {
+            soakEnd = now.addingTimeInterval(planned)
+        } else if event.event == "soak_end" || event.event == "session_end" {
+            soakEnd = nil
+        }
+        if let value = event.config { side = value }
+        if let value = event.phase { phase = value }
+        if let value = event.case, value != question {
+            question = value
+            inputTokens = nil
+        }
+        if let value = event.status { status = value }
+        if let value = event.pressure { pressure = value }
+        if let value = event.reason { reason = value }
+        if event.event == "dispatch" { reason = "" }
+        if let value = event.inputTokens { inputTokens = value }
+        if let value = event.context { context = value }
+        if let value = event.available { available = value }
+        if let value = event.completed { completed = value }
+        if let value = event.total { total = value }
+        if let value = event.remainingSeconds { eta = now.addingTimeInterval(value) }
+        if let value = event.graceSeconds { grace = now.addingTimeInterval(value) }
+        lastUpdate = now
+    }
+}
+
+@MainActor
+final class Workspace: NSObject, ObservableObject, NSApplicationDelegate {
+    private let cli = CLI()
+    private var quitting = false
+    private var planFile: URL?
+
+    @Published var executable = UserDefaults.standard.string(forKey: "cliPath") ?? CLI.defaultPath
+    @Published var device: Device?
+    @Published var models: [Model] = []
+    @Published var history: [HistoryItem] = []
+    @Published var page = Page.plan
+    @Published var notice: String?
+    @Published var busy = false
+    @Published var running = false
+    @Published var live = LiveRun()
+    @Published var draft = Draft() {
+        didSet {
+            if oldValue != draft { invalidate() }
+        }
+    }
+    @Published var preview: Preview?
+    @Published var calibrate = false
+    @Published var night = false
+    @Published var window = NightWindow()
+    @Published var report: Report?
+    @Published var files: ReportFiles?
+
+    func applicationDidFinishLaunching(_ notification: Notification) {
+        NSApp.setActivationPolicy(.regular)
+        NSApp.activate(ignoringOtherApps: true)
+        refresh()
+    }
+
+    func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {
+        guard running else { return .terminateNow }
+        quitting = true
+        cli.signal(stop: false)
+        return .terminateLater
+    }
+
+    private func invalidate() {
+        preview = nil
+        planFile = nil
+        calibrate = false
+        night = false
+    }
+
+    private func perform(_ body: @escaping () async throws -> Void) {
+        guard !busy else { return }
+        busy = true
+        notice = nil
+        Task {
+            defer {
+                busy = false
+                if quitting { NSApp.reply(toApplicationShouldTerminate: true) }
+            }
+            do { try await body() }
+            catch { notice = error.localizedDescription }
+        }
+    }
+
+    private func folder(_ name: String) throws -> URL {
+        let manager = FileManager.default
+        let url = try manager.url(for: .applicationSupportDirectory, in: .userDomainMask,
+                                  appropriateFor: nil, create: true)
+            .appendingPathComponent("LocalBench").appendingPathComponent(name)
+        try manager.createDirectory(at: url, withIntermediateDirectories: true,
+                                    attributes: [.posixPermissions: 0o700])
+        return url
+    }
+
+    func refresh() {
+        perform { [self] in
+            device = try await cli.query(Device.self, at: executable, args: ["doctor"])
+            try await readHistory()
+            models = try await cli.query([Model].self, at: executable, args: ["models", "list"])
+        }
+    }
+
+    private func readHistory() async throws {
+        history = try await cli.query([HistoryItem].self, at: executable, args: ["history"])
+    }
+
+    func chooseExecutable() {
+        let panel = NSOpenPanel()
+        panel.message = "选择 localbench 命令行程序。按 ⌘⇧G 可输入完整路径。"
+        guard panel.runModal() == .OK, let url = panel.url else { return }
+        executable = url.path
+        UserDefaults.standard.set(executable, forKey: "cliPath")
+        invalidate()
+        page = .plan
+        history = []
+        device = nil
+        models = []
+        refresh()
+    }
+
+    func check() {
+        guard draft.valid else { return }
+        invalidate()
+        perform { [self] in
+            let file = try folder("Plans").appendingPathComponent(UUID().uuidString + ".json")
+            let requested = draft
+            let args = requested.planArguments(file: file)
+            let response = try await cli.query(Preview.self, at: executable, args: args)
+            guard requested == draft else { return }
+            preview = response
+            planFile = file
+        }
+    }
+
+    func start() {
+        guard let file = planFile, let preview else { return }
+        if night {
+            guard preview.safeToSchedule, window.valid else { return }
+            stream(window.arguments(file: file), end: window.end)
+        } else {
+            guard preview.safeToSchedule || (calibrate && preview.canCalibrate) else { return }
+            stream(["run", file.path] + (calibrate ? ["--calibrate"] : []))
+        }
+    }
+
+    func resume(_ id: String, calibrate: Bool) {
+        stream(["resume", id] + (calibrate ? ["--calibrate"] : []))
+    }
+
+    func repeatRun(_ id: String, seed: UInt32?, calibrate: Bool) {
+        var args = ["repeat", id]
+        if let seed { args += ["--seed", String(seed)] }
+        if calibrate { args.append("--calibrate") }
+        stream(args)
+    }
+
+    func signal(stop: Bool) { cli.signal(stop: stop) }
+
+    private func stream(_ args: [String], end: Date? = nil) {
+        perform { [self] in
+            live = LiveRun(end: end)
+            page = .progress
+            running = true
+            do {
+                try await cli.invoke(executable, args: args) { [self] event in
+                    live.receive(event)
+                }
+            } catch {
+                notice = error.localizedDescription
+            }
+            running = false
+            if quitting { return }
+            try await readHistory()
+            if !live.run.isEmpty && history.contains(where: { $0.id == live.run }) {
+                try await readReport(live.run)
+            }
+        }
+    }
+
+    func openReport(_ id: String) {
+        perform { [self] in try await readReport(id) }
+    }
+
+    private func readReport(_ id: String) async throws {
+        let dir = try folder("Reports")
+        let paths = try await generateReport(id, to: dir)
+        let result = try await Task.detached {
+            let data = try Data(contentsOf: URL(fileURLWithPath: paths.json), options: .mappedIfSafe)
+            return try decode(Report.self, from: data)
+        }.value
+        files = paths
+        report = result
+        page = .report(id)
+    }
+
+    private func generateReport(_ id: String, to dir: URL) async throws -> ReportFiles {
+        try await cli.query(ReportFiles.self, at: executable, args: [
+            "report", id, "--formats", "html,json", "--out", dir.path
+        ])
+    }
+
+    func exportReport(_ id: String) {
+        let panel = NSOpenPanel()
+        panel.canChooseFiles = false
+        panel.canChooseDirectories = true
+        panel.canCreateDirectories = true
+        panel.prompt = "导出脱敏报告"
+        guard panel.runModal() == .OK, let destination = panel.url else { return }
+        perform { [self] in
+            let paths = try await generateReport(id, to: destination)
+            NSWorkspace.shared.activateFileViewerSelecting([paths.html, paths.json].map {
+                URL(fileURLWithPath: $0)
+            })
+        }
+    }
+
+    func showHTML() {
+        guard let files else { return }
+        NSWorkspace.shared.open(URL(fileURLWithPath: files.html))
+    }
+}

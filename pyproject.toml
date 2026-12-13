@@ -1,0 +1,24 @@
+[build-system]
+requires = ["setuptools>=68"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "localbench"
+version = "0.2.0"
+description = "Offline, evidence-based local model benchmarks for Apple Silicon"
+readme = "README.md"
+requires-python = ">=3.11"
+authors = [{name = "FLAMINGOFF"}]
+dependencies = ["psutil>=5.9"]
+
+[project.optional-dependencies]
+mlx = ["mlx-lm>=0.32.2; platform_system=='Darwin' and platform_machine=='arm64'"]
+
+[project.scripts]
+localbench = "localbench.cli:main"
+
+[project.urls]
+Repository = "https://github.com/FLAMINGOFF/LocalBench"
+
+[tool.setuptools.packages.find]
+include = ["localbench*"]

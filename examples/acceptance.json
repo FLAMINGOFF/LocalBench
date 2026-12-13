@@ -1,0 +1,257 @@
+{
+  "version": "0.2.0",
+  "command": "python -m scripts.acceptance",
+  "scope": "第 15 节编号测试的自动化证据。实机验收和独立脚本的结果另行保存。",
+  "status": "partial",
+  "totals": {
+    "passed": 43,
+    "failed": 0,
+    "skipped": 1
+  },
+  "discovery_errors": 0,
+  "docker_integration": "skipped",
+  "cases": {
+    "T01": {
+      "input": "整机预算 438 GiB，Metal 建议值与锁定上限均为 384 GiB，需求为 420 或 465.7 GiB。",
+      "expected": "420 GiB 超建议值列高风险，必须锁定时阻止并列出 36 GiB 缺口。465.7 GiB 超预算，禁止加载。",
+      "tests": {
+        "tests.test_capacity.Planning.test_t01_independent_limits": "passed"
+      },
+      "sha256": {
+        "tests/test_capacity.py": "f0b617b7d0a4858d65a4c3ddd9e5b112b0a6b9e33ee8a2a0549568aba50d0d3c"
+      },
+      "actual": {
+        "passed": 1,
+        "failed": 0,
+        "skipped": 0
+      },
+      "status": "passed"
+    },
+    "T02": {
+      "input": "47 层、32K、双字节 MLA，另在同名配置中改为未知布局。",
+      "expected": "MLA 缓存约 1.65 GiB。未知布局保留缺项，禁止直接尝试 128K。",
+      "tests": {
+        "tests.test_capacity.Planning.test_t02_layout_evidence_matters": "passed"
+      },
+      "sha256": {
+        "tests/test_capacity.py": "f0b617b7d0a4858d65a4c3ddd9e5b112b0a6b9e33ee8a2a0549568aba50d0d3c"
+      },
+      "actual": {
+        "passed": 1,
+        "failed": 0,
+        "skipped": 0
+      },
+      "status": "passed"
+    },
+    "T03": {
+      "input": "缺失目录或分片、自定义代码、云标签、离线状态未知、子清单或引擎变化。",
+      "expected": "拒绝不完整或无法核实的本地资源，身份变化时停止原计划。",
+      "tests": {
+        "tests.test_adapters.TestLocalMLX.test_t03_missing_custom_or_nonlocal": "passed",
+        "tests.test_adapters.TestLocalOllama.test_t03_engine_and_manifest_drift": "passed",
+        "tests.test_adapters.TestLocalOllama.test_t03_no_cloud_or_remote": "passed",
+        "tests.test_adapters.TestLocalOllama.test_t03_parent_and_selected_manifest_are_distinct": "passed"
+      },
+      "sha256": {
+        "tests/test_adapters.py": "be1d40a169abe5ceb6e94f0c32f89b39e976fa22030976533bafdd572e76f79c"
+      },
+      "actual": {
+        "passed": 4,
+        "failed": 0,
+        "skipped": 0
+      },
+      "status": "passed"
+    },
+    "T04": {
+      "input": "同种子复测，分别注入零命中、前缀命中和缓存计数缺失。",
+      "expected": "复测题目摘要相同，三类缓存分别统计，未命中汇总只计已核实的零命中。",
+      "tests": {
+        "tests.test_adapters.TestLocalOllama.test_t04_private_stream_and_release": "passed",
+        "tests.test_report.SnapshotTests.test_t04_cache_and_retest": "passed",
+        "tests.test_suites.CatalogTests.test_t04_seed_case_and_context_separate_the_prefixes": "passed"
+      },
+      "sha256": {
+        "tests/test_adapters.py": "be1d40a169abe5ceb6e94f0c32f89b39e976fa22030976533bafdd572e76f79c",
+        "tests/test_report.py": "47800b252e4ea5d86cf9aa682897409c7b0a31b927c7e4b6fe2dca46542b3914",
+        "tests/test_suites.py": "9ab82ea255ab142682b4db2de695f83562a5c1de6241a79210858f9d907f2249"
+      },
+      "actual": {
+        "passed": 3,
+        "failed": 0,
+        "skipped": 0
+      },
+      "status": "passed"
+    },
+    "T05": {
+      "input": "窗口上限 128000，对照 131072 档；另回放静默截断后答对的请求。",
+      "expected": "上限不足列不适用，截断列未验证且跳过持续测试，同档两端使用相同截止时间。",
+      "tests": {
+        "tests.test_engine.Execution.test_t05_truncation_prevents_soak_but_not_answer_scoring": "passed",
+        "tests.test_report.SnapshotTests.test_t05_length_and_hidden_truncation": "passed",
+        "tests.test_suites.CatalogTests.test_t05_common_input_independent_of_tokenizer": "passed",
+        "tests.test_suites.CatalogTests.test_t05_right_answer_does_not_prove_input_integrity": "passed",
+        "tests.test_suites.CatalogTests.test_t05_verify_template_counts_and_target_positions": "passed"
+      },
+      "sha256": {
+        "tests/test_engine.py": "f8a8eabe8cafba63f73f99b08eb620befad2ff188260c979c7491f8ea386484e",
+        "tests/test_report.py": "47800b252e4ea5d86cf9aa682897409c7b0a31b927c7e4b6fe2dca46542b3914",
+        "tests/test_suites.py": "9ab82ea255ab142682b4db2de695f83562a5c1de6241a79210858f9d907f2249"
+      },
+      "actual": {
+        "passed": 5,
+        "failed": 0,
+        "skipped": 0
+      },
+      "status": "passed"
+    },
+    "T06": {
+      "input": "45 次正常完成包含一次错答，另有样本不足、尾题、降速、交换增长及保护事件。",
+      "expected": "稳定性可通过且正确率为 44/45。少于十个有效样本不判通过，尾题单列，超限降速等判失败。",
+      "tests": {
+        "tests.test_report.SnapshotTests.test_t06_decline_and_tail": "passed",
+        "tests.test_report.SnapshotTests.test_t06_stability_does_not_reward_accuracy": "passed",
+        "tests.test_report.SnapshotTests.test_t06_swapping_and_resource_stop": "passed"
+      },
+      "sha256": {
+        "tests/test_report.py": "47800b252e4ea5d86cf9aa682897409c7b0a31b927c7e4b6fe2dca46542b3914"
+      },
+      "actual": {
+        "passed": 3,
+        "failed": 0,
+        "skipped": 0
+      },
+      "status": "passed"
+    },
+    "T07": {
+      "input": "可用量从 100 GiB 降至 6 GiB，另注入 critical、释放失败和归属未知。",
+      "expected": "一个采样周期内取消并释放，无法核实释放时锁定队列。",
+      "tests": {
+        "tests.test_adapters.TestLocalOllama.test_t07_cancel_release": "passed",
+        "tests.test_capacity.Protection.test_t07_first_low_reading_cancels_before_logging": "passed",
+        "tests.test_capacity.Protection.test_t07_pressure_callback": "passed",
+        "tests.test_engine.Execution.test_t07_pressure_release_and_unknown_ownership": "passed"
+      },
+      "sha256": {
+        "tests/test_adapters.py": "be1d40a169abe5ceb6e94f0c32f89b39e976fa22030976533bafdd572e76f79c",
+        "tests/test_capacity.py": "f0b617b7d0a4858d65a4c3ddd9e5b112b0a6b9e33ee8a2a0549568aba50d0d3c",
+        "tests/test_engine.py": "f8a8eabe8cafba63f73f99b08eb620befad2ff188260c979c7491f8ea386484e"
+      },
+      "actual": {
+        "passed": 4,
+        "failed": 0,
+        "skipped": 0
+      },
+      "status": "passed"
+    },
+    "T08": {
+      "input": "思考、正文和结束偏移分别为 100、800、2800 毫秒，独立计数器为 2 秒生成 80 个 token。",
+      "expected": "跳过思考，正文等待 0.8 秒，整题 2.8 秒，原生生成速度 40 token/s。",
+      "tests": {
+        "tests.test_adapters.TestLocalMLX.test_t08_worker_stream": "passed",
+        "tests.test_report.SnapshotTests.test_t08_clock_and_native_counters": "passed"
+      },
+      "sha256": {
+        "tests/test_adapters.py": "be1d40a169abe5ceb6e94f0c32f89b39e976fa22030976533bafdd572e76f79c",
+        "tests/test_report.py": "47800b252e4ea5d86cf9aa682897409c7b0a31b927c7e4b6fe2dca46542b3914"
+      },
+      "actual": {
+        "passed": 2,
+        "failed": 0,
+        "skipped": 0
+      },
+      "status": "passed"
+    },
+    "T09": {
+      "input": "墨尔本跨午夜和夏令时重复或缺失的时刻，模拟重复登记、休眠及过期窗口。",
+      "expected": "同一窗口至多启动一次，过期不补跑，尾题的宽限不超过 60 秒及原期限。",
+      "tests": {
+        "tests.test_engine.Execution.test_t09_sleep_during_request_observes_wall_deadline": "passed",
+        "tests.test_engine.Execution.test_t09_window_clock_and_deadline": "passed"
+      },
+      "sha256": {
+        "tests/test_engine.py": "f8a8eabe8cafba63f73f99b08eb620befad2ff188260c979c7491f8ea386484e"
+      },
+      "actual": {
+        "passed": 2,
+        "failed": 0,
+        "skipped": 0
+      },
+      "status": "passed"
+    },
+    "T10": {
+      "input": "写入计分前后强制退出，中断短测、中文或持续测试，复用无关进程的 PID。",
+      "expected": "已提交的不重计，质量题不重抽，短测和持续测试重开整轮，归属不符时拒绝清理。",
+      "tests": {
+        "tests.test_adapters.TestLocalOllama.test_t10_foreign_pid": "passed",
+        "tests.test_adapters.TestLocalOllama.test_t10_metadata_guard_reaps_on_parent_pipe_eof": "passed",
+        "tests.test_engine.Execution.test_t10_quality_no_resampling": "passed",
+        "tests.test_engine.Execution.test_t10_short_restart_separate_session": "passed",
+        "tests.test_engine.Execution.test_t10_soak_restart_without_splicing": "passed",
+        "tests.test_storage.StorageTests.test_t10_process_death_before_and_after_score_commit": "passed"
+      },
+      "sha256": {
+        "tests/test_adapters.py": "be1d40a169abe5ceb6e94f0c32f89b39e976fa22030976533bafdd572e76f79c",
+        "tests/test_engine.py": "f8a8eabe8cafba63f73f99b08eb620befad2ff188260c979c7491f8ea386484e",
+        "tests/test_storage.py": "5e2d370ca9993676f4799b27f00604f00a963e29eeeb982e403abd9036a33eec"
+      },
+      "actual": {
+        "passed": 6,
+        "failed": 0,
+        "skipped": 0
+      },
+      "status": "passed"
+    },
+    "T11": {
+      "input": "远程 Docker、镜像缺失、隔离参数丢失、输出超限、执行超时与回收身份不符。",
+      "expected": "拒绝不安全环境，候选程序超限判未通过，设施故障判未完成，只回收核实过的容器。",
+      "tests": {
+        "tests.test_judge.JudgeTests.test_t11_context_must_match_local_unix_socket": "passed",
+        "tests.test_judge.JudgeTests.test_t11_failure_category_and_verified_release": "passed",
+        "tests.test_judge.JudgeTests.test_t11_local_container_integration": "skipped",
+        "tests.test_judge.JudgeTests.test_t11_missing_image_and_insufficient_limits_never_run": "passed",
+        "tests.test_judge.JudgeTests.test_t11_parent_compares_outputs_not_candidate_verdict": "passed",
+        "tests.test_judge.JudgeTests.test_t11_real_pipes_reject_combined_output_or_stall": "passed",
+        "tests.test_judge.JudgeTests.test_t11_recover_owned_container_and_check_absence": "passed",
+        "tests.test_judge.JudgeTests.test_t11_refuse_if_daemon_drops_a_limit_before_start": "passed",
+        "tests.test_judge.JudgeTests.test_t11_remote_rejected_before_any_docker_request": "passed",
+        "tests.test_judge.JudgeTests.test_t11_static_invocation": "passed",
+        "tests.test_judge.JudgeTests.test_t11_wrong_container_identity_never_removed": "passed"
+      },
+      "sha256": {
+        "tests/test_judge.py": "386bd1c9683d9fa3a2a013d6a708b0c5bcd741c50949a207ebff54fadaf465e3"
+      },
+      "actual": {
+        "passed": 10,
+        "failed": 0,
+        "skipped": 1
+      },
+      "status": "partial"
+    },
+    "T12": {
+      "input": "唯一原文标识、私有路径、归属令牌和含主动内容的字符串，分别测试默认和显式留存。",
+      "expected": "默认数据库与 WAL 不留原文，导出另需授权，报告移除私有信息并转义 HTML。",
+      "tests": {
+        "tests.test_report.PrivacyTests.test_t12_raw_is_opt_in_and_html_escaped": "passed",
+        "tests.test_storage.StorageTests.test_t12_private_data_never_written_to_database_or_wal": "passed"
+      },
+      "sha256": {
+        "tests/test_report.py": "47800b252e4ea5d86cf9aa682897409c7b0a31b927c7e4b6fe2dca46542b3914",
+        "tests/test_storage.py": "5e2d370ca9993676f4799b27f00604f00a963e29eeeb982e403abd9036a33eec"
+      },
+      "actual": {
+        "passed": 2,
+        "failed": 0,
+        "skipped": 0
+      },
+      "status": "passed"
+    }
+  },
+  "separate_checks": {
+    "T03": "在 Apple Silicon 上分别验证 MLX-LM 和受管 Ollama 的本地模型及离线行为。",
+    "T07": "在目标机上记录 32K 验证、压力事件响应和受管资源释放结果。",
+    "T08": "在目标机执行 python -m scripts.sampling_overhead，核实 30 对管道采样的中位偏差绝对值低于 1%。",
+    "T09": "在目标机连续完成两次独立排程，核对计分和残留进程。",
+    "T12": "运行 python scripts/check_report.py examples/studio.html，另核实整个进程树的出站请求和断网行为。",
+    "T11": "使用 LOCALBENCH_TEST_IMAGE 指定本机已安装的镜像摘要，实测容器限额和回收。"
+  }
+}

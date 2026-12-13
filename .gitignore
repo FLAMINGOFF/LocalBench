@@ -1,0 +1,17 @@
+__pycache__/
+*.py[cod]
+*.egg-info/
+.venv/
+.build/
+.swiftpm/
+.DS_Store
+build/
+dist/
+*.sqlite*
+*.db*
+/plan*.json
+/reports/
+/.localbench/
+.ruff_cache/
+.pytest_cache/
+.coverage
