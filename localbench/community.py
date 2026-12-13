@@ -10,6 +10,8 @@ import math
 import os
 import re
 import stat
+import ssl
+import sys
 import tempfile
 from pathlib import Path
 from urllib.parse import urlencode
@@ -188,7 +190,17 @@ def _read(path):
 def _page(number):
     # HTTPSConnection sends no ambient credentials or proxy headers, and never
     # follows a redirect. Pagination always constructs a fresh same-origin path.
-    conn = http.client.HTTPSConnection("api.github.com", timeout=6)
+    options = {}
+    if sys.platform == "darwin":
+        # The relocatable OpenSSL build cannot assume a Homebrew CA file.
+        # Use the system keychain for this single connection in the bundled CLI.
+        try:
+            import truststore
+        except ImportError:
+            pass  # Source install with Python's standard certificate store.
+        else:
+            options["context"] = truststore.SSLContext(ssl.PROTOCOL_TLS_CLIENT)
+    conn = http.client.HTTPSConnection("api.github.com", timeout=6, **options)
     try:
         path = (f"/repos/{_REPO}/issues?state=open&sort=created&direction=desc"
                 f"&per_page={_PAGE_SIZE}&page={number}")

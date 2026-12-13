@@ -145,7 +145,8 @@ class CommunityTests(unittest.TestCase):
         connection.return_value.getresponse.return_value.__enter__.return_value = response
         community.board(self.home, sync=True)
         self.assertEqual(connection.call_count, community._PAGES)
-        connection.assert_called_with("api.github.com", timeout=6)
+        self.assertEqual(connection.call_args.args, ("api.github.com",))
+        self.assertEqual(connection.call_args.kwargs["timeout"], 6)
         response.read.assert_called_with(community._LIMIT + 1)
         for n, call in enumerate(connection.return_value.request.call_args_list, 1):
             self.assertEqual(call.args[0], "GET")

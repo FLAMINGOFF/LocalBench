@@ -93,6 +93,16 @@ mkdir "$work/home"
 env -i HOME="$work/home" PATH=/usr/bin:/bin HF_HUB_OFFLINE=1 LOCALBENCH_TEST_GUI="${LOCALBENCH_TEST_GUI:-0}" \
     "$installed/Contents/Resources/runtime/bin/python3.12" -I -B \
     Packaging/verify.py "$installed" "$work/doctor.json"
+if [[ "${LOCALBENCH_TEST_GUI:-0}" == 1 ]]; then
+    env -i HOME="$work/home" PATH=/usr/bin:/bin \
+        "$installed/Contents/Resources/runtime/bin/python3.12" -I -B Packaging/smoke_lab.py "$installed"
+fi
+if [[ "${LOCALBENCH_TEST_COMMUNITY:-0}" == 1 ]]; then
+    echo "Checking read-only public leaderboard sync with the installed CLI"
+    env -i HOME="$work/home" PATH=/usr/bin:/bin "$cli" community list --sync --json > "$work/board.json"
+    "$python" -I -B -c 'import json,sys; assert json.load(open(sys.argv[1]))["synced"]' "$work/board.json"
+    echo "Public leaderboard read succeeded"
+fi
 LOCALBENCH_CLI="$cli" LOCALBENCH_HOME="$work/state" PYTHONHOME=/invalid PYTHONPATH=/invalid \
     swift test
 codesign --verify --deep --strict --verbose "$installed"
