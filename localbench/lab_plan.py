@@ -15,12 +15,12 @@ SUITES = BASE_SUITES + ("startup", "soak", "embedding", "reranker", "hallucinati
                         "structured", "memory", "prefill", "decode", "mixed", "resident",
                         "bilingual", "contamination", "consistency", "engineering", "document",
                         "table", "chart", "rag", "audio", "video", "prefix", "reading", "culture",
-                        "english", "ocr", "coding", "multitool")
+                        "english", "ocr", "coding", "multitool", "conversation")
 LIMITS = dict(repeat=(1, 100), context=(1024, 131072), input_tokens=(1, 65536), output_tokens=(1, 8192),
               seed=(0, 2147483647), concurrency=(1, 16), timeout=(1, 86400), warmup=(0, 5), duration=(1, 86400))
 PARALLEL = {"stress", "mixed"}
 BATCHED = {"performance", "prefill", "decode", "embedding"}
-SPEED = {"prefix", "performance", "stress", "startup", "soak", "prefill", "decode", "mixed", "resident"}
+SPEED = {"conversation", "prefix", "performance", "stress", "startup", "soak", "prefill", "decode", "mixed", "resident"}
 
 
 def discovery():
@@ -107,7 +107,7 @@ def _validate(args):
         raise ValueError("--suite custom 与 --dataset 必须一起使用")
     if args.format and not args.dataset:
         raise ValueError("--format 需要 --dataset")
-    if args.judge_image and "coding" not in args.suite and args.format not in ("humaneval", "mbpp", "evalplus", "livecodebench"):
+    if args.judge_image and "coding" not in args.suite and args.format not in ("humaneval", "mbpp", "evalplus", "livecodebench", "humaneval-plus", "mbpp-plus"):
         raise ValueError("--judge-image 仅适用于 coding、HumanEval、MBPP、EvalPlus 或 LiveCodeBench")
     if args.limit is not None and not 0 <= args.limit <= 100000:
         raise ValueError("--limit 必须非负且不超过 100000")
@@ -115,6 +115,11 @@ def _validate(args):
         raise ValueError("长文评测的固定输出预留为 256，请降低输出上限")
     if not 0 <= args.temperature <= 2 or not 0 < args.top_p <= 1 or not 0 <= args.top_k <= 1000:
         raise ValueError("无效的采样参数，temperature 0–2，top-p 大于 0 且不超过 1，top-k 0–1000")
+    if args.auto_concurrency and (
+            not PARALLEL.intersection(args.suite) or args.concurrencies or args.concurrency < 2):
+        raise ValueError("Auto concurrency needs stress or mixed with a cap >= 2 and no manual sweep")
+    if args.power_pair and (args.backend == "demo" or args.backend in SERVICES):
+        raise ValueError("Power pairs require a managed model with a verified digest")
     if args.batches and not BATCHED.intersection(args.suite):
         raise ValueError("--batches 需要 performance、prefill、decode 或 embedding")
     if args.input_sizes and not set(args.suite) & {"prefill", "performance", "prefix"}:
@@ -150,7 +155,7 @@ def _validate(args):
 
 def _supported(backend, args):
     suites = set(args.suite)
-    if backend in ("ollama", "mlx") and (args.batches or suites & {"tools", "agent", "stress", "mixed", "memory", "prefix", "multitool"}):
+    if backend in ("ollama", "mlx") and (args.batches or suites & {"tools", "agent", "stress", "mixed", "memory", "prefix", "multitool", "conversation"}):
         raise ValueError("受管 MLX 与 Ollama 仅支持串行单轮文本评测")
     if backend not in (*SERVICES, "demo") and (
             args.format in ("mteb", "beir", "mmmu", "mathvista", "docvqa") or
@@ -195,6 +200,8 @@ def plan(args):
     _validate(args)
     contexts = _values(args.contexts, "context", args.context)
     widths = _values(args.concurrencies, "concurrency", args.concurrency)
+    if args.auto_concurrency:
+        widths = [n for n in (1, 2, 4, 8) if n < args.concurrency] + [args.concurrency]
     batches = _values(args.batches, "concurrency", None)
     kv_types = _values(args.kv_types, "kv", None)
     drafts = [None]
@@ -237,7 +244,7 @@ def plan(args):
                 parts.append(f"out {cap}")
             if args.contexts:
                 parts.append(f"{context} ctx")
-            if args.concurrencies:
+            if args.concurrencies or args.auto_concurrency:
                 parts.append(f"×{width}")
             if batch:
                 parts.append(f"batch {batch}")
@@ -259,6 +266,8 @@ def plan(args):
                 if suite == "decode":
                     requested = min(args.input_tokens if args.input_sizes else target, 128)
                 limit = 1 if suite == "prefill" else output
+                if suite == "conversation":
+                    requested = min(target, 256) + limit + 64
                 if limit >= context or requested + limit > context:
                     raise ValueError("输入和输出超出上下文预算")
             residents = tuple(targets) if "resident" in suites else ()

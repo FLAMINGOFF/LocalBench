@@ -1,0 +1,53 @@
+name: Mac compatibility and signed updater
+on:
+  workflow_dispatch:
+  push:
+    branches: [main, 'validation/v0.7.0']
+    paths:
+      - 'macOS/**'
+      - '.github/workflows/compatibility.yml'
+permissions:
+  contents: read
+jobs:
+  mac:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: macos-15
+            arch: x86_64
+          - os: macos-26
+            arch: arm64
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 18
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Compile the Intel client and check the binary architecture
+        if: matrix.arch == 'x86_64'
+        run: |
+          set -euo pipefail
+          swift build --package-path macOS --arch x86_64
+          bin=$(swift build --package-path macOS --arch x86_64 --show-bin-path)
+          lipo "$bin/LocalBench" -verify_arch x86_64
+      - uses: actions/setup-python@v5
+        if: matrix.arch == 'arm64'
+        with:
+          python-version: '3.12'
+      - name: Exercise desktop widget and pinned Sparkle with a disposable test identity
+        if: matrix.arch == 'arm64'
+        working-directory: macOS
+        run: |
+          set -euo pipefail
+          python -m pip install cryptography
+          export LB_SPARKLE_ROOT="$RUNNER_TEMP/updates"
+          bash Packaging/sparkle.sh "$LB_SPARKLE_ROOT"
+          python Packaging/test_appcast.py "$LB_SPARKLE_ROOT/bin/sign_update" "$RUNNER_TEMP"
+          export LB_SPARKLE_PUBLIC_KEY="$(cat "$RUNNER_TEMP/test-key.txt")"
+          app="$RUNNER_TEMP/Development.app"
+          ./build-app.sh "$app" 15.0
+          bash Packaging/widget.sh "$app"
+          otool -L "$app/Contents/MacOS/LocalBenchApp" | grep 'Sparkle.framework'
+          codesign --verify --deep --strict "$app/Contents/Frameworks/Sparkle.framework"
+          plutil -extract NSExtension.NSExtensionPointIdentifier raw -o - "$app/Contents/PlugIns/LocalBenchWidget.appex/Contents/Info.plist" | grep 'com.apple.widgetkit-extension'

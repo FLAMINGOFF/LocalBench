@@ -50,8 +50,8 @@ def inspect_cases(cases):
             incompatible += int(seen[actual] != target)
         seen[actual] = target
         patterns[_digest(re.sub(r"\d+", "<n>", text))] += 1
-    paired = sum(group.get("zh") == group.get("en") for group in pairs.values())
-    mismatched = sum(len(x) == 2 and x["zh"] != x["en"] for x in pairs.values())
+    paired = sum(len(group) == 2 and len(set(group.values())) == 1 for group in pairs.values())
+    mismatched = sum(len(group) == 2 and len(set(group.values())) > 1 for group in pairs.values())
     return dict(
         count=total,
         complete_pairs=paired,

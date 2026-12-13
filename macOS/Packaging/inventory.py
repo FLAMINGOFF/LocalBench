@@ -57,6 +57,10 @@ def inventory(resources, receipt, python_sha, server_sha):
             if data:
                 texts.setdefault(data, []).append(label)
 
+    if (resources / "Sparkle-LICENSE.txt").is_file():
+        parts.append(component("Sparkle", "2.10.1", "pkg:github/sparkle-project/sparkle@2.10.1",
+                               "1a856d2a9edb8e628de88121d7be04cf0e2167f8641650b78fca00b14244cf27", "MIT"))
+        add("Sparkle 2.10.1", resources / "Sparkle-LICENSE.txt")
     add("llama.cpp", resources / "llama/LICENSE")
     for path in sorted((resources / "licenses").rglob("*")):
         add("Runtime · " + path.name, path)

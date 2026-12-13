@@ -221,3 +221,96 @@ class SiteTests(unittest.TestCase):
         )
         with self.assertRaises(ValueError):
             build_site.build(self.out, source=self.path, registry=registry)
+
+    def test_configuration_pages_history_and_controlled_medians(self):
+        from localbench import community_api
+        data = self.synced()
+        root = self.out / "api" / "v2"
+        hardware = data["catalog"]["hardware"]
+        key = community_api.device_id(data["entries"][0])
+        self.assertEqual(hardware[1]["device_id"], key)
+        detail = json.loads((root / f"devices/{key}.json").read_text())
+        self.assertEqual(detail["device"]["count"], 3)
+        history = detail["history"][data["entries"][0]["cohort"]]
+        self.assertEqual([r["generation_tps"] for r in history], [48,55,43])
+        self.assertIn(key, (self.out / "sitemap.xml").read_text())
+        self.assertTrue((self.out / f"devices/{key}.html").is_file())
+        self.assertIn("Apple M4 Max", (self.out / "devices/index.html").read_text())
+        ranked = data["catalog"]["rankings"]
+        self.assertEqual(len(ranked["model"]), 2)  # never compare different Macs
+        (chips,) = ranked["chip"].values()
+        self.assertEqual([r["median_generation_tps"] for r in chips], [48,42])
+        first = community.measurement(fixture(50), 0)
+        variant = fixture(60)
+        variant["rows"][0].update(model="qwen3-32b-8bit")
+        variant["rows"][0]["identity"].update(bits=8, digest="f"*64)
+        second = community.measurement(variant, 0)
+        rows = community._rank({"local": [first,second], "github": []})
+        reviews = {first["id"]: [{"action": "reproduced"}]}
+        ranks = community_api.catalog(rows, {}, reviews)["rankings"]
+        (quants,) = ranks["quantization"].values()
+        self.assertEqual([r["rank"] for r in quants], [1,2])
+        self.assertEqual([r["reviewed"] for r in quants], [0,1])
+        build_site.build(self.out)
+        self.assertFalse((self.out / f"devices/{key}.html").exists())
+        self.assertFalse((root / f"devices/{key}.json").exists())
+
+    @unittest.skipUnless(os.getenv("LOCALBENCH_CHROMIUM"), "optional headless Chromium")
+    def test_private_verification_and_submission(self):
+        from playwright.sync_api import sync_playwright
+        from localbench import certificate
+        data = self.synced()
+        payload = certificate._text({"schema":1, "source":"local", "synthetic":False,
+            "hardware":{"protocol":{"id":"LocalBench-Hardware-1"}, "status":"completed",
+            "overall":84}, "score":84, "chip":"Apple M4 Pro"})
+        receipt = {"schema":certificate.SCHEMA, "payload":payload, "id":certificate._sha(payload)}
+        file = self.home / "receipt.json"
+        file.write_text(certificate._text(receipt))
+        with sync_playwright() as driver:
+            browser = driver.chromium.launch(executable_path=os.environ["LOCALBENCH_CHROMIUM"])
+            tab = browser.new_page(locale="en-US")
+            errors, network = [], []
+            tab.on("pageerror", lambda err: errors.append(str(err)))
+            tab.route("https://**", lambda route: (network.append(route.request.url),route.abort()))
+            tab.route("https://localhost/", lambda route: route.fulfill(
+                body=(self.out / "index.html").read_text(), content_type="text/html; charset=utf-8"))
+            tab.goto("https://localhost/#verify="+receipt["id"])
+            tab.locator("#certificate").set_input_files(file)
+            tab.get_by_text("File hash matches the link", exact=False).wait_for(timeout=3000)
+            file = self.home / "tampered.json"
+            file.write_text(certificate._text(receipt).replace("M4","M5"))
+            tab.locator("#certificate").set_input_files(file)
+            tab.get_by_text("Could not verify.",exact=False).wait_for(timeout=3000)
+            tab.locator("[data-axis=quantization]").click()
+            self.assertEqual(tab.locator(".leader").count(),1)
+            tab.locator("[data-axis=chip]").click()
+            self.assertEqual(tab.locator(".leader").count(),2)
+            tab.locator(".leader a").first.click()
+            tab.locator(".deviceHeader").wait_for(timeout=3000)
+            self.assertEqual(tab.locator("#results tbody tr").count(),3)
+            self.assertIn("#device=", tab.url)
+            a, b = data["entries"][0],data["entries"][-1]
+            tab.evaluate("location.hash=" + json.dumps("#compare="+a["id"]+"."+b["id"]))
+            tab.wait_for_function("document.getElementById('right').value===window.location.hash.split('.')[1]")
+            tab.locator("[data-action=swap]").click()
+            self.assertEqual(tab.locator("#left").input_value(), b["id"])
+            tab.locator("#scoreFile").set_input_files(self.path)
+            tab.get_by_text("Result or measurement evidence already",exact=False).wait_for(timeout=3000)
+            self.path = self.home / "new.json"
+            exported = community.export(fixture(74), self.path)
+            tab.locator("#scoreFile").set_input_files(self.path)
+            tab.locator("#preview").wait_for(timeout=3000)
+            self.assertTrue(tab.locator("#draft").is_disabled())
+            tab.locator("#consent").check()
+            tab.evaluate("window.open=(url)=>{window.submission=url}")
+            tab.locator("#draft").click()
+            self.assertEqual(issue({"url":tab.evaluate("window.submission")}), issue(exported))
+            self.assertTrue(tab.locator("#draft").is_disabled())
+            self.path = self.home / "unsafe.json"
+            self.path.write_text(json.dumps(exported["entry"] | {"username":"private"}))
+            tab.locator("#scoreFile").set_input_files(self.path)
+            tab.get_by_text("Choose an unmodified", exact=False).wait_for(timeout=3000)
+            self.assertTrue(tab.locator("#preview").is_hidden())
+            self.assertFalse(errors)
+            self.assertFalse(network)
+            browser.close()

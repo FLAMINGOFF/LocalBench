@@ -1,0 +1,58 @@
+name: Dependency and measurement checks
+on:
+  workflow_dispatch:
+  schedule:
+    - cron: '30 4 * * 2'
+  push:
+    branches: [main, validation/v0.7.0]
+    paths:
+      - 'macOS/Packaging/runtime.lock'
+      - 'scripts/sampling_overhead.py'
+      - 'localbench/**'
+      - '.github/workflows/quality.yml'
+permissions:
+  contents: read
+jobs:
+  audit:
+    runs-on: ubuntu-latest
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - run: python -m pip install pip-audit==2.10.1
+      - name: Check every pinned Python distribution without running bundled packages
+        run: |
+          set -euo pipefail
+          pip-audit --strict --no-deps --disable-pip -r macOS/Packaging/runtime.lock -f json -o audit.json
+          n=$(grep -Ec '^[A-Za-z0-9._-]+==' macOS/Packaging/runtime.lock)
+          jq -e --argjson count "$n" '(.dependencies|length)==$count and all(.dependencies[]; .skip_reason==null and (.vulns|length)==0)' audit.json
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: dependency-report
+          path: audit.json
+  sampling:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - run: python -m pip install .
+      - name: Check paired sampler overhead and time to first text
+        run: |
+          set -euo pipefail
+          python -m scripts.sampling_overhead > sampling.json
+          jq -e '.passed and .streamed and .observed and (.pairs|length)==30' sampling.json
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: paired-samples
+          path: sampling.json

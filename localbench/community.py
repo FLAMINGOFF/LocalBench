@@ -1,4 +1,4 @@
-"""Voluntary performance submissions. Only board(sync=True) accesses GitHub."""
+"""Voluntary performance submissions. Only explicit sync and submit use a network."""
 
 from __future__ import annotations
 
@@ -380,9 +380,7 @@ def _read(path):
     return _parse(_read_bytes(path))
 
 
-def _page(number, *, since=None):
-    # HTTPSConnection sends no ambient credentials or proxy headers, and never
-    # follows a redirect. Pagination always constructs a fresh same-origin path.
+def _https(host, timeout):
     options = {}
     if sys.platform == "darwin":
         # The relocatable OpenSSL build cannot assume a Homebrew CA file.
@@ -393,7 +391,13 @@ def _page(number, *, since=None):
             pass  # Source install with Python's standard certificate store.
         else:
             options["context"] = truststore.SSLContext(ssl.PROTOCOL_TLS_CLIENT)
-    conn = http.client.HTTPSConnection("api.github.com", timeout=6, **options)
+    return http.client.HTTPSConnection(host, timeout=timeout, **options)
+
+
+def _page(number, *, since=None):
+    # HTTPSConnection sends no ambient credentials or proxy headers, and never
+    # follows a redirect. Pagination always constructs a fresh same-origin path.
+    conn = _https("api.github.com", 6)
     try:
         query = {"state": "all", "sort": "updated", "direction": "asc", "per_page": _PAGE_SIZE}
         if since:
@@ -421,6 +425,61 @@ def _page(number, *, since=None):
             return page
     except (OSError, http.client.HTTPException, ValueError):
         raise RuntimeError("GitHub 社区读取失败，保留本地记录") from None
+    finally:
+        conn.close()
+
+
+def _submission(entry):
+    if (not _valid(entry) or entry["v"] != 3 or not entry["chip"].startswith("Apple M")
+            or not entry["memory_gib"] or community_proof.verify(entry) == "unavailable"
+            or _flags(entry)):
+        raise ValueError("仅支持已验证的 Apple 芯片 v3 社区成绩，请先核对导出的 JSON")
+    return {"title": _TITLE.format(3) + entry["id"][:12], "body": _BODY.format(3, _json(entry))}
+
+
+def submit(path, *, acknowledge_public_account=False, relay=None):
+    """Send exactly one consented entry. No network retry or ambient credentials."""
+    from .community_api import PUBLIC
+    if acknowledge_public_account is not True:
+        raise ValueError("请先核对公开内容。GitHub 议题会公开账号及成绩，需 --acknowledge-public-account")
+    entry = _read(Path(path).expanduser())
+    payload = _submission(entry)
+    headers = {"User-Agent": "LocalBench", "Content-Type": "application/json"}
+    if relay is None:
+        token = os.environ.get("LOCALBENCH_SUBMISSION_TOKEN", "")
+        if not re.fullmatch(r"[!-~]{1,8192}", token):
+            raise ValueError("需单独设置 LOCALBENCH_SUBMISSION_TOKEN 才可公开发布")
+        host, target = "api.github.com", f"/repos/{_REPO}/issues"
+        headers["Authorization"] = "Bearer " + token
+    else:
+        if not re.fullmatch(r"https://[a-zA-Z0-9.-]+(?::[1-9][0-9]{0,4})?/v1/submissions", relay):
+            raise ValueError("请指定可信的 HTTPS 地址 https://HOST/v1/submissions")
+        host, target = relay.split("/")[2], "/v1/submissions"
+        payload = entry
+    conn = _https(host, 15)
+    try:
+        conn.request("POST", target, body=_json(payload).encode(), headers=headers)
+        with conn.getresponse() as response:
+            if response.status not in ((201,) if relay is None else (202, 409)):
+                raise RuntimeError(f"提交失败，HTTP {response.status}。请先核对发布状态。")
+            raw = response.read(_LIMIT + 1)
+            data = _parse(raw) if len(raw) <= _LIMIT else None
+            if not isinstance(data, dict):
+                raise ValueError
+            if relay is None:
+                number = data.get("number")
+                if not _integer(number, 1, 2**31):
+                    raise ValueError
+                status, url = "submitted", f"https://github.com/{_REPO}/issues/{number}"
+            else:
+                if data.get("id") != entry["id"]:
+                    raise ValueError
+                number = url = None
+                status = "queued" if response.status == 202 else "duplicate"
+            return dict(id=entry["id"], issue=number, url=url, status=status,
+                        result_url=PUBLIC + "#result=" + entry["id"])
+    except (OSError, http.client.HTTPException, ValueError):
+        raise RuntimeError("无法确认提交结果。请先核对发布状态，避免重复提交。") from None
     finally:
         conn.close()
 
@@ -455,9 +514,17 @@ def _rank(cache):
             combined[entry["id"]] = dict(entry, source="github", issue=row["issue"], published=row.get("published"))
     entries = sorted(combined.values(), key=lambda e: (e["cohort"], -e["generation_tps"], e["id"]))
     groups = defaultdict(list)
-    for entry in entries:
+    # Keep the earliest eligible public issue for identical timing evidence.
+    # Changing non-timing fields must not buy another vote in the same cohort.
+    seen = set()
+    for entry in sorted(entries, key=lambda r: (r["issue"] or 2**32, r["id"])):
         entry.update(flags=_flags(entry), review=community_proof.verify(entry), rank=None)
         if comparable(entry):
+            proof = (entry["cohort"], entry["chip"], entry["memory_gib"], entry["evidence_digest"])
+            if proof in seen:
+                entry["flags"].append("duplicate_evidence")
+                continue
+            seen.add(proof)
             groups[entry["cohort"], entry["chip"], entry["memory_gib"]].append(entry)
     # A large difference between chips is expected. Only screen repeated measurements
     # of the same chip, RAM and cohort. Never promote a flagged result as a winner.

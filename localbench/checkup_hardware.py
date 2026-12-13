@@ -9,6 +9,7 @@ import platform
 import statistics
 import subprocess
 import sys
+import tempfile
 import threading
 import time
 from pathlib import Path
@@ -69,8 +70,10 @@ def _copy(seconds, checkpoint):
 
 def _native(executable, phase, seconds, checkpoint, progress):
     deadline = time.monotonic() + seconds + 30
-    with subprocess.Popen([str(executable), phase, str(seconds)], stdin=subprocess.DEVNULL,
-                          stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, start_new_session=True) as child:
+    with tempfile.TemporaryDirectory(prefix="localbench-hardware-") as scratch, subprocess.Popen(
+        [str(executable), phase, str(seconds)], stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
+        stderr=subprocess.DEVNULL, start_new_session=True, env={"TMPDIR": scratch, "PATH": "/usr/bin:/bin"}
+    ) as child:
         try:
             tick = 0
             while True:
@@ -108,7 +111,7 @@ def _rates(windows, phase, seconds):
         if (type(count) is not int or not 0 < count <= 10**8 or type(elapsed) is not int
                 or not 10**9 <= elapsed <= 3 * 10**9):
             raise ValueError("invalid_window")
-        units = 2 * COPY_BYTES / 1e9 if phase == "copy" else 1 if phase == "attention" else 64
+        units = 2 * COPY_BYTES / 1e9 if phase == "copy" else 1 if phase in ("attention", "ane") else 64
         rates.append(count * units * 1e9 / elapsed)
     return rates
 
@@ -152,10 +155,13 @@ def score(data):
     return data
 
 
-def run(host, mode, check, progress):
+def run(host, mode, check, progress, *, ane=False):
     data = {"protocol": protocol(mode), "physical": host.get("physical"), "windows": {}, "issues": [],
             "status": "blocked", "power": None}
     executable = _tool()
+    if ane:
+        data["coreml"] = {"target": "cpuAndNeuralEngine", "dispatch_verified": False,
+                          "status": "unavailable", "rows_per_s": None}
     policy = capacity.default_policy(host.get("physical"))
     data["required_available"] = policy["reserve"] + (512 << 20)
     data["available"] = host.get("available")
@@ -184,7 +190,10 @@ def run(host, mode, check, progress):
     guard = capacity.Monitor(policy, host, lambda level, _: stop("memory_guard"), lambda _: None)
     guard.start()
     try:
-        for phase in ["copy", "cpu", "gpu", "attention", "sustained"]:
+        phases = ["copy", "cpu", "gpu", "attention", "sustained"]
+        if ane:
+            phases.append("ane")
+        for phase in phases:
             checkpoint()
             if phase != "copy" and not executable:
                 continue
@@ -200,7 +209,10 @@ def run(host, mode, check, progress):
                     else:
                         windows = _native(executable, phase, duration, checkpoint, progress)
                 checkpoint()
-                _rates(windows, phase, duration)
+                rates = _rates(windows, phase, duration)
+                if phase == "ane":
+                    data["coreml"].update(status="targeted", rows_per_s=statistics.median(rates), windows=windows)
+                    continue
                 data["windows"][phase] = windows
                 if phase == "sustained":
                     stats = meter.summary()

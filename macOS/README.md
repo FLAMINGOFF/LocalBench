@@ -12,13 +12,20 @@
 
 ## English
 
-### Install v0.6.0
+### Install v0.7.0
 
 The DMG is for **Apple Silicon Macs running macOS 15 or later**. It bundles the SwiftUI app, CLI, CPython, psutil, cryptography, llama.cpp b13171, MLX-LM 0.32.2 and its MLX dependencies. You can run the demo without installing Python, Xcode, a model or a container service.
 
 1. Download the disk image and checksum above. In Terminal, run `shasum -a 256 ~/Downloads/LocalBench-arm64.dmg`. Compare the entire 64-character result with the checksum from the same release. If they differ, stop.
 2. Open the disk image and drag **LocalBench.app** into **Applications**. Eject the image, then launch LocalBench from Applications.
 3. This build is ad hoc signed and has not been notarized by Apple. If macOS blocks the first launch because it cannot verify the developer, use **System Settings → Privacy & Security → Open Anyway** only after checking the checksum and confirming that you trust the source. The checksum confirms file integrity. Verify the release source separately.
+
+### Test your Mac without a model
+
+1. Open **Home → Quick hardware test**. This free local test uses the bundled hardware helper. It checks memory copy, CPU, GPU and attention without downloading weights. Keep the app open for the few seconds it takes. A blocked or incomplete test explains missing measurements.
+2. **Home** shows the last completed checkup on the detected chip. Quick reports individual subscores. The ring names the available score and stays empty before the first measurement. **Recent activity** opens the original reports. Choose **Expert** to add memory budgets, storage and classic controls. The chip illustration is a schematic.
+3. **Settings & diagnostics → Dashboard & appearance** controls System, Light and Dark themes. Open the **Floating monitor** from Home or the menu bar to keep a movable panel visible across desktops while LocalBench is running. CPU, GPU and memory counters refresh every two seconds in visible monitoring views. The memory estimate includes active, wired and compressed pages. An unavailable reading appears as —. These mini charts keep the last minute in memory.
+4. During a run, choose **Focus view** (⌥⌘F) and **Toggle full screen**. Escape returns to details. Closing the floating panel leaves the test running.
 
 ### Explore the app
 
@@ -38,6 +45,12 @@ Start at **Home → Try synthetic replay** without weights, or choose **Scan onc
 1. Choose **Run AI checkup** with an installed GGUF file, MLX folder or Ollama tag. Automatic selection starts with the smallest recognized local weights. Stay in the foreground. Optional probes try progressively larger windows or additional models, one at a time. The highest passing tier is a lower bound on capacity.
 2. Read the six protocol scores for inference, quality, long context, energy, short-run stability and agent tasks. The total requires complete evidence. Unsupported tools or missing power readings can leave some scores blank. Check regression alerts against previous matching runs.
 3. In **Advice & upgrades**, select your use case and context. Estimates use ideal weights and an illustrative F16 KV cache. Preflight actual files before loading. Upgrade comparisons need matching observations. Enter the net upgrade price to see cost per additional token/s for positive speed gains. **Hardware**, **Chip comparison** and **History** distinguish local measurements, reviewed records and self-reports.
+
+### Reference model and certificates
+
+- Under **Checkup & chips**, Standard mode can use a fixed Qwen2.5 0.5B Q4_K_M reference model. Choose a local GGUF or explicitly approve a roughly 491 MB download from Hugging Face. The CLI checks its exact byte count and SHA-256. The reference uses portable tool calls. Optional context exploration tests installed models up to your selected limit. A successful tier is a lower bound. Core ML can target the CPU and Neural Engine, but macOS may fall back to CPU.
+- Select **Standard** or **Pro** with hardware included. A hardware certificate requires six supported scores and continuous power readings. The app does not issue a certificate from a quick test. Select **Create certificate** on an eligible result to render a PNG or PDF card and save the HTML and JSON evidence. The percentile requires enough matching earlier local measurements and does not rank your device against other people.
+- Choose **Verify JSON** or use the command palette (⌘K) to check a certificate. The verifier compares the digest and recomputes the scores. External evidence cannot establish ownership. The QR opens a web verification page with the digest. A local `localbench://certificate/<64 lowercase hexadecimal characters>` link checks the corresponding local archive. Inspect chip, memory, date and other metadata before sharing.
 
 ### Benchmark Lab
 
@@ -131,13 +144,20 @@ The script writes `dist/LocalBench-arm64.dmg` and `dist/LocalBench-arm64.dmg.sha
 
 ## 简体中文
 
-### 安装 v0.6.0
+### 安装 v0.7.0
 
 DMG 仅适用于 **Apple Silicon Mac，需 macOS 15 或更新版本**。安装包包含 SwiftUI 客户端、命令行、CPython、psutil、cryptography、llama.cpp b13171、MLX-LM 0.32.2 及其 MLX 依赖。运行演示无需另装 Python、Xcode、模型或容器服务。
 
 1. 下载 [LocalBench-arm64.dmg](https://github.com/FLAMINGOFF/LocalBench/releases/latest/download/LocalBench-arm64.dmg) 和同一版本的 [SHA-256 校验文件](https://github.com/FLAMINGOFF/LocalBench/releases/latest/download/LocalBench-arm64.dmg.sha256)。在终端执行 `shasum -a 256 ~/Downloads/LocalBench-arm64.dmg`，逐一核对校验值的 64 个字符。如不一致，请停止安装。
 2. 打开磁盘映像，将 **LocalBench.app** 拖入**应用程序**文件夹。推出磁盘映像，从“应用程序”打开 LocalBench。
 3. 本版本采用临时签名，未经 Apple 公证。首次启动时，若 macOS 因无法验证开发者而阻止打开，只有在核对校验值且信任来源后，才可前往**系统设置 → 隐私与安全性 → 仍要打开**。校验值用于确认文件完整性，发布来源需单独核实。
+
+### 不装模型，先测本机
+
+1. 进入**首页 → 一键硬件测试**。免费测试调用内置硬件工具，在本机测量内存复制、CPU、GPU 与注意力运算，无需下载模型。请保持应用打开数秒。若测试受阻或缺少证据，结果页会列出原因。
+2. 工作台显示与当前芯片匹配的最近一次已完成体检。快速模式只显示单项分，圆环标明评分项目，没有测量记录时留空。点击**近期变化**中的记录可打开原始报告。切至**专家**模式可查看内存预算、剩余存储和经典测试入口。芯片图仅为示意。
+3. **设置与诊断 → 工作台与外观**支持跟随系统、浅色和深色。可从首页或菜单栏打开**桌面悬浮窗**，拖到合适位置。应用运行时，悬浮窗可以跨桌面显示。实时监测视图每两秒读取 CPU、GPU 和内存计数器，内存估算包含活跃、锁定和压缩页。缺失值显示为 —。小图表仅在内存中保存最近一分钟的读数。
+4. 评测时可打开**专注视图**（⌥⌘F），再点**切换全屏**。按 Esc 返回详情。关闭悬浮窗不会停止测试。
 
 ### 熟悉客户端
 
@@ -157,6 +177,12 @@ DMG 仅适用于 **Apple Silicon Mac，需 macOS 15 或更新版本**。安装�
 1. 点击**一键 AI 体检**，使用本机已有的 GGUF 文件、MLX 目录或 Ollama 标签。自动模式从可识别的最小权重开始。请保持前台值守。可选探测会逐级提高上下文，或依次试载其他模型。最高通过档仅为本轮确认的容量下界。
 2. 查看推理、质量、长上下文、能效、短时稳定性与智能体六项协议分数。证据齐全才计算总分。后端不支持工具或功耗读数缺失时，部分分数可能留空。可对照上一次同配置结果查看回退提示。
 3. 在**推荐与升级**中选择用途和上下文。估算采用理想权重和示例 F16 KV 缓存。加载前仍需按实际文件预检。升级测算需要匹配的实测记录，输入升级净成本且速度有正增量后才显示每新增 token/s 的成本。**硬件数据库**、**芯片对比**与**历史趋势**区分本机实测、已复核和社区自报。
+
+### 参考模型与凭证
+
+- **AI 体检与芯片**的标准模式可选固定参考模型 Qwen2.5 0.5B Q4_K_M。选择本地 GGUF，或确认后从 Hugging Face 下载约 491 MB 的模型文件。命令行核对字节数和 SHA-256。参考模式使用文本工具协议。可选择为已安装模型逐档探测上下文上限，最高通过档仅是已验证的下界。Core ML 可指定 CPU 与神经网络引擎为计算目标，系统可能回退到 CPU。
+- 选择**标准**或**专业**模式并包含硬件测试。只有六项硬件得分和连续功耗数据齐全时才能创建凭证。快速测试不生成凭证。在符合条件的结果中选择**创建凭证**，可保存 PNG 或 PDF 卡片并导出 HTML 和 JSON 证据。百分位依据同组本机历史计算，仅在可比样本充足时显示。
+- 点击**核验 JSON**或按 ⌘K 搜索核验功能，可比对文件摘要并复算成绩。外部文件不能证明设备归属。二维码指向带摘要的在线核验页。可使用 `localbench://certificate/<64 位小写十六进制摘要>` 在本机归档中核验。分享前请检查芯片、内存、日期等信息。
 
 ### 评测实验室
 

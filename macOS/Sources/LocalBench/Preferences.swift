@@ -33,6 +33,7 @@ struct PreferencesPage: View {
                         app.page = .home
                     }
                 }
+                DashboardPreferences()
                 Panel(tr("运行环境", "Runtime environment"), icon: "stethoscope") {
                     LabeledContent(tr("命令行", "Command line"), value: app.cliLabel)
                     Text(app.executable).font(.caption.monospaced()).textSelection(.enabled)
@@ -58,6 +59,7 @@ struct PreferencesPage: View {
                 PowerPreferences()
                 DiagnosticsPanel()
                 Panel("LocalBench v" + app.appVersion, icon: "arrow.down.circle") {
+                    SignedUpdateSettings()
                     Text(tr("检查更新时会连接 GitHub 的 LocalBench 发布页接口。仅查询版本信息，不上传模型或成绩。", "Checks GitHub’s LocalBench releases API for version information only. Model names and results stay on this Mac."))
                         .foregroundStyle(.secondary)
                     Toggle(tr("启动时自动检查更新", "Check for updates on launch"), isOn: $updates)

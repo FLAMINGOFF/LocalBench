@@ -47,6 +47,8 @@ def register(command):
     run.add_argument("--auto-runtime", action="store_true", help="在本机服务和已知模型目录中按家族名寻找对照")
     run.add_argument("--peer", action="append", default=[], help="其他运行框架，BACKEND=MODEL，可重复")
     run.add_argument("--peer-url", action="append", default=[], help="对照兼容服务地址 BACKEND=URL")
+    run.add_argument("--auto-concurrency", action="store_true", help="自动扫描 1 至 --concurrency 设置的并发上限")
+    run.add_argument("--power-pair", help="对照另一供电状态下完全匹配的本机运行 ID")
     run.add_argument("--contexts", help="输入窗口扫描，如 2048,4096,8192")
     run.add_argument("--concurrencies", help="并发扫描，如 1,2,4,8")
     run.add_argument("--kv-types", help="受管 GGUF 缓存格式列表，如 f16,q8_0,q4_0")
@@ -71,7 +73,7 @@ def register(command):
     run.add_argument("--top-k", type=int, default=0)
     run.add_argument("--think", action="store_true")
     run.add_argument("--preview", action="store_true", help="实时显示模型回复，可能包含敏感信息")
-    run.add_argument("--task-language", choices=("all","en","zh"), default="all")
+    run.add_argument("--task-language", choices=("all","en","zh","ja","ko"), default="all")
     run.add_argument("--difficulty", choices=("all","easy","medium","hard"), default="all")
     run.add_argument("--swe-predictions", type=Path, help="另存供官方工具评估的代码补丁 JSONL，含模型原文")
     run.add_argument("--judge-model", help="本机裁判模型 ID")
@@ -89,7 +91,9 @@ def register(command):
         parser.add_argument("--language", choices=("en", "zh", "ja", "ko"), default="zh", help="HTML 报告语言")
     command("lab-preview", "在加载权重前查看预计评测工作量", like=run)
     board = command("community", "查看或导出自愿分享的社区性能成绩")
-    board.add_argument("action", choices=("list", "export"))
+    board.add_argument("action", choices=("list", "export", "submit"))
+    board.add_argument("--relay", help="自建审核队列 HTTPS 地址，仅适用于 submit")
+    board.add_argument("--acknowledge-public-account", action="store_true", help="确认使用公开账号主动提交成绩")
     board.add_argument("run_id", nargs="?")
     board.add_argument("--row", type=int, help="报告行号，从 0 开始")
     board.add_argument("--out", type=Path)
@@ -126,7 +130,9 @@ def _csv(report):
             "concurrency", "batch", "kv_type", "draft", "passed", "judged", "unverified", "errors", "count",
             "input_tokens", "output_tokens", "power_source", "pass_k", "peak_gbps", "peak_tflops")
     writer.writerow((*keys, "metric", "mean", "ci95_low", "ci95_high", "n", "p50_s", "p95_s",
-                     "ttft_p50_s", "ttft_p90_s", "ttft_p95_s", "ttft_p99_s"))
+                     "ttft_p50_s", "ttft_p90_s", "ttft_p95_s", "ttft_p99_s",
+                     "ttft_p999_s", "ttft_p99_supported", "ttft_p999_supported", "ttft_n",
+                     "p90_s", "p99_s", "p999_s", "p99_supported", "p999_supported", "latency_n"))
     for row in report["rows"]:
         meta = dict(report, chip=report["device"].get("chip"))
         meta.update(row.get("variant", {}))
@@ -139,7 +145,10 @@ def _csv(report):
         for metric, value in sorted(row["metrics"].items()) or [("", {})]:
             writer.writerow([safe(meta.get(key)) for key in keys] + [
                 metric, value.get("mean"), value.get("low"), value.get("high"), value.get("n"),
-                latency.get("p50"), latency.get("p95"), *(ttft.get("p"+str(p)) for p in (50,90,95,99))])
+                latency.get("p50"), latency.get("p95"), *(ttft.get("p"+str(p)) for p in (50,90,95,99,999)),
+                ttft.get("p99_supported"), ttft.get("p999_supported"), ttft.get("n"),
+                latency.get("p90"), latency.get("p99"), latency.get("p999"),
+                latency.get("p99_supported"), latency.get("p999_supported"), latency.get("n")])
     return "\ufeff" + stream.getvalue()
 
 
@@ -205,6 +214,8 @@ def _run(args, home, db):
             plan_args = args
         runner = lab.Runner(plan_args, emit, lambda report: _persist(db, report), previous=previous,
                             frozen=frozen, register=register, home=home)
+        if plan_args.power_pair:
+            runner.power_baseline = _load(db, plan_args.power_pair)
         run = runner.report["run"]
         if not frozen:
             with db:
@@ -228,6 +239,8 @@ def _run(args, home, db):
 def dispatch(args, home):
     home.mkdir(mode=0o700, parents=True, exist_ok=True)
     from . import lab_tools
+    if args.command == "community" and args.action != "submit" and args.relay:
+        raise ValueError("--relay requires community submit")
     if args.command == "diagnostics":
         path = args.out.expanduser().absolute()
         save(path, encode(lab_tools.diagnostics(home)))
@@ -243,6 +256,11 @@ def dispatch(args, home):
     elif args.command == "lab-discover":
         with exclusive(home):
             result = lab_plan.discovery()
+    elif args.command == "community" and args.action == "submit":
+        if not args.run_id or args.out or args.sync or args.source or args.row is not None or args.sign_key:
+            raise ValueError("community submit FILE --acknowledge-public-account")
+        result = community.submit(Path(args.run_id).expanduser(),
+                                  acknowledge_public_account=args.acknowledge_public_account, relay=args.relay)
     elif args.command == "community" and args.action == "list":
         if args.run_id or args.out or args.row is not None or args.sign_key:
             raise ValueError("community list 只接受 --import 和 --sync")

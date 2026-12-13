@@ -66,7 +66,7 @@ public struct LabTuning: Codable, Equatable {
 }
 
 public struct LabPercentiles: Decodable {
-    public let p50, p90, p95, p99: Double?
+    public let p50, p90, p95, p99, p999: Double?
     public let n: Int?
 }
 

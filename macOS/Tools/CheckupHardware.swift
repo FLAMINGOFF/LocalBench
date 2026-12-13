@@ -1,5 +1,6 @@
 // Standalone, bounded Apple Silicon kernel benchmark. No files, network, or external models.
 import Accelerate
+import CoreML
 import CryptoKit
 import Foundation
 import Metal
@@ -121,6 +122,97 @@ func attention() -> () throws -> Void {
     }
 }
 
+// A local .mlmodel representation of one LB-FFN-1 input row. Only fields
+// defined by Apple's Core ML Model, FeatureTypes and NeuralNetwork schemas
+// are encoded. No user-provided protobuf or code enters the compiler.
+private enum CoreNetwork {
+    static func varint(_ number: Int) -> Data {
+        var n = number, bytes = Data()
+        while n >= 128 {
+            bytes.append(UInt8(n & 127) | 128)
+            n >>= 7
+        }
+        bytes.append(UInt8(n))
+        return bytes
+    }
+
+    static func integer(_ field: Int, _ value: Int) -> Data {
+        varint(field << 3) + varint(value)
+    }
+
+    static func field(_ index: Int, _ bytes: Data) -> Data {
+        varint((index << 3) | 2) + varint(bytes.count) + bytes
+    }
+
+    static func feature(_ name: String) -> Data {
+        let array = integer(1, width) + integer(2, 65568) // FLOAT32
+        return field(1, Data(name.utf8)) + field(3, field(5, array))
+    }
+
+    static func layer(_ input: String, _ output: String, _ params: Data) -> Data {
+        var data = field(1, Data(("layer_" + output).utf8))
+        data += field(2, Data(input.utf8))
+        data += field(3, Data(output.utf8))
+        data += params
+        return field(1, data)
+    }
+
+    static func dense(_ values: [Float], _ inputs: Int, _ outputs: Int) -> Data {
+        // Core ML expects row-major [outputs, inputs] instead of [inputs, outputs].
+        var weights = [Float](repeating: 0, count: values.count)
+        for i in 0..<inputs {
+            for j in 0..<outputs { weights[j * inputs + i] = values[i * outputs + j] }
+        }
+        let packed = weights.withUnsafeBytes { Data($0) }
+        let sizes = integer(1, inputs) + integer(2, outputs)
+        return field(140, sizes + field(20, field(1, packed)))
+    }
+
+    static func file(_ net: Network) -> Data {
+        let description = field(1, feature("features")) + field(10, feature("prediction"))
+        var layers = layer("features", "up", dense(net.up, width, expansion))
+        layers += layer("up", "relu", field(130, field(10, Data())))
+        layers += layer("relu", "prediction", dense(net.down, expansion, width))
+        return integer(1, 4) + field(2, description) + field(500, layers)
+    }
+}
+
+// Core ML chooses actual execution devices. A CPU fallback is permitted,
+// and this probe never reports the rate as verified Neural Engine execution.
+@available(macOS 13.0, *)
+func coreML(_ net: Network, reference: [Float], directory: URL) throws -> () throws -> Void {
+    let source = directory.appendingPathComponent("network.mlmodel")
+    try CoreNetwork.file(net).write(to: source, options: .atomic)
+    let compiled = try MLModel.compileModel(at: source)
+    let local = directory.appendingPathComponent("network.mlmodelc")
+    try FileManager.default.moveItem(at: compiled, to: local)
+    let config = MLModelConfiguration()
+    config.computeUnits = .cpuAndNeuralEngine
+    let model = try MLModel(contentsOf: local, configuration: config)
+    let row = try MLMultiArray(shape: [NSNumber(value: width)], dataType: .float32)
+    for i in 0..<width { row[i] = NSNumber(value: net.x[i]) }
+    let feature = MLFeatureValue(multiArray: row)
+    let input = try MLDictionaryFeatureProvider(dictionary: ["features": feature])
+    let prediction = try model.prediction(from: input)
+    guard let vector = prediction.featureValue(for: "prediction")?.multiArrayValue,
+          vector.count == width else { throw Failure.invalid }
+    var error: Float = 0, signal: Float = 0
+    for i in 0..<width {
+        let delta = reference[i] - vector[i].floatValue
+        error += delta * delta
+        signal += reference[i] * reference[i]
+    }
+    guard signal > 0, error.isFinite, error / signal < 0.001 else { throw Failure.invalid }
+    return {
+        try autoreleasepool {
+            let result = try model.prediction(from: input)
+            guard result.featureValue(for: "prediction")?.multiArrayValue?.count == width else {
+                throw Failure.invalid
+            }
+        }
+    }
+}
+
 func run() throws {
     let args = CommandLine.arguments
     let parent = getppid()
@@ -134,11 +226,19 @@ func run() throws {
     guard y.allSatisfy({ $0.isFinite }), y.contains(where: { abs($0) > 0.001 }) else {
         throw Failure.invalid
     }
+    let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+    defer {
+        if args[1] == "ane" { try? FileManager.default.removeItem(at: directory) }
+    }
     let operation: () throws -> Void
     switch args[1] {
     case "cpu": operation = { net.forward(&h, &y) }
     case "gpu", "sustained": operation = try metal(net, reference: y)
     case "attention": operation = attention()
+    case "ane":
+        guard #available(macOS 13.0, *) else { throw Failure.unsupported }
+        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: false)
+        operation = try coreML(net, reference: y, directory: directory)
     default: throw Failure.invalid
     }
     try operation()

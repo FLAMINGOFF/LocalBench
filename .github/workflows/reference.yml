@@ -24,8 +24,9 @@ jobs:
         run: |
           set -euo pipefail
           cd "$RUNNER_TEMP"
-          curl --fail --silent --show-error --location --retry 2 --proto '=https' --max-time 360 \
-            'https://huggingface.co/Qwen/Qwen2.5-0.5B-Instruct-GGUF/resolve/9217f5db79a29953eb74d5343926648285ec7e67/qwen2.5-0.5b-instruct-q4_k_m.gguf' -o reference.gguf
+          export LOCALBENCH_HOME="$RUNNER_TEMP/state"
+          localbench standard-model --download --path "$RUNNER_TEMP/reference.gguf" --json |
+            jq -e '.installed and .verified'
           echo '74a4da8c9fdbcd15bd1f6d01d621410d31c6fc00986f5eb687824e7b93d7a9db  reference.gguf' | shasum -a 256 -c -
           test "$(wc -c < reference.gguf)" -eq 491400032
           if [ "$RUNNER_OS" = Linux ]; then
@@ -51,7 +52,9 @@ jobs:
             exit 0
           fi
           tail -1 lab.jsonl | jq -e '.status=="complete" and .completed==2'
-          if localbench checkup --help | grep -q -- '--standard-reference'; then
-            localbench checkup --standard-reference --model "$RUNNER_TEMP/reference.gguf" --json > checkup.json
-            tail -1 checkup.json | jq -e '. | type=="object"'
-          fi
+          localbench checkup --standard-reference --model "$RUNNER_TEMP/reference.gguf" --json > checkup.json
+          jq -c '{status,released,agent_mode,reference:.standard_reference.id,samples:(.samples|length),quality:(.quality|length)}' checkup.json
+          tail -1 checkup.json | jq -e '
+              .status=="completed" and .released and .standard_reference.id=="LocalBench-Qwen2.5-0.5B-Q4_K_M-1"
+              and .identity.digest==.standard_reference.sha256 and (.samples|length)==10
+              and .agent_mode=="portable" and (.quality|length)==6'

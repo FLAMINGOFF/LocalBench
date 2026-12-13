@@ -59,5 +59,13 @@ jobs:
           jq -e --arg sha "$(gh api "repos/$GITHUB_REPOSITORY/commits/$TAG" --jq .sha)" --arg id "$RUN_ID" '.commit==$sha and .run_id==$id' "$dmg.build.json"
           jq -r '.artifacts | to_entries[] | [.value.sha256, .key] | join("  ")' "$dmg.build.json" | sha256sum -c -
           jq -e --arg tag "$TAG" '.bomFormat=="CycloneDX" and ("v"+.metadata.component.version)==$tag and (.components|length)>10' "$dmg.cdx.json"
-          gh attestation verify "$dmg" --repo "$GITHUB_REPOSITORY" --signer-workflow "$GITHUB_REPOSITORY/.github/workflows/dmg.yml"
-          gh release upload "$TAG" "$dmg" "$dmg.sha256" "$dmg.cdx.json" "$dmg.licenses.txt" "$dmg.build.json" -R "$GITHUB_REPOSITORY"
+          assets=("$dmg" "$dmg.sha256" "$dmg.cdx.json" "$dmg.licenses.txt" "$dmg.build.json")
+          if unzip -Z1 build.zip | grep -Fxq "$dmg.appcast.xml"; then
+            unzip -p build.zip "$dmg.appcast.xml" > "$dmg.appcast.xml"
+            assets+=("$dmg.appcast.xml")
+          fi
+          for item in "${assets[@]}"; do
+            gh attestation verify "$item" --repo "$GITHUB_REPOSITORY" --source-digest "$(jq -er .commit "$dmg.build.json")" \
+              --signer-workflow "$GITHUB_REPOSITORY/.github/workflows/dmg.yml"
+          done
+          gh release upload "$TAG" "${assets[@]}" -R "$GITHUB_REPOSITORY"

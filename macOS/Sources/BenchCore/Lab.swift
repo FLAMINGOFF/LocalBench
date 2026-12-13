@@ -34,14 +34,14 @@ public enum LabBackend: String, CaseIterable, Identifiable, Codable {
         switch suite {
         case .vision, .embedding, .reranker, .resident, .chart, .audio, .video, .ocr: return self == .demo || endpoint != nil
         case .startup: return endpoint == nil
-        case .agent, .tools, .stress, .mixed, .memory, .prefix, .multitool: return self == .demo || self == .gguf || endpoint != nil
+        case .agent, .tools, .stress, .mixed, .memory, .prefix, .conversation, .multitool: return self == .demo || self == .gguf || endpoint != nil
         default: return true
         }
     }
 }
 
 public enum LabSuite: String, CaseIterable, Identifiable, Codable {
-    case prefix, reading, culture, english, ocr, coding, multitool
+    case prefix, conversation, reading, culture, english, ocr, coding, multitool
     case performance, math, logic, code, long, vision, tools, agent, custom, stress
     case prefill, decode, mixed, resident, bilingual, contamination, consistency, engineering, document, table, chart, rag, audio, video
     case hallucination, instruction, structured, memory, startup, soak, embedding, reranker
@@ -62,6 +62,7 @@ public enum LabSuite: String, CaseIterable, Identifiable, Codable {
         case .rag: return tr("检索增强", "RAG")
         case .audio: return tr("音频理解", "Audio")
         case .video: return tr("视频理解", "Video")
+        case .conversation: return tr("多轮性能", "Conversation timing")
         case .prefix: return tr("前缀复用", "Prefix reuse")
         case .reading: return tr("阅读理解", "Reading")
         case .culture: return tr("文化常识", "Culture")
@@ -128,6 +129,7 @@ public struct LabDraft: Equatable, Codable {
         guard value != backend else { return }
         backend = value
         advanced.priorities = [:]
+        advanced.powerPair = ""
         endpoint = value.endpoint ?? ""
         models = value == .demo ? ["demo:a", "demo:b"] : []
         suites = suites.filter { value.supports($0) }
@@ -185,6 +187,9 @@ public struct LabDraft: Equatable, Codable {
         let prompt = suites == [.decode] ? min(target, 128) : target
         let output = suites == [.prefill] ? 1 : outputTokens
         let speedSuite = !suites.isDisjoint(with: [.performance, .stress, .startup, .soak, .mixed, .prefill, .decode, .resident])
+        if suites.contains(.conversation) && min(256, target) + output * 2 + 64 > shortest {
+            return tr("请为两轮对话预留足够的上下文。", "Allow enough context for both turns.")
+        }
         if output >= shortest || (speedSuite && prompt + output > shortest) {
             return tr("请扩大上下文或减少输入与输出。", "Increase the context or reduce input and output.")
         }
@@ -244,7 +249,7 @@ public struct LabComparison: Decodable {
 }
 
 public struct LabLatency: Decodable {
-    public let p90, p99: Double?
+    public let p90, p99, p999: Double?
     public let p50, p95: Double
     public let n: Int
 }
@@ -260,7 +265,21 @@ public struct LabSample: Decodable {
     public let calls: [Call]?
 }
 
+public struct LabEndurance: Decodable {
+    public let hours, requests: Int
+    public let verified: Bool
+    public let reasons: [String]
+}
+
+public struct LabPowerPair: Decodable {
+    public let matched: Int
+    public let run: String
+}
+
 public struct LabRow: Decodable {
+    public let endurance: LabEndurance?
+    public let powerComparison: [String: Double]?
+    public let paused: Bool?
     public let telemetry: LabTelemetrySummary?
     public let swePredictions: SWEArtifact?
     public let variant: LabVariant?
@@ -300,6 +319,7 @@ public struct LabSettings: Decodable {
 }
 
 public struct LabReport: Decodable {
+    public let powerPair: LabPowerPair?
     public let device: Device?
     public let csv: String?
     public let telemetry: LabTelemetrySummary?

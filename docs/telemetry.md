@@ -84,6 +84,19 @@ For `startup`, host disk counters bracket opening the managed backend, including
 
 For serial dense performance and decode tests, supply `--peak-gbps` in decimal GB/s and `--peak-tflops` for the precision being compared. With decode rate R, approximate weight traffic is `weight bytes × R / 10⁹` GB/s. With a known stored parameter count P, estimated compute is `2 × P × R / 10¹²` TFLOPS. The percentages divide by the supplied peaks. These proxies omit cache traffic, attention, quantization overhead and device scheduling. They can exceed 100% and cannot establish GPU occupancy. MoE, draft and multi-request runs omit the proxies.
 
+### Optional external meter and MoE counters
+
+The same `LOCALBENCH_TELEMETRY_FILE` can contain either or both objects below. Replace the example times with current readings and the actual calibration time. Never send credentials or prompt text. This example describes a sensor schema.
+
+```json
+{"timestamp":"2026-12-13T10:00:00Z","external_meter":{"watts":31.2,"gain":1.01,"offset_w":-0.1,"calibrated_at":"2026-11-30T00:00:00Z","uncertainty_pct":1.5,"scope":"wall"},"moe":{"tokens":4,"dispatches":[4,3,1,0]}}
+```
+
+- External power uses `watts × gain + offset_w`. Provide calibration metadata from the instrument, including uncertainty and a scope of `wall`, `dc` or `device`. Calibration must date from the last 365 days. The app validates fields, timing and consistency. It cannot independently certify the instrument. Watts from this source stay separate from chip power. Calibration changes suppress aggregate external watts.
+- For one router layer, provide the number of tokens in an interval and an array counting assignments to each expert. The report shows assignments per token, busiest expert share and fraction of experts used. Each token can use each expert at most once. These observations belong to the supplied router stream. Ensure it is isolated to the model under test. The architecture’s configured expert fraction is a separate quantity.
+- A startup probe samples host memory before opening, while loaded and immediately after verified close. Reclaimed bytes equal loaded use minus post-close use. Residual change equals post-close use minus baseline. Both can be negative due to background activity. The first pressure marker records an OS warning, a critical state or at least 64 MiB of swap growth since the first observed sample. This observation threshold alone cannot establish a leak.
+- Use `--power-pair AC_RUN_ID` on a battery run or the reverse. Only matched managed rows count. LocalBench compares device and software, model digests, workload, settings, actual token counts, cache counts and timing sources. Reported differences are `100 × (battery / AC − 1)`. Energy per token also requires the same meter source. No match yields a count of zero.
+
 ## 简体中文
 
 `telemetry` 读取一次整机状态。将开头第二条命令的路径替换为已有的本机模型目录。实验室在真实测试的预热结束后约每秒发出一条 `lab_telemetry` 事件，合成演示不记录本机遥测。完整 JSON 报告的每行结果包含 `telemetry.samples`。比较前请核对 `sources`、`limitations`、时间间隔和各项 `stats.n`。读取不到的值保留为 `null`。[200 毫秒资源保护](capacity.md)独立运行。
@@ -134,3 +147,12 @@ macmon 可提供整机或芯片功耗、温度及 GPU 活跃时间。需要带�
 `startup` 在打开受管后端前后读取系统磁盘计数，范围含容量预检和模型检查。读写字节增量包含其他进程的活动。读取速率按十进制 MB 与实际加载时间换算，系统缓存、其他磁盘活动及计数缺失均会影响结果。
 
 在稠密模型的串行性能和解码测试中，可用 `--peak-gbps` 输入十进制内存带宽 GB/s，用 `--peak-tflops` 输入相应精度的理论算力。设解码速率为 R，估计权重流量为 `权重字节数 × R / 10⁹` GB/s。已知存储参数总数 P 时，计算量近似为 `2 × P × R / 10¹²` TFLOPS。各自除以输入峰值得到参考比例。此估算忽略缓存流量、注意力计算、量化开销与调度，可能超过 100%，不能用来判断 GPU 实际占用。混合专家、草稿模型及并行请求不提供这两项估算。
+
+### 外部功率计与 MoE 计数
+
+`LOCALBENCH_TELEMETRY_FILE` 可按英文部分 JSON 示例提供任一个或两个对象。请替换为实际采集和校准时间，切勿输入凭据或提示文本。
+
+- 外部功率采用 `watts × gain + offset_w`。请按仪表的校准数据填入不确定度和测量范围 `wall`、`dc` 或 `device`。校准日期须在最近 365 天内。应用检查字段、时效与一致性，无法独立认证仪表。外部读数与芯片功率分开记录。校准条件变化时不汇总外部瓦数。
+- MoE 使用同一路由层、同一时间段的 token 数和每位专家接收的派发次数。每个 token 对单个专家至多计一次。报告显示每 token 派发次数、最繁忙专家占比与专家覆盖率。请确保数据流仅属于受测模型。模型结构中的配置专家占比另行展示。
+- 启动测试分别在打开前、载入时和确认关闭后立即采样系统内存。回收量等于载入时用量减去关闭后用量，净变化等于关闭后用量减去初始值。后台活动可能使两项均为负数。首次系统警告、危急状态或相对首个样本增长至少 64 MiB 的交换量会触发压力标记。该阈值用于观测，不能证明内存泄漏。
+- 电池运行时用 `--power-pair AC_RUN_ID` 指定接电对照，也可反向选择。仅比较匹配的受管模型结果，核对设备、软件、模型摘要、负载、配置、实际 token 数、缓存计数和计时来源。差异统一按 `100 × (电池 / 接电 − 1)` 计算。每 token 能耗另需使用同一仪表来源。无符合条件的行时显示匹配数为零。

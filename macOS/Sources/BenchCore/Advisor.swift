@@ -84,7 +84,109 @@ public struct AdvisorReport: Decodable {
     public let skipped: Int
     public let need, caveat: String
     public let choices: [Choice]
+    public let recommendations: [TuningOption]?
     public let models: [Model]
     public let timeline, tradeoffs: [Comparison]
     public let costs: Costs
+}
+
+public struct TuningOption: Decodable, Identifiable {
+    public static let goals = ["balanced", "throughput", "quality", "efficiency", "context", "latency"]
+    public static let runtimes = ["ollama", "llama.cpp", "mlx", "lmstudio"]
+
+    public static func title(_ goal: String) -> String {
+        switch goal {
+        case "balanced": return tr("均衡", "Balanced")
+        case "throughput": return tr("吞吐量", "Throughput")
+        case "quality": return tr("准确率", "Accuracy")
+        case "efficiency": return tr("能效", "Efficiency")
+        case "context": return tr("上下文", "Context")
+        default: return tr("低延迟", "Latency")
+        }
+    }
+
+    public let id, run, model, backend, suite, goal, quantization: String
+    public let kv: String?
+    public let row, context, width, candidates, support: Int
+    public let score: Double
+    public let maxP95: Double?
+    public let throughputTps, p95S: Double?
+
+    public var retestArguments: [String] {
+        var args = ["retest", run, "--row", String(row), "--goal", goal]
+        if let maximum = maxP95 { args += ["--max-p95", String(maximum)] }
+        return args
+    }
+    public func parameters(_ runtime: String) -> [String] {
+        ["parameters", run, "--row", String(row), "--runtime", runtime]
+    }
+}
+
+public struct RetestResult: Decodable {
+    public let verified: Bool
+    public let reason, run: String
+    public let before, after: Double?
+}
+
+public struct ParameterTemplate: Decodable {
+    public let form, text, runtime: String
+    public let manual: [String]
+    public let synthetic, sameRuntime: Bool
+}
+
+public struct PerformanceDiagnosis: Decodable {
+    public struct Finding: Decodable, Identifiable {
+        public let id, level, action, source, evidence, run, model, code: String
+        public let row: Int?
+    }
+    public let findings: [Finding]
+    public let caveat: String
+    public let checked, monitored, peerMatches: Int
+}
+
+public struct CapacityScenario: Decodable {
+    public struct Projection: Decodable {
+        public let size, weightsGib, cacheGib, reserveGib, workspaceGib, marginGib, futureMarginGib: Double
+        public let growthPct, requiredGib: Double
+        public let contextCeiling, bits, context, slots, layers, memory: Int
+        public let runtime, kv, color: String
+    }
+    public struct Band: Decodable, Identifiable {
+        public let id: String
+        public let cells: [Projection]
+    }
+    public struct Observation: Decodable, Identifiable {
+        public let id, model, quantization, kv, runtime, run: String
+        public let throughputTps: Double
+        public let context, memory: Int
+    }
+    public struct Offer: Decodable, Identifiable {
+        public let id, chip: String
+        public let memory: Int
+        public let price, net, netDelta, marginDeltaGib: Double
+        public let scenarioBreakEvenDays: Double?
+        public let recommended, withinBudget, candidate: Bool
+        public let projection: Projection
+    }
+    public struct Comparison: Decodable, Identifiable {
+        public let id, source, cohort, chip, model: String
+        public let count, memory: Int
+        public let tps, costPerTps, speedPct, upgradeCost: Double
+        public let bestValue: Bool
+    }
+    public let projection: Projection
+    public struct Support: Decodable, Identifiable {
+        public let runtime: String
+        public let managed, explicitKv, slotsSupported: Bool
+        public var id: String { runtime }
+    }
+    public let support: [Support]?
+    public let matrix: [Band]?
+    public let observed: [Observation]?
+    public let contexts: [Int]?
+    public let offers: [Offer]?
+    public let comparisons: [Comparison]?
+    public let caveat: String
+    public let currency: String?
+    public let warnings: [String]?
 }

@@ -69,3 +69,11 @@ finish_signing() {
         security delete-keychain "$signing_keychain"
     fi
 }
+
+release_sign_widget() {
+    if [[ "$sign_identity" == "-" ]]; then
+        codesign --force --timestamp=none --entitlements Packaging/widget.entitlements --sign - "$1"
+    else
+        codesign --force --options runtime --timestamp --entitlements Packaging/widget.entitlements --sign "$sign_identity" "$1"
+    fi
+}

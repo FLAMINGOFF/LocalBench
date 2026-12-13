@@ -2,12 +2,13 @@ import BenchCore
 import SwiftUI
 
 enum ToolboxTab: String, Identifiable, CaseIterable {
-    case advisor, review, data
+    case advisor, library, review, data
     var id: String { rawValue }
 
     var title: String {
         switch self {
         case .advisor: return tr("优化建议", "Optimization")
+        case .library: return tr("题库与插件", "Task library")
         case .review: return tr("回答复核", "Answer review")
         case .data: return tr("数据工具", "Data tools")
         }
@@ -26,13 +27,14 @@ struct Toolbox: View {
                 Spacer()
                 Picker(tr("工具箱", "Toolbox"), selection: $app.toolbox) {
                     ForEach(ToolboxTab.allCases) { tab in Text(tab.title).tag(tab) }
-                }.pickerStyle(.segmented).labelsHidden().frame(maxWidth: 460).disabled(app.busy)
+                }.pickerStyle(.segmented).labelsHidden().frame(maxWidth: 560).disabled(app.busy)
             }.padding(.horizontal, 22).padding(.vertical, 16)
             Divider()
             ScrollView {
                 VStack(alignment: .leading, spacing: 16) {
                     switch app.toolbox {
                     case .advisor: AdvisorPanel()
+                    case .library: TaskLibrary()
                     case .review: ReviewPanel()
                     case .data: DataTools()
                     }

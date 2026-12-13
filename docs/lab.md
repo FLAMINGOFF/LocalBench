@@ -32,6 +32,12 @@ localbench lab --backend openai --model target --suite custom --dataset examples
   --judge-model first --judge-url http://127.0.0.1:8101/v1 \
   --judge-peer second --judge-peer-url http://127.0.0.1:8102/v1 \
   --judge-peer third --judge-peer-url http://127.0.0.1:8103/v1
+localbench lab --backend gguf --model /models/target.gguf --suite conversation --repeat 10
+localbench lab --backend lmstudio --model my-model --suite stress \
+  --auto-concurrency --concurrency 8 --repeat 10 --out reports
+localbench lab --backend gguf --model /models/target.gguf --suite decode --power-source ac
+localbench lab --backend gguf --model /models/target.gguf --suite decode \
+  --power-source battery --power-pair AC_RUN_ID
 localbench insights --language en --json
 ```
 
@@ -62,11 +68,20 @@ Run the JSONL example from the repository root. Replace `my-model` with a local 
 - **Coverage and Pass@k.** Coverage is judged attempts divided by all recorded attempts. SWE-bench patch equality is shown separately. Only the [external harness](swe.md) can establish issue resolution. With `--pass-k K --repeat N`, the requested seed increments each round and wraps at 2³¹. Choose a sampling temperature above zero and check that the backend honors seeds. For each case with C passes, the estimate is `1 − choose(N−C,K)/choose(N,K)`. The reported value averages cases equally and requires N distinct, fully graded trials on every case. Demo values illustrate the protocol only.
 - **Multiple judges.** Pair up to four additional local models with their loopback URLs in the same order. Each judge receives eligible question, reference and response text independently. A strict majority of all configured judges decides `local_judge` cases. Ties and insufficient votes remain unverified. Other objective grades are unchanged. Invalid votes are excluded from the mean judge score. Confirm that the local servers keep prompts private.
 
+### Tail latency, conversation timing and sustained load
+
+- **Tail latency.** Request duration and time to first visible text each report their own observation count. The median averages the middle two values when needed. Other percentiles use nearest rank. P99 requires at least 100 successful observations for display, and P99.9 requires 1,000. JSON and CSV retain the historical empirical P99 plus `p99_supported` and `p999_supported` flags. A supported percentile can still be noisy. For serial inference, a longer `soak` collects more observations. Long tests use the displayed reservoir sample count for percentiles.
+- **Streaming jitter.** The runner timestamps successive nonblank visible text chunks at the client. Jitter is the population standard deviation of at least two gaps within each request. Means across requests describe typical per-request jitter. A chunk can contain several tokens. Buffering, transport, the host and live preview can affect this measurement. Missing streams and inseparable reasoning leave jitter blank.
+- **Follow-up turns.** `conversation` sends a prompt of up to 256 target tokens, includes the actual first assistant response in the next request and asks for a continuation. Each repetition starts a fresh history. First and follow-up timings have different input lengths. Managed GGUF and local chat services support this probe. Use `prefix` separately to test cache counters.
+- **Automatic concurrency.** Select `stress` or `mixed` with `--auto-concurrency`. Steps double from one and include the exact `--concurrency` ceiling (default four, maximum sixteen). The smallest concurrency reaching peak successful throughput and the lowest reaching 90% of peak are recorded when at least two valid points exist. Paused, unverified, failed and memory-pressure points are excluded. Explicit `--concurrencies` chooses your own steps.
+- **Endurance.** Use `--suite soak --repeat 1 --duration 28800` or `86400` for 8 or 24 hours in the foreground. The evidence gate requires real completed work throughout the requested duration, at least two requests and positive completion-token totals per repetition, uninterrupted monitoring at intervals up to 60 seconds, no gaps above twice the interval, no clock drift beyond five seconds, and no pause, error, skip, critical thermal state or detected memory-pressure event. A failed gate lists reasons while preserving results. A passing gate covers this run only.
+- **Judge reliability.** For multiple judges, exact ratings (0, 0.5, 1) produce unanimous and pairwise agreement. Fleiss’ κ requires at least two complete panels of equal size with a nondegenerate rating distribution. These statistics describe agreement between judges, including shared mistakes.
+
 ### Run controls and private records
 
 Supply `--control-file PATH` to `lab` or `lab-resume` and atomically replace that user-owned file with `pause`, `resume` or `skip`. Use a new path in a private directory for every run. The runner consumes each update once at a case, round or sustained-request boundary. A skip marks the pending unit unverified. Pause can keep models resident and sensors running, so avoid pauses during comparative timing or energy measurements.
 
-Raw answers stay out of normal reports and checkpoints. **Opting into `--retain-cases` writes sensitive plain text** to `$LOCALBENCH_HOME/reviews/RUN_ID.jsonl` (default home `~/.localbench`). Each owner-only record includes the prompt, reference, final response, row number, seed and grade. Media attachments are omitted. Retention is disabled on resume. Protect this file and keep it out of shared exports. Use `--language en|zh|ja|ko` for HTML interface labels. Saved model names and original failure messages retain their source language.
+Raw answers stay out of normal reports and checkpoints. **Opting into `--retain-cases` writes sensitive plain text** to `$LOCALBENCH_HOME/reviews/RUN_ID.jsonl` (default home `~/.localbench`). Each owner-only record includes the prompt, reference, final response, any tool calls and reference notes, row number, seed and grade. Media attachments are omitted. Retention is disabled on resume. Protect this file and keep it out of shared exports. Use `--language en|zh|ja|ko` for HTML interface labels. Saved model names and original failure messages retain their source language.
 
 ## 简体中文
 
@@ -95,8 +110,17 @@ JSONL 示例从仓库根目录运行。请将 `my-model` 替换为服务返回�
 - **覆盖率与 Pass@k**　覆盖率为已判定次数占所有记录次数的比例。SWE-bench 仅单列补丁参考匹配率，问题是否解决须由[外部评测器](swe.md)判定。指定 `--pass-k K --repeat N` 后，每轮请求的种子加一，达到 2³¹ 后回绕。建议使用正温度，并核实后端支持种子。单题通过 C 次时，估计值为 `1 − choose(N−C,K)/choose(N,K)`。所有题都须完成 N 次不同种子且可判定的尝试，再按题等权求平均。演示模式仅用于展示流程。
 - **多裁判**　最多可添加四个本地裁判，按顺序分别传入模型和回环地址。每位裁判独立接收适用题目的问题、参考文本和回答。`local_judge` 题须获全部配置裁判的严格多数票，平票或票数不足时标记为未核实。其他客观题保留原判，无效票不参与裁判均分。请确认本地服务对这些文本的隐私处理符合要求。
 
+### 尾延迟、续聊与长稳测试
+
+- **尾延迟**　请求总耗时与首段可见文本等待时间分别统计样本数。偶数样本的中位数取中间两项平均，其余分位数按向上取整的秩选取。报告展示 P99 至少需要 100 次有效观测，P99.9 需要 1,000 次。JSON 和 CSV 为兼容保留原始经验 P99，同时标记 `p99_supported` 和 `p999_supported`。满足门槛仍可能存在波动。串行推理可用较长的 `soak` 获取更多观测，长测的分位数基于保留的蓄水池样本。
+- **流式抖动**　客户端对相邻非空白正文分片打时间戳。每次请求至少有两个间隔才计算间隔的总体标准差，再按请求汇总。一个分片可能包含多个 token，缓冲、传输、宿主活动和实时预览都可能影响读数。没有流或无法分离思考文本时留空。
+- **首轮与续聊**　`conversation` 首轮输入目标最多为 256 个 token，第二轮带上实际回答继续请求。每次重复重建对话历史，两轮的输入量不同。此测试支持受管 GGUF 和本机对话服务。核实前缀缓存请另选 `prefix`。
+- **自动并发**　选择 `stress` 或 `mixed` 并指定 `--auto-concurrency`。从 1 开始按倍数增长，最后一档达到 `--concurrency` 上限，默认为 4，最高为 16。至少两个有效档位时，分别列出达到峰值及达到峰值 90% 的最低并发数。暂停、未核实、失败和出现内存压力的档位不参与选择。手动自定档位请改用 `--concurrencies`。
+- **长稳验证**　指定 `--suite soak --repeat 1 --duration 28800` 或 `86400` 在前台运行 8 或 24 小时。要求真实工作覆盖指定时长，每轮至少两次请求、有正数输出 token 计数、采样周期不超过 60 秒、采样间隙不超过两倍周期、时钟偏差不超过 5 秒。暂停、错误、跳过、严重热状态或内存压力事件都会影响核实。未通过验证时保留结果与原因。结论仅适用于本轮负载。
+- **裁判一致性**　按 0、0.5、1 的原始评分计算全体一致率与两两一致率。Fleiss κ 需要至少两组人数相同、投票完整且评分有差异的数据。高度一致仍可能包含共同错误。
+
 ### 控制运行与私密记录
 
 对 `lab` 或 `lab-resume` 传入 `--control-file PATH`，在私有目录下为每次运行分配独立路径。用内容为 `pause`、`resume` 或 `skip` 的当前用户文件原子替换该路径。每次更新只在题目、轮次或持续请求的边界处理一次。跳过的单元会标记为未核实。暂停时模型和传感器可能仍在运行，测速和能耗对比时建议避免暂停。
 
-常规报告和检查点不保存回答原文。**主动开启 `--retain-cases` 会将敏感文本以明文写入** `$LOCALBENCH_HOME/reviews/RUN_ID.jsonl`，默认主目录为 `~/.localbench`。仅当前用户可读写，包含题目、参考答案、最后一次回答、行号、种子与判定，不保存媒体附件。恢复运行时不会自动继续记录。请妥善保管，分享时排除此文件。HTML 界面可用 `--language en|zh|ja|ko` 选择语言，模型名与原始故障描述保留原文。
+常规报告和检查点不保存回答原文。**主动开启 `--retain-cases` 会将敏感文本以明文写入** `$LOCALBENCH_HOME/reviews/RUN_ID.jsonl`，默认主目录为 `~/.localbench`。仅当前用户可读写，包含题目、参考答案、最后一次回答、工具调用、参考说明、行号、种子与判定，不保存媒体附件。恢复运行时不会自动继续记录。请妥善保管，分享时排除此文件。HTML 界面可用 `--language en|zh|ja|ko` 选择语言，模型名与原始故障描述保留原文。

@@ -41,3 +41,31 @@ final class AdvisorTests: XCTestCase {
         XCTAssertEqual(report.costs.api.perMillion, 5)
     }
 }
+
+extension AdvisorTests {
+    func testRecommendationAddressesOnlyPersistedRunAndRow() throws {
+        let data = """
+        {"id":"run-a-3","run":"run-a","row":3,"goal":"quality","model":"private",
+         "backend":"gguf","suite":"logic","quantization":"Q4","context":4096,
+         "width":1,"score":0.9,"candidates":2,"support":3}
+        """
+        let item = try decode(TuningOption.self, from: Data(data.utf8))
+        XCTAssertEqual(item.retestArguments, ["retest", "run-a", "--row", "3", "--goal", "quality"])
+        XCTAssertEqual(item.parameters("mlx"), ["parameters", "run-a", "--row", "3", "--runtime", "mlx"])
+        XCTAssertNil(item.p95S)
+    }
+
+    func testProjectedCapacityHasNoInferredMeasurements() throws {
+        let data = """
+        {"projection":{"context":8192,"bits":4,"size":32,"weights_gib":15,"cache_gib":2,
+        "margin_gib":17,"future_margin_gib":12,"reserve_gib":12,"workspace_gib":2,
+        "growth_pct":25,"required_gib":19,"slots":1,"layers":64,"memory":48,
+        "runtime":"mlx","kv":"f16","color":"green","context_ceiling":77824},
+        "caveat":"projected"}
+        """
+        let scenario = try decode(CapacityScenario.self, from: Data(data.utf8))
+        XCTAssertEqual(scenario.projection.marginGib, 17)
+        XCTAssertNil(scenario.observed)
+        XCTAssertNil(scenario.comparisons)
+    }
+}

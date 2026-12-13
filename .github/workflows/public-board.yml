@@ -7,7 +7,7 @@ on:
     branches: [main]
     paths:
       - 'scripts/build_site.py'
-      - 'scripts/site/registry.json'
+      - 'scripts/site/**'
       - 'localbench/community*.py'
       - '.github/workflows/public-board.yml'
   issues:
@@ -49,6 +49,19 @@ jobs:
           flags=()
           if [[ "$RECONCILE" == true ]]; then flags+=(--full); fi
           python scripts/build_site.py --sync --cache "$RUNNER_TEMP/public-cache" --out "$RUNNER_TEMP/board" "${flags[@]}"
+      - name: Check public resource consistency
+        run: |
+          python - <<'PY'
+          import json, os
+          from pathlib import Path
+          root = Path(os.environ["RUNNER_TEMP"]) / "board" / "api" / "v2"
+          meta = json.loads((root / "index.json").read_text())
+          assert meta["source"] == "github" and meta["api_version"] == 2
+          for name in [*meta["resources"].values(), meta["first"], meta["last"]]:
+              assert (root / name).is_file()
+          for device in json.loads((root / "hardware.json").read_text()):
+              assert (root / "devices" / (device["device_id"] + ".json")).is_file()
+          PY
       - name: Publish only public API snapshots and badges
         env:
           GH_TOKEN: ${{ github.token }}

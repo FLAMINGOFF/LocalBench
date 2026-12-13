@@ -131,4 +131,11 @@ class Portability(unittest.TestCase):
                 model, _, _ = checkup._inventory(cli.arguments(["checkup"]), threading.Event())
             self.assertEqual(model["weights"], 2)
             self.assertIsNone(model["digest"])
+            with (patch.object(checkup.lab_models, "discover", return_value=[str(p) for p in paths]),
+                  patch.object(checkup.endpoints, "_gguf_metadata", side_effect=[
+                      {"general.architecture": "qwen2", "qwen2.context_length": limit}
+                      for limit in (32768, 2048)])):
+                picked, _, skipped = checkup._inventory(cli.arguments(["checkup"]), threading.Event())
+            self.assertEqual(picked["weights"], 10)
+            self.assertEqual(skipped, 1)
             full_read.assert_not_called()

@@ -7,17 +7,25 @@ struct HomePage: View {
 
     @AppStorage("dashboardOrder") private var order = ""
     @AppStorage("dashboardHidden") private var hidden = ""
+    @AppStorage("expertMode") private var expert = false
+    @AppStorage("liveMonitor") private var live = true
     @State private var customize = false
 
     var body: some View {
         ScrollView {
             VStack(alignment: .leading, spacing: 18) {
                 HStack {
-                    Text(tr("本机概览", "This Mac")).font(.largeTitle.bold())
+                    Text(quickText("工作台", "Dashboard", "ダッシュボード", "대시보드"))
+                        .font(.largeTitle.bold()).accessibilityAddTraits(.isHeader)
                     Spacer()
                     if let update = app.update, let url = update.releaseURL {
                         Link(tr("新版本 ", "Update ") + update.tagName, destination: url)
                     }
+                    Picker(quickText("工作模式", "Workspace mode", "表示モード", "표시 모드"), selection: $expert) {
+                        Text(quickText("简洁", "Simple", "シンプル", "간단")).tag(false)
+                        Text(quickText("专家", "Expert", "詳細", "전문가")).tag(true)
+                    }.pickerStyle(.segmented).labelsHidden().frame(width: 155)
+                    MonitorButton()
                     Button {
                         customize.toggle()
                     } label: {
@@ -25,7 +33,9 @@ struct HomePage: View {
                     }.popover(isPresented: $customize) {
                         DashboardLayout(order: $order, hidden: $hidden)
                     }
-                    Button(tr("设置与诊断", "Settings & diagnostics")) { app.page = .preferences }
+                    Button { app.page = .preferences } label: {
+                        Label(tr("设置与诊断", "Settings & diagnostics"), systemImage: "gearshape").labelStyle(.iconOnly)
+                    }
                 }
                 ForEach(HomeTile.ordered(order)) { tile in
                     if !HomeTile.hidden(hidden).contains(tile) { section(tile) }
@@ -37,11 +47,22 @@ struct HomePage: View {
     @ViewBuilder
     private func section(_ tile: HomeTile) -> some View {
         switch tile {
-        case .device: device
+        case .device:
+            DashboardHero()
+            if expert { resources }
+        case .meters:
+            if live { DeviceMeters(monitor: app.dashboardMonitor) }
+        case .activity: ActivityTile()
         case .routes:
             HStack(spacing: 12) {
                 route(tr("评测实验室", "Benchmark Lab"), tr("批量、专项与对比", "Batch runs and comparisons"), "testtube.2") { app.page = .lab }
-                route(tr("经典测试", "Classic test"), tr("预检、长文与排程", "Preflight and scheduling"), "checklist") { app.page = .plan }
+                if expert {
+                    route(tr("经典测试", "Classic test"), tr("预检、长文与排程", "Preflight and scheduling"), "checklist") { app.page = .plan }
+                }
+                route(tr("优化建议", "Optimization"), quickText("自动调优与成本", "Tuning and costs", "自動調整と費用", "최적화 및 비용"), "slider.horizontal.3") {
+                    app.toolbox = .advisor
+                    app.page = .toolbox
+                }
                 route(tr("AI 体检", "AI checkup"), tr("容量、芯片与趋势", "Capacity and trends"), "stethoscope") { app.page = .hardware }
             }
         case .guide:
@@ -61,42 +82,28 @@ struct HomePage: View {
         }
     }
 
-    private var device: some View {
-        VStack(alignment: .leading, spacing: 20) {
-            HStack {
-                Image(systemName: "cpu").font(.title)
-                Text(app.device?.chip ?? "LocalBench").font(.title2.bold())
-                Spacer()
-                if app.busy { ProgressView().controlSize(.small).tint(.white) }
-                Text("v" + app.appVersion).font(.callout.monospaced())
-            }
-            HStack(alignment: .top) {
-                Metric(tr("物理内存", "Physical memory"), memory(app.device?.physical))
-                Metric(tr("可用内存", "Available"), memory(app.device?.available))
-                Metric(tr("评测预算", "Test budget"), gib(app.insights?.budgetGib))
-                Metric(tr("Metal 建议值", "Metal limit"), memory(app.device?.metal))
-            }
-            if let reserve = app.insights?.reserveGib {
-                Text(tr("当前预留 ", "Reserved ") + gib(reserve) + " · " + tr("每次测试前重新核验内存。", "Memory is checked again before each run."))
-                    .font(.caption)
-            }
-        }
-        .padding(22).foregroundStyle(.white).environment(\.colorScheme, .dark)
-        .background(LinearGradient(colors: [Color(red: 0.04, green: 0.22, blue: 0.27),
-                                            Color(red: 0.02, green: 0.40, blue: 0.42)],
-                                   startPoint: .topLeading, endPoint: .bottomTrailing),
-                    in: RoundedRectangle(cornerRadius: 16))
+    private var resources: some View {
+        HStack(spacing: 12) {
+            Metric(tr("可用内存", "Available"), memory(app.device?.available))
+            Metric(tr("评测预算", "Test budget"), gib(app.insights?.budgetGib))
+            Metric(tr("Metal 建议值", "Metal limit"), memory(app.device?.metal))
+            Metric(quickText("剩余存储", "Disk free", "空き容量", "여유 공간"), memory(app.device?.diskFree))
+        }.padding(16).background(.secondary.opacity(0.06), in: RoundedRectangle(cornerRadius: 14))
     }
 
     private var guide: some View {
         Panel(tr("从这里开始", "Start here"), icon: "sparkles") {
-            Text(tr("没有模型也可以先看合成报告。实测时，请选已安装的模型，或连接正在本机运行的服务。", "Try a synthetic run without a model. For real results, choose an installed model or a running local service."))
+            Text(quickText("先测试本机硬件，再选择已安装的模型。没有模型时，可以用合成回放熟悉报告。",
+                           "Start with a hardware test, then choose an installed model. Explore a synthetic report without a model.",
+                           "まずハードウェアを診断し、モデルを選びます。モデルなしでもデモを試せます。",
+                           "하드웨어 진단 후 설치된 모델을 선택하세요. 모델 없이도 합성 보고서를 볼 수 있습니다."))
                 .foregroundStyle(.secondary)
             HStack {
                 Button(tr("体验合成回放", "Try synthetic replay")) {
                     app.selectLab(.demo)
                     app.startLab()
                 }.buttonStyle(.borderedProminent)
+                Button(tr("检测一次", "Scan once")) { app.discover() }
                 Menu(tr("选择模型入口", "Choose backend")) {
                     ForEach(LabBackend.allCases.filter { $0 != .demo }) { item in
                         Button(item.title) { app.selectLab(item) }

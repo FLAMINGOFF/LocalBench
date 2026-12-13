@@ -6,7 +6,7 @@
 
 **[Download for Apple Silicon / 下载 macOS 安装包](https://github.com/FLAMINGOFF/LocalBench/releases/latest/download/LocalBench-arm64.dmg)** · [SHA-256](https://github.com/FLAMINGOFF/LocalBench/releases/latest/download/LocalBench-arm64.dmg.sha256) · [Releases / 历史版本](https://github.com/FLAMINGOFF/LocalBench/releases)
 
-[Public leaderboard / 公开榜单](https://flamingoff-localbench.fizzy-sage-8314.chatgpt.site) · [Scores API / 成绩数据](https://raw.githubusercontent.com/FLAMINGOFF/LocalBench/board-data/api/v2/index.json) · [API guide / 接口说明](docs/web.md)
+[Website and leaderboard / 官网与榜单](https://flamingoff-localbench.fizzy-sage-8314.chatgpt.site) · [Scores API / 成绩数据](https://raw.githubusercontent.com/FLAMINGOFF/LocalBench/board-data/api/v2/index.json) · [API guide / 接口说明](docs/web.md)
 
 | Home / 首页 | Synthetic walkthrough / 合成回放演示 |
 | --- | --- |
@@ -16,7 +16,7 @@
 
 LocalBench tests local AI models on Apple Silicon. Check what your Mac can run, compare runtimes and quantizations, and see how speed, accuracy, retrieval and energy use change across repeatable workloads.
 
-### Install v0.6.0
+### Install v0.7.0
 
 **Apple Silicon · macOS 15 or later.** Download the DMG and its SHA-256 file above. The app includes the SwiftUI interface, command-line tool, CPython, psutil, cryptography, llama.cpp b13171, MLX-LM 0.32.2 and its MLX dependencies. No Python setup is required.
 
@@ -24,7 +24,7 @@ LocalBench tests local AI models on Apple Silicon. Check what your Mac can run, 
 2. Open the DMG and drag **LocalBench.app** into **Applications**. Eject the disk image, then open LocalBench from Applications.
 3. This build is ad hoc signed and has not been notarized by Apple. If Gatekeeper blocks it because the developer cannot be verified, use **System Settings → Privacy & Security → Open Anyway** only after verifying the checksum and trusting the source. The checksum confirms file integrity. Verify the release source separately.
 
-Model weights, Ollama and Docker are separate. You can run the demo without any of them. LocalBench does not fetch missing weights, pull container images or change system limits.
+Model weights, Ollama and Docker are separate. You can run the demo without any of them. A benchmark never pulls missing weights, container images or changes system limits. The optional reference installer requires an explicit download.
 
 You can also install the app and CLI from the project’s own Homebrew tap. The same signing limitations apply.
 
@@ -32,6 +32,16 @@ You can also install the app and CLI from the project’s own Homebrew tap. The 
 brew tap flamingoff/localbench https://github.com/FLAMINGOFF/LocalBench.git
 brew install --cask flamingoff/localbench/localbench
 ```
+
+### Start with a question
+
+| I want to… | Where to start |
+| --- | --- |
+| Check this Mac in seconds | Click **Quick hardware test** on Home. It runs a fixed CPU, GPU, attention and memory workload with no model download. Quick mode has no overall grade. |
+| Compare two Macs | Use the [pinned Qwen reference](docs/checkup.md) on both devices. Compare only matching profiles. A full hardware score requires all six measurements, including energy. Eligible runs export a QR certificate as PDF, PNG, JSON or HTML. |
+| Decide what fits | Open **Toolbox → Optimization** for the compatibility map, performance diagnosis, shopping scenarios and independent retesting. Enter your own prices. Estimated memory and observed throughput are shown separately. |
+| Try my work | Use **Toolbox → Task library** to create one of ten everyday workloads, generate a concealed set or inspect and install a [data-only plug-in](docs/sdk.md). Checkpoints and recovery controls are here too. |
+| Monitor a long run | Switch to the focused progress view, float the live monitor or add the LocalBench RAM snapshot from the macOS widget gallery where available. The system chooses the refresh interval. |
 
 ### First run
 
@@ -66,7 +76,29 @@ In **Checkup & chips**, start a supervised checkup with installed GGUF, MLX or O
 
 The [Mac workspace](macOS/README.md) adds dashboard controls, queue priorities, chart zoom, a task editor and keyboard navigation. Both classic and Lab HTML reports accept `--language en`, `zh`, `ja` or `ko`. Some diagnostics keep their original language.
 
+### Repeat a standard run
+
+```sh
+localbench checkup-protocol --standard-reference --json
+localbench standard-model --download
+localbench checkup --standard-reference --out first-mac.json
+localbench compatibility --memory 64 --context 8192 --json
+localbench performance-doctor --language en --json
+```
+
+Only the explicit download fetches the pinned 491,400,032-byte Qwen2.5-0.5B-Instruct Q4_K_M model from Hugging Face. You can instead provide the matching local file. The hardware score uses a separate fixed network. A local percentile compares matching past runs on this installation. A digest verifies the certificate contents, without establishing hardware identity.
+
 ### Benchmark Lab
+
+Version 0.7 has **40 suites**. The [task guide](docs/tasks.md) describes 96 additional daily tasks, semantic duplicate checks, independent answer keys and 19 external evaluation profiles. Use `localbench standards` to inspect the supported workflows. Official evaluation requires the corresponding datasets and upstream tools.
+
+```sh
+localbench task-pack daily --out daily
+localbench lab --backend demo --model demo:a --suite custom --dataset daily/dataset.jsonl --repeat 1 --limit 0
+localbench optimize --backend demo --model demo:a --goal balanced --dry-run
+```
+
+`conversation` separates initial and follow-up latency. `--auto-concurrency` scans the selected load levels. Tail percentiles need enough samples, and text chunk jitter depends on buffering. See [Lab](docs/lab.md), [power, MoE and endurance evidence](docs/telemetry.md) and [configuration export](docs/insights.md).
 
 Choose a backend, add models in order, select suites and click **Preview workload**. Review rows, rounds, cases and the minimum request count. Multi-step and sustained tasks may issue additional requests. Historical duration estimates depend on previous matching measurements.
 
@@ -80,7 +112,7 @@ Choose a backend, add models in order, select suites and click **Preview workloa
 | Tune generation | Set `--temperature`, `--top-p`, `--top-k` and `--think`. Services may ignore unsupported settings. Reasoning token counts and MoE configuration are displayed where available. |
 | Test skills | The 27 built-in banks contain 14,868 cases, including 6,894 Chinese–English pairs and 1,080 English tasks. Try reading, reasoning, code generation, OCR, tool selection and multi-step tasks. 54 pairs are individually written. Template variants account for the rest. Filter tagged tasks with `--task-language` and `--difficulty`. Start with the default subset or request complete selected banks with `--limit 0`. |
 | Test multimodal and retrieval models | Try `vision`, `document`, `table`, `chart`, WAV tones in `audio` and four ordered images in `video`. `rag` compares BM25, character trigrams and rank fusion on local text and checks citations. `embedding` and `reranker` measure Recall@1, mean reciprocal rank and speed. |
-| Bring a dataset | Use `--suite custom --dataset examples/sample.jsonl` with the [sample](examples/sample.jsonl). `--format` supports 32 additional local formats including MMLU-Pro, C-Eval, GPQA, LiveCodeBench, BFCL, MTEB and DocVQA. Local rubrics differ from official evaluations. SWE-bench Verified supports local diff comparison, [prediction export and external report checks](docs/swe.md#english). Executable Python checks require an isolated Docker judge and `--judge-image`. |
+| Bring a dataset | Use `--suite custom --dataset examples/sample.jsonl` with the [sample](examples/sample.jsonl). `--format` supports 34 additional local formats including MMLU-Pro, C-Eval, GPQA, LiveCodeBench, BFCL, MTEB and DocVQA. Local rubrics differ from official evaluations. SWE-bench Verified supports local diff comparison, [prediction export and external report checks](docs/swe.md#english). Executable Python checks require an isolated Docker judge and `--judge-image`. |
 
 Use managed MLX-LM, Ollama or GGUF, or connect to loopback LM Studio, llama.cpp, oMLX, Ollama API or another OpenAI-compatible service. Start LM Studio for its model list and substitute your installed GGUF file for the remaining commands.
 
@@ -198,6 +230,10 @@ Classic history lives in `~/.localbench/history.sqlite3`. Lab history and recove
 
 Append `--json` to a subcommand for machine-readable output. Classic runs emit v2 events. Lab emits one JSON event per line. Exit code 0 means the command succeeded. Code 2 includes paused, blocked and incomplete runs. Stopping Lab returns 130. A wrong answer alone does not cause a process error.
 
+### Integration
+
+Use the [Python SDK and shell completions](docs/sdk.md) for scripted experiments, [public API v2](docs/web.md) for device comparisons and the [submission guide](docs/community.md) for publication. Direct submissions are tied to a public GitHub account. The optional relay requires an operator and separate hosting.
+
 ### Run from source
 
 Use Python 3.11 or newer in a fresh shell from the repository root. Synthetic replay works on macOS and Linux. The source CLI needs the optional `python -m pip install '.[mlx]'` for real MLX-LM models on Apple Silicon.
@@ -226,7 +262,7 @@ See the [macOS build guide](macOS/README.md#english), [design](LocalBench_Design
 
 LocalBench 在 Apple Silicon 上评测本地 AI 模型。用可重复的任务检查这台 Mac 能运行哪些模型，比较不同推理框架和量化版本的速度、准确率、检索表现与能耗。
 
-### 安装 v0.6.0
+### 安装 v0.7.0
 
 **仅适用于 Apple Silicon，需 macOS 15 或更新版本。** 下载 [LocalBench-arm64.dmg](https://github.com/FLAMINGOFF/LocalBench/releases/latest/download/LocalBench-arm64.dmg) 和同一版本的 [SHA-256 校验文件](https://github.com/FLAMINGOFF/LocalBench/releases/latest/download/LocalBench-arm64.dmg.sha256)。安装包内含 SwiftUI 客户端、命令行、CPython、psutil、cryptography、llama.cpp b13171、MLX-LM 0.32.2 及其 MLX 依赖，无需另装或配置 Python。
 
@@ -234,7 +270,7 @@ LocalBench 在 Apple Silicon 上评测本地 AI 模型。用可重复的任务�
 2. 打开 DMG，将 **LocalBench.app** 拖入**应用程序**文件夹。推出磁盘映像，从“应用程序”打开 LocalBench。
 3. 本版本采用临时签名，未经 Apple 公证。若 macOS 因无法验证开发者而阻止打开，只有在核对校验值且信任来源后，才可前往**系统设置 → 隐私与安全性 → 仍要打开**。校验值用于确认文件完整性，发布来源需单独核实。
 
-模型权重、Ollama 和 Docker 均需按用途另行准备。演示不依赖这三项。LocalBench 不会自动下载模型、拉取容器镜像或修改系统限制。
+模型权重、Ollama 和 Docker 均需按用途另行准备。演示不依赖这三项。评测不会自动下载模型、拉取容器镜像或修改系统限制。参考模型可主动下载。
 
 也可从项目自有的 Homebrew 仓库安装应用与 CLI。签名与公证情况同上。
 
@@ -242,6 +278,16 @@ LocalBench 在 Apple Silicon 上评测本地 AI 模型。用可重复的任务�
 brew tap flamingoff/localbench https://github.com/FLAMINGOFF/LocalBench.git
 brew install --cask flamingoff/localbench/localbench
 ```
+
+### 按需求选择入口
+
+| 我想做什么 | 从这里开始 |
+| --- | --- |
+| 快速了解本机 | 在首页点击**一键硬件测试**。无需下载模型即可测试 CPU、GPU、注意力和内存。快速模式不计算总分。 |
+| 对比两台 Mac | 两台设备使用相同的[固定 Qwen 参考协议](docs/checkup.md)，只比较条件匹配的结果。完整硬件分需要含能效在内的六项测量。符合条件的结果可导出带二维码的 PDF、PNG 凭证，也可保存 JSON 或 HTML。 |
+| 选模型或买电脑 | 在**工具箱 → 优化建议**查看兼容性矩阵、性能诊断、选购模拟与独立复测。自行输入购机报价，容量估算和实测吞吐量分开展示。 |
+| 测试自己的日常任务 | 在**工具箱 → 题库与插件**生成十类日常工作题组或隐藏答案题组，检查并安装[纯数据插件](docs/sdk.md#简体中文)。这里也可检查中断记录。 |
+| 监控长时间运行 | 可切换专注模式、打开实时悬浮窗，或在系统支持时从 macOS 组件库添加 LocalBench 内存快照。桌面组件刷新时间由系统决定。 |
 
 ### 第一次运行
 
@@ -276,7 +322,29 @@ localbench insights --need coding --context 8192 --upgrade-cost 1200 --language 
 
 [Mac 工作区](macOS/README.md#简体中文)增加了首页布局、队列优先级、图表缩放、题目编辑与键盘导航。经典与实验室 HTML 报告均可选择 `--language zh`、`en`、`ja` 或 `ko`。部分诊断信息保留原始语言。
 
+### 复现标准测试
+
+```sh
+localbench checkup-protocol --standard-reference --json
+localbench standard-model --download
+localbench checkup --standard-reference --out first-mac.json
+localbench compatibility --memory 64 --context 8192 --json
+localbench performance-doctor --language zh --json
+```
+
+只有显式下载命令会从 Hugging Face 获取固定的 Qwen2.5-0.5B-Instruct Q4_K_M 权重，大小为 491,400,032 字节。也可直接指定内容匹配的本地文件。硬件分由独立固定网络测量。本地百分位仅对比本机同条件历史。证书摘要用于核验内容，无法独立证明设备身份。
+
 ### 评测实验室
+
+v0.7 提供 **40 类测试**。[题库指南](docs/tasks.md#简体中文)介绍了额外 96 道日常任务、语义查重、独立答案和 19 个外部评测协议。用 `localbench standards` 查看支持的工作流。官方评测需要相应授权数据与上游工具。
+
+```sh
+localbench task-pack daily --out daily
+localbench lab --backend demo --model demo:a --suite custom --dataset daily/dataset.jsonl --repeat 1 --limit 0
+localbench optimize --backend demo --model demo:a --goal balanced --dry-run
+```
+
+`conversation` 分开测首轮与后续对话的延迟，`--auto-concurrency` 自动扫描并发档位。尾延迟分位数需要足够样本，文本片段抖动受服务端缓冲影响。详见[实验室](docs/lab.md#简体中文)、[功耗、MoE 和长测证据](docs/telemetry.md#简体中文)及[配置导出](docs/insights.md#简体中文)。
 
 选择后端，按顺序添加模型，勾选套件后点击**预览工作量**。核对结果行数、总轮数、题量和最低请求数。多步与持续任务可能追加请求。估时需要已有的同配置实测记录。
 
@@ -290,7 +358,7 @@ localbench insights --need coding --context 8192 --upgrade-cost 1200 --language 
 | 定位瓶颈 | 用 `performance` 组合扫描 `--input-sizes` 和 `--output-sizes`。用 `--suite prefix` 重复测试相同前缀，核对缓存命中证据和吞吐量，单独查看硬件估算值。 |
 | 专项能力 | 27 个内置题库共 14,868 题，含 6,894 对中英平行题和 1,080 道英语专项题。可测阅读、推理、代码生成、OCR、工具选择和多步任务等。54 对逐题编写，其余为模板变体。用 `--task-language`、`--difficulty` 筛选带标签的题目。默认使用小样本，`--limit 0` 可运行所选题库全部题目。 |
 | 多模态与检索 | 可试视觉 `vision`、文档 `document`、表格 `table`、图表 `chart`、WAV 音调 `audio` 和四张有序帧 `video`。`rag` 比较 BM25、字符三元组与排名融合在本地文档上的检索及引用表现。`embedding` 与 `reranker` 测量 Recall@1、平均倒数排名和速度。 |
-| 自备题库 | `--suite custom --dataset examples/sample.jsonl` 可运行[示例](examples/sample.jsonl)。`--format` 另支持 MMLU-Pro、C-Eval、GPQA、LiveCodeBench、BFCL、MTEB 和 DocVQA 等 32 种本地格式。本地判分与官方评测有差异，SWE-bench Verified 支持本地补丁比对、[预测导出与外部报告核对](docs/swe.md#简体中文)。Python 执行判题需隔离的 Docker 环境与 `--judge-image`。 |
+| 自备题库 | `--suite custom --dataset examples/sample.jsonl` 可运行[示例](examples/sample.jsonl)。`--format` 另支持 MMLU-Pro、C-Eval、GPQA、LiveCodeBench、BFCL、MTEB 和 DocVQA 等 34 种本地格式。本地判分与官方评测有差异，SWE-bench Verified 支持本地补丁比对、[预测导出与外部报告核对](docs/swe.md#简体中文)。Python 执行判题需隔离的 Docker 环境与 `--judge-image`。 |
 
 实测可选受管 MLX-LM、Ollama、GGUF，或连接本机 LM Studio、llama.cpp、oMLX、Ollama API 和其他 OpenAI 兼容服务。查询 LM Studio 模型列表需先启动服务，其余命令请换成本机已有的 GGUF 路径。
 
@@ -407,6 +475,10 @@ localbench repeat RUN_ID --seed 73
 经典历史存放在 `~/.localbench/history.sqlite3`，实验室历史与恢复记录存放在 `~/.localbench/lab.sqlite3`，可用 `LOCALBENCH_HOME` 更换目录。体检记录位于同目录的 `checkups.sqlite3`。恢复记录可能包含题库路径和服务地址。`lab --preview` 主动开启运行时输出片段，终端或捕获的日志可能包含敏感文本。分享报告前请检查模型名称和设备信息。数据库和计划包含本地模型路径及运行信息，请妥善保管。默认不存提示词、回答原文或候选源码。需回看时用 `plan --retain-raw` 主动保留回答，再用 `report --include-raw` 单独导出。含原文的报告使用不同文件名。HTML 无脚本、无外部资源。
 
 各子命令可在末尾加 `--json`。经典运行逐行刷新 v2 事件，实验室逐行输出 JSON 事件。退出码 0 表示命令成功，2 包括暂停、被阻止或未完成。实验室手动停止返回 130。单题答错不会导致进程报错。
+
+### 开发与集成
+
+[Python SDK 和命令补全](docs/sdk.md#简体中文)适用于批量实验。[公开 API v2](docs/web.md#简体中文)可查询设备对比。请先阅读[投稿说明](docs/community.md#简体中文)，直投会显示 GitHub 账号。可选私有中转队列需要单独部署和维护。
 
 ### 从源码运行
 

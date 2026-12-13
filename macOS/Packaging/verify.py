@@ -85,6 +85,14 @@ def verify():
     assert os.access(contents / "Resources/localbench-hardware", os.X_OK)
     def bundled(*args):
         return json.loads(subprocess.check_output([cli, *args, "--json"], env=env, timeout=30))
+    widget = contents / "PlugIns/LocalBenchWidget.appex/Contents"
+    assert os.access(widget / "MacOS/LocalBenchWidget", os.X_OK)
+    assert plistlib.loads((widget / "Info.plist").read_bytes())["CFBundleVersion"] == localbench.__version__
+    assert len(bundled("standards")["standards"]) >= 19
+    assert bundled("recovery")["unreadable"] == []
+    manifest = Path(__file__).resolve().parents[2] / "examples/receipt-plugin.json"
+    plugin = bundled("plugin", "install", manifest)
+    assert bundled("plugin", "preview", plugin["name"], "--backend", "demo", "--model", "demo:a")["cases"] == 2
     preview = bundled("optimize", "--backend", "demo", "--model", "demo:a", "--dry-run")
     assert preview["status"] == "preview" and preview["plan"]["requests"] > 0
     archive = Path.home() / "relocated.zip"

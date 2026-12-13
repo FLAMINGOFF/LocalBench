@@ -8,6 +8,7 @@ struct LocalBenchApp: App {
     @NSApplicationDelegateAdaptor(Workspace.self) private var workspace
 
     @AppStorage("appLanguage") private var language = "zh"
+    @AppStorage("appearance") private var appearance = "system"
     @AppStorage("menuExtra") private var menuExtra = true
 
     var body: some Scene {
@@ -16,6 +17,9 @@ struct LocalBenchApp: App {
                 .environmentObject(workspace)
                 .environment(\.locale, Locale(identifier: language))
                 .id(language)
+                .preferredColorScheme(dashboardScheme(appearance))
+                .onAppear { ReleaseUpdater.configure() }
+                .onOpenURL { url in workspace.verifyCertificateLink(url) }
                 .frame(minWidth: 1000, minHeight: 670)
                 .tint(.teal)
         }
@@ -24,7 +28,10 @@ struct LocalBenchApp: App {
         .commands { BenchCommands(app: workspace) }
 
         MenuBarExtra(isInserted: $menuExtra) {
-            StatusPanel().environmentObject(workspace)
+            VStack {
+                StatusPanel().environmentObject(workspace)
+                MonitorButton().environmentObject(workspace).padding(.bottom, 12)
+            }.preferredColorScheme(dashboardScheme(appearance))
         } label: {
             MenuIndicator(app: workspace)
         }.menuBarExtraStyle(.window)
@@ -34,6 +41,8 @@ struct LocalBenchApp: App {
 @MainActor
 struct Dashboard: View {
     @EnvironmentObject var app: Workspace
+
+    @AppStorage("expertMode") private var expert = false
 
     private func route(_ page: Page, _ title: String, _ symbol: String) -> some View {
         Button { app.page = page } label: {
@@ -83,30 +92,32 @@ struct Dashboard: View {
                     }
                     route(.toolbox, tr("工具箱", "Toolbox"), "wrench.and.screwdriver")
                     route(.preferences, tr("设置与诊断", "Settings & diagnostics"), "gearshape")
-                    Section(tr("经典测试记录", "Classic runs")) {
-                        if app.history.isEmpty {
-                            Text(tr("暂无记录", "No runs yet")).foregroundStyle(.secondary)
-                        }
-                        ForEach(app.history) { item in
-                            Button {
-                                app.openReport(item.run)
-                            } label: {
-                                VStack(alignment: .leading, spacing: 5) {
-                                    HStack {
-                                        Text(Preset(rawValue: item.preset)?.title ?? item.preset)
-                                        Spacer()
-                                        Text(label(item.status)).font(.caption)
-                                    }
-                                    Text((item.synthetic == true ? tr("合成 · ", "Synthetic · ") : "") + item.created)
-                                        .font(.caption).foregroundStyle(.secondary)
-                                }
-                                .padding(.vertical, 5).contentShape(Rectangle())
+                    if expert || !app.history.isEmpty || app.page == .plan || app.page == .progress {
+                        Section(tr("经典测试记录", "Classic runs")) {
+                            if app.history.isEmpty {
+                                Text(tr("暂无记录", "No runs yet")).foregroundStyle(.secondary)
                             }
-                            .buttonStyle(.plain)
-                            .disabled(app.busy)
-                            .help(item.reason ?? item.run)
-                            .listRowBackground(app.page == .report(item.run)
-                                               ? Color.teal.opacity(0.15) : Color.clear)
+                            ForEach(app.history) { item in
+                                Button {
+                                    app.openReport(item.run)
+                                } label: {
+                                    VStack(alignment: .leading, spacing: 5) {
+                                        HStack {
+                                            Text(Preset(rawValue: item.preset)?.title ?? item.preset)
+                                            Spacer()
+                                            Text(label(item.status)).font(.caption)
+                                        }
+                                        Text((item.synthetic == true ? tr("合成 · ", "Synthetic · ") : "") + item.created)
+                                            .font(.caption).foregroundStyle(.secondary)
+                                    }
+                                    .padding(.vertical, 5).contentShape(Rectangle())
+                                }
+                                .buttonStyle(.plain)
+                                .disabled(app.busy)
+                                .help(item.reason ?? item.run)
+                                .listRowBackground(app.page == .report(item.run)
+                                                   ? Color.teal.opacity(0.15) : Color.clear)
+                            }
                         }
                     }
                 }
@@ -153,6 +164,7 @@ struct Dashboard: View {
                     }.padding().background(.orange.opacity(0.1))
                 }
                 if app.busy && !app.running { ProgressView().progressViewStyle(.linear) }
+                if app.running && !app.focusRun { ProgressToolbar() }
                 switch app.page {
                 case .home: HomePage()
                 case .hardware: HardwarePage()
@@ -167,6 +179,10 @@ struct Dashboard: View {
             }
             .background(Color(nsColor: .windowBackgroundColor))
         }
+        .overlay {
+            if app.running && app.focusRun { FocusProgress() }
+        }
+        .sheet(isPresented: $app.showCertificate) { CertificateSheet().environmentObject(app) }
         .sheet(isPresented: $app.showPalette) { CommandPalette().environmentObject(app) }
     }
 }

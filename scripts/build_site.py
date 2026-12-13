@@ -11,6 +11,7 @@ import sys
 import tempfile
 from collections import defaultdict
 from datetime import UTC, datetime
+from html import escape
 from pathlib import Path
 from statistics import median
 
@@ -71,6 +72,7 @@ def snapshot(
             groups[entry["cohort"]].append(entry)
     stats = {
         "entries": len(entries),
+        "reviewed": sum(community_api.reviewed(e, reviews) for e in entries),
         "ranked": sum(map(len, groups.values())),
         "models": len({e["model"] for e in entries if e["model"] != "other"}),
         "chips": len({e["chip"] for e in entries}),
@@ -90,7 +92,7 @@ def snapshot(
         "generated": datetime.now(UTC).isoformat(timespec="seconds"),
         "source": "github" if sync else "preview" if source else "offline",
         "entries": entries,
-        "catalog": community_api.catalog(entries, metadata),
+        "catalog": community_api.catalog(entries, metadata, reviews),
         "reviews": reviews,
         "profiles": dict(profiles),
         "stats": stats,
@@ -101,6 +103,57 @@ def encode(data):
     return json.dumps(
         data, sort_keys=True, ensure_ascii=True, allow_nan=False, separators=(",", ":")
     )
+
+
+def _discovery(out, data, css):
+    """Lightweight crawlable configuration pages with links into the live board."""
+    public = community_api.PUBLIC
+    folder = out / "devices"
+    folder.mkdir(exist_ok=True)
+    paths = {""}
+    index = []
+    rows = {r["id"]: r for r in data["entries"]}
+    for device in data["catalog"]["hardware"]:
+        key = device["device_id"]
+        path = f"devices/{key}.html"
+        paths.add(path)
+        name = escape(f"{device['chip']} · {device['memory_gib']} GiB")
+        index.append(f'<a href="{key}.html">{name} ↗</a>')
+        title = f"{name} benchmarks · LocalBench"
+        canonical = public + path
+        links = []
+        for score in device["scores"]:
+            row = rows[score]
+            title_row = escape(f"{row['model']} · {row['quantization']} · {row['backend']}")
+            value = f"{row['generation_tps']:.2f} token/s" if row["rank"] else "Unranked · 未排名"
+            links.append(f'<a href="../index.html#result={score}">{title_row} · {value} ↗</a>')
+        body = f'<h2>{name}</h2><p>Community reports · 社区实测</p><a href="../index.html#device={key}">Compare · 查看设备详情 ↗</a>'
+        (out / path).write_text(_landing(title, canonical, body + "".join(links), css), encoding="utf8")
+    for file in folder.glob("*.html"):
+        if re.fullmatch(r"[0-9a-f]{64}\.html", file.name) and str(file.relative_to(out)) not in paths:
+            file.unlink()
+    paths.add("devices/index.html")
+    heading = '<h2>Apple Silicon · 公开设备配置</h2><a href="../index.html#database">All results · 查看榜单 ↗</a>'
+    (folder / "index.html").write_text(_landing(
+        "Apple Silicon hardware directory · LocalBench", public + "devices/index.html",
+        heading + "".join(index), css), encoding="utf8")
+    urls = "".join(f"<url><loc>{public}{path}</loc></url>" for path in sorted(paths))
+    (out / "sitemap.xml").write_text(
+        '<?xml version="1.0" encoding="UTF-8"?>\n<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">'
+        + urls + "</urlset>\n", encoding="utf8")
+    (out / "robots.txt").write_text(f"User-agent: *\nAllow: /\nSitemap: {public}sitemap.xml\n", encoding="utf8")
+
+
+def _landing(title, canonical, body, css):
+    return f"""<!doctype html><html lang="en"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; base-uri 'none'">
+<meta name="referrer" content="no-referrer"><title>{title}</title>
+<link rel="canonical" href="{canonical}"><meta property="og:title" content="{title}">
+<meta name="description" content="Local language model measurements on {title}">
+<style>{css}</style></head><body><main class="wrap"><section class="panel pad guideLinks">
+<a class="wordmark" href="../index.html">← LocalBench</a>{body}
+</section></main></body></html>"""
 
 
 def build(
@@ -118,7 +171,11 @@ def build(
         .replace(">", r"\u003e")
         .replace("&", r"\u0026")
     )
-    js = '"use strict";\n' + read("board.js")
+    portal = (read("portal.js")
+              .replace("%%MODEL%%", encode(community._MODEL.pattern))
+              .replace("%%QUANT%%", encode(community._QUANT.pattern))
+              .replace("%%KEYS%%", encode(sorted(community._FIELDS.union(community._MEASURED, community._PROOF)))))
+    js = '"use strict";\n' + read("board.js") + "\n" + portal
     page = (
         read("index.html")
         .replace("%%HASH%%", digest(js.encode()))
@@ -142,7 +199,7 @@ def build(
             (body if name.endswith(".svg") else encode(body)) + "\n", encoding="utf8"
         )
         written.add(path)
-    for folder in ("pages", "filters", "profiles", "scores", "badges"):
+    for folder in ("pages", "filters", "profiles", "scores", "badges", "devices"):
         for path in (version / folder).rglob("*"):
             if (
                 path not in written
@@ -153,6 +210,7 @@ def build(
             ):
                 path.unlink()
     (out / ".nojekyll").touch()
+    _discovery(out, data, read("board.css"))
     (out / "index.html").write_text(page, encoding="utf8")
     return data
 

@@ -186,7 +186,7 @@ private struct LabSuites: View {
 
     private var suiteList: [LabSuite] {
         switch group {
-        case 1: return [.performance, .prefill, .decode, .startup, .soak, .resident, .stress, .mixed, .prefix]
+        case 1: return [.performance, .prefill, .decode, .startup, .soak, .resident, .stress, .mixed, .prefix, .conversation]
         case 2: return [.math, .logic, .code, .bilingual, .consistency, .contamination, .hallucination,
                          .engineering, .instruction, .structured, .memory, .tools, .agent, .reading, .english, .culture, .coding, .multitool]
         case 3: return [.vision, .audio, .video, .ocr, .chart, .table, .document, .long, .rag, .embedding, .reranker, .custom]
@@ -245,6 +245,8 @@ private struct LabSuites: View {
             if app.labDraft.concurrent {
                 Stepper(tr("并发请求数　\(app.labDraft.concurrency)　·　用于压力与混合负载测试", "\(app.labDraft.concurrency) concurrent requests · Stress and mixed load"),
                         value: $app.labDraft.concurrency, in: 1...16)
+                Toggle(tr("自动扫描至这个并发上限", "Sweep up to this concurrency limit"),
+                       isOn: $app.labDraft.advanced.autoConcurrency)
             }
             if app.labDraft.suites.contains(.custom) { custom }
             if app.labDraft.suites.contains(.coding) || (app.labDraft.suites.contains(.custom)
@@ -303,6 +305,7 @@ private struct LabSuites: View {
         case .rag: return tr("基于提供的证据回答", "Grounded answers")
         case .audio: return tr("音频问答", "Audio questions")
         case .video: return tr("视频问答", "Video questions")
+        case .conversation: return tr("首轮与续聊延迟", "First and follow-up turns")
         case .prefix: return tr("重复前缀与缓存", "Shared prompt cache")
         case .reading: return tr("篇章与语义", "Passage comprehension")
         case .culture: return tr("语境与背景知识", "Context and knowledge")

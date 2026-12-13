@@ -15,6 +15,7 @@ class Control:
     def __init__(self, path):
         self.path = Path(path).expanduser().absolute() if path else None
         self.seen = None
+        self.pauses = 0
 
     def _read(self):
         try:
@@ -46,6 +47,7 @@ class Control:
             return False
         command = self._read()
         if command == b"pause":
+            self.pauses += 1
             emit(phase="paused", **fields)
             while not cancelled.wait(0.15):
                 command = self._read()
@@ -101,6 +103,8 @@ class Reviews:
             prompt=_text(case["prompt"]),
             reference=_text(case.get("expected")),
             response=_text(answer),
+            explanation=_text(case.get("explanation")),
+            tool_calls=json.loads(_text(sample.get("_tool_calls", []))),
         )
         raw = memoryview((json.dumps(info, ensure_ascii=False, allow_nan=False) + "\n").encode())
         while raw:

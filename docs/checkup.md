@@ -1,6 +1,64 @@
 # Mac AI 体检 · Mac AI checkup
 
-## v0.6 体检范围 · Checkup scope
+## v0.7 跨 Mac 参考测试 · Cross-Mac reference
+
+### 中文
+
+**固定模型。** 两台 Mac 各自运行相同的 Qwen2.5-0.5B-Instruct Q4_K_M 文件。发布方为 Qwen 团队，采用 [Apache-2.0](https://huggingface.co/Qwen/Qwen2.5-0.5B-Instruct-GGUF/blob/9217f5db79a29953eb74d5343926648285ec7e67/LICENSE)。下表给出固定版本和整文件摘要。默认只检查本地文件。可手动指定本地 GGUF，或显式用 --download 从官方仓库下载。程序限制 HTTPS 跳转域名和文件大小，要求额外预留 256 MiB 空间，先写同目录临时文件，校验成功后安装，拒绝覆盖已有文件。下载会连接 Hugging Face 及其托管服务，不会上传模型或测试结果。
+
+--standard-reference 固定 GGUF 后端、标准模式、8K 窗口、种子 42、1 次预热、10 次 512 输入与 128 输出目标、6 道质量题、3 道长文检索题和 4 道文本协议工具题。每次加载前核对实际模型摘要。用相同安装版本运行，导出第一台 Mac 的 JSON，离线移至第二台后使用 --compare。指纹核对模型、引擎、配置和提示词。版本不同、计数不足、截断或已知缓存命中时不能得出标准速度对照。结果仅描述此配置。硬件分始终独立计算。
+
+**容量探索。** --explore 同时测试本地模型规模与各模型的文档窗口。自动发现的范围与下文相同，未扫描整块磁盘。默认上限 131072，可传 --context 降低。先测试主模型，再按文件权重字节数测试其他候选。每个模型从 8K 独立开始，只有本档长度与检索全部核实、内存样本有效、无交换增长、进程已确认释放，才使用该模型的摘要校验下一档。达到模型原生上限时按其实际值收尾，例如 128000。出现压力、加载或清理异常时停止后续加载。结果中的 largest_model 表示通过短请求的最大权重，largest_verified_model 还要求通过长文核实，widest_model 表示已证实的最宽窗口。每条记录列出本次测到的下界，不能推断未安装的模型、长期运行能力或无人值守安全。
+
+**Core ML。** 可选 --ane 以固定网络的第一行输入发起 CPU 与神经网络引擎联合目标的推理。程序先将输出与 Accelerate 基准核对。Core ML 可回退到 CPU，dispatch_verified 始终为 false。该行速率仅用于诊断，不参与硬件评分。未提供对应工具或请求失败时显示不可用。
+
+**硬件凭证。** 标准或专业模式下完整的六项硬件实测才可生成凭证。快速模式、容量估算、外部文件或不完整的功耗记录不能直接签发本机凭证。输出包括静态 HTML 与规范 JSON，可在 Mac 应用中另行导出图像。ID 是 JSON 内 payload 字符串按 UTF-8 编码后的 SHA-256。ID 链接打开浏览器中的文件摘要核对页。文件在本机读取。命令行还会重算各项得分。状态 local 表示本机生成，verified_local 表示与本机数据库中的原始记录一致，user_submitted 表示外部自报。摘要可检查文件是否改变，无法独立认证芯片身份或证明测试过程。只按 ID 查询时需要本机已存档的相应 JSON。
+
+**百分位。** 仅用当前运行之前、芯片型号和物理内存相同、硬件协议与模式相同、功耗来源相同的本机完整实测。按原始窗口去重，至少 10 个可比历史样本才显示。计算式为 100 ×（低于本次的次数 + 0.5 × 同分次数）÷ 有效样本数。这是本机历史位置，不能解释为全球用户排名。
+
+### English
+
+**Fixed model.** Use the same Qwen-published Apache-2.0 GGUF on both Macs. Inspection stays local. Only --download contacts Hugging Face and its hosting infrastructure. It restricts redirects to HTTPS on the publisher's hosting domains, checks space including 256 MiB of headroom, streams to a temporary file in the destination directory, and checks the entire size and digest before installation. Existing files are never replaced. Pass --model to use your own local copy.
+
+The standard profile pins GGUF, standard mode, 8K context, seed 42, one warmup, ten timed calls targeting 512 input and 128 output tokens, six quality questions, three long retrievals and four portable tool cases. Each launch verifies actual bytes. Run the same software build, move the first Mac's JSON to the second and pass --compare. The comparison requires matching artifact, runtime, configuration and prompt fingerprints and verified counts. Truncation, cache hits and incomplete timing can leave the speed comparison empty. This workload measures one specific model and build. The hardware score remains independent.
+
+| 固定项 / Reference | Value |
+| --- | --- |
+| ID | LocalBench-Qwen2.5-0.5B-Q4_K_M-1 |
+| [GGUF](https://huggingface.co/Qwen/Qwen2.5-0.5B-Instruct-GGUF/resolve/9217f5db79a29953eb74d5343926648285ec7e67/qwen2.5-0.5b-instruct-q4_k_m.gguf) | Qwen/Qwen2.5-0.5B-Instruct-GGUF · qwen2.5-0.5b-instruct-q4_k_m.gguf |
+| Revision | 9217f5db79a29953eb74d5343926648285ec7e67 |
+| Bytes | 491400032 |
+| SHA-256 | 74a4da8c9fdbcd15bd1f6d01d621410d31c6fc00986f5eb687824e7b93d7a9db |
+
+~~~sh
+localbench checkup-protocol --standard-reference --json
+localbench standard-model --json
+# Optional · 仅显式安装时执行
+localbench standard-model --download
+localbench checkup --standard-reference --out mac-a.json
+# On the second Mac after copying the first report · 第二台 Mac
+localbench checkup --standard-reference --compare mac-a.json --out mac-b.json
+# Alternatives · 本地文件与探索
+localbench checkup --standard-reference --model /absolute/reference.gguf
+localbench checkup --explore --context 32768 --out exploration.json
+localbench checkup --hardware-only --ane --mode standard
+~~~
+
+**Capacity exploration.** --explore tests installed models from the configured discovery locations and their individual context ladders up to 131072 by default. Use --context to lower the ceiling. The selected model goes first, then additional candidates by weight bytes. Each starts at 8K with a fresh independent digest. Each step requires a fully verified retrieval tier, healthy sampling, no swap growth and confirmed cleanup before advancing the same artifact. A native limit such as 128000 is tested directly after the previous safe tier. Memory pressure, load errors or unconfirmed teardown stop further launches. Inspect largest_model for short generation, largest_verified_model for the largest weights passing verified retrieval, and widest_model for the largest verified document window. These are observed lower bounds among tested files. They cannot establish absolute limits for absent models, sustained performance or unattended operation.
+
+**Core ML.** The optional --ane probe uses the first row of the same network, checks its output against Accelerate and targets cpuAndNeuralEngine. CPU fallback is possible. The measured rows/s are diagnostic only, dispatch_verified stays false and hardware scores are unchanged. Missing tools or an unsupported runtime leave this probe unavailable.
+
+**Receipts.** Only complete six-axis local Apple Silicon hardware measurements in standard or pro mode are eligible. Quick runs, estimates, imported files and incomplete power evidence cannot issue a local receipt. Save static HTML and canonical JSON. The ID is SHA-256 of the UTF-8 bytes of the payload string inside the JSON envelope. The verification link opens a browser digest checker that reads your chosen file locally. CLI verification also recomputes the score. Local issuance returns local. A matching local measurement returns verified_local. Otherwise a consistent external submission returns user_submitted. The hash detects changes relative to a known ID. It does not establish chip authenticity or attest to the measurement process. Lookup by ID requires a previously saved local JSON archive.
+
+**Local percentile.** The baseline consists solely of earlier, complete local observations with identical chip, physical memory, hardware protocol, mode and power source. Duplicate windows are excluded. At least ten distinct prior observations are required. Percentile = 100 × (lower scores + 0.5 × ties) / eligible samples. This describes local history only.
+
+~~~sh
+localbench certificate RUN_ID --out reports --json
+localbench certificate-verify reports/ID.json --id ID --json
+localbench certificate-verify --id ID --json
+~~~
+
+## 体检范围 · Checkup scope
 
 在 Mac 界面选择模式和范围。默认按标准模式顺序测硬件、主模型和可选探测。不安装模型也能单独测硬件。命令行默认只测模型，可显式添加硬件。选择「对照报告」后运行会比较同协议实测。「导出体检」保存 JSON，包含本机芯片、系统、模型标签和测量数据。导入文件按未经独立核实的外部证据展示，不参与本机趋势或榜单。
 
@@ -51,7 +109,7 @@ LocalBench-Hardware-1 pins both generated FP32 weights and input to the LB-FFN-1
 DMG 内置工具。从源码运行可编译同一工具。The DMG includes the helper. To build it for a source checkout on Apple Silicon, run
 
 ~~~sh
-xcrun swiftc -O -framework Accelerate -framework Metal -framework MetalPerformanceShaders \
+xcrun swiftc -O -framework Accelerate -framework CoreML -framework Metal -framework MetalPerformanceShaders \
   macOS/Tools/CheckupHardware.swift -o /tmp/localbench-hardware
 export LOCALBENCH_HARDWARE_TOOL=/tmp/localbench-hardware
 ~~~

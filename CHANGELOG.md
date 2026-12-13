@@ -1,5 +1,23 @@
 # Changelog · 更新记录
 
+## [0.7.0](https://github.com/FLAMINGOFF/LocalBench/releases/tag/v0.7.0) · Mac AI Lab
+
+### English
+
+- Start a quick hardware check on the redesigned dashboard. Follow memory, CPU and GPU samples in the floating monitor or switch to focused progress. The DMG includes a WidgetKit memory snapshot.
+- Compare a fixed Qwen GGUF across devices. Verify qualified hardware reports by content ID and export PDF, PNG, JSON or HTML. Quick, incomplete and simulated tests cannot issue hardware certificates.
+- Evaluate multi-turn latency, supported tail percentiles and timing variation. Match power sources, check memory after unload and examine evidence for extended stability. Use the performance doctor, capacity map, purchase scenarios and six tuning goals with optional retests.
+- Add 96 daily tasks, held-out answers, review tables and 19 external benchmark profiles. Run a transactional agent task in an isolated temporary database. External evaluators and their datasets remain separate.
+- Explore the public device and model views, import data-only task plug-ins, use the Python SDK or shell completions and inspect interrupted sessions. The updated distribution checks the Python dependency inventory, tests signed updates with disposable keys and validates migration of 10,000 records.
+
+### 简体中文
+
+- 重做首页，增加一键硬件测试、实时悬浮窗、专注进度视图及 WidgetKit 内存快照。
+- 用固定 Qwen GGUF 进行跨设备对照。符合条件的硬件结果可按内容编号核验，并导出 PDF、PNG、JSON 或 HTML。快速、证据不全或模拟测试均不发放硬件凭证。
+- 新增多轮延迟、尾延迟与片段抖动、供电对照、卸载回收、长测证据检查。支持性能诊断、兼容性矩阵、选购模拟、六种调优目标和独立复测。
+- 增加 96 道日常任务、隐藏答案、人工复核表和 19 项外部基准对接。智能体可在临时隔离数据库内执行事务并处理冲突。评测器及授权数据需另行准备。
+- 增加公开设备与模型视图、纯数据题库插件、Python SDK、命令补全和中断检查。增加 Python 依赖审计、一次性密钥签名测试和一万条记录的迁移验证。
+
 ## [0.6.0](https://github.com/FLAMINGOFF/LocalBench/releases/tag/v0.6.0) · 2026-12-13
 
 ### English

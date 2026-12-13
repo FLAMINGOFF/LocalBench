@@ -6,6 +6,21 @@ public struct LabExtensions: Codable, Equatable {
     public var passK = 0
     public var judges: [LabPeer] = []
     public var priorities = [String: Int]()
+    // Optional storage keeps earlier presets decodable.
+    private var automatic: Bool?
+    private var source, pair: String?
+    public var autoConcurrency: Bool {
+        get { automatic ?? false }
+        set { automatic = newValue }
+    }
+    public var powerSource: String {
+        get { source ?? "auto" }
+        set { source = newValue }
+    }
+    public var powerPair: String {
+        get { pair ?? "" }
+        set { pair = newValue.isEmpty ? nil : newValue }
+    }
 
     public init() {}
 
@@ -18,6 +33,9 @@ public struct LabExtensions: Codable, Equatable {
     }
 
     public func issue(for draft: LabDraft) -> String? {
+        if autoConcurrency && draft.concurrent && (draft.concurrency < 2 || !draft.experiments.concurrencies.isEmpty) {
+            return tr("自动扫描需要并发上限至少为 2，并清空手动档位。", "Set a concurrency limit of at least 2 and clear the manual sweep.")
+        }
         if !valid(inputSizes, maximum: 65536) || !valid(outputSizes, maximum: 8192) {
             return tr("输入或输出扫描值无效。", "Check the input and output sweep values.")
         }
@@ -31,7 +49,7 @@ public struct LabExtensions: Codable, Equatable {
             return tr("Pass@k 的 k 不能超过重复次数。", "Pass@k cannot exceed repetitions.")
         }
         if passK > 0 && draft.suites.isSubset(of: [.performance, .stress, .prefill, .decode, .soak, .resident,
-                                                    .mixed, .prefix, .startup, .embedding, .reranker]) {
+                                                    .mixed, .prefix, .conversation, .startup, .embedding, .reranker]) {
             return tr("请选择需要评分的套件。", "Select a graded suite for Pass@k.")
         }
         let ids = judges.map { $0.model + "\n" + $0.endpoint } + [draft.tuning.judgeModel + "\n" + draft.tuning.judgeURL]
@@ -43,6 +61,11 @@ public struct LabExtensions: Codable, Equatable {
 
     public func arguments(for draft: LabDraft) -> [String] {
         var args: [String] = []
+        if autoConcurrency && draft.concurrent { args.append("--auto-concurrency") }
+        if draft.backend != .demo && powerSource != "auto" { args += ["--power-source", powerSource] }
+        if draft.backend != .demo && draft.backend.endpoint == nil && !powerPair.isEmpty {
+            args += ["--power-pair", powerPair]
+        }
         if !inputSizes.isEmpty { args += ["--input-sizes", inputSizes.replacingOccurrences(of: " ", with: "")] }
         if !outputSizes.isEmpty { args += ["--output-sizes", outputSizes.replacingOccurrences(of: " ", with: "")] }
         if passK > 0 { args += ["--pass-k", String(passK)] }

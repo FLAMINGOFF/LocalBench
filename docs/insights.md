@@ -64,6 +64,58 @@ localbench optimize --backend gguf --model "$HOME/Models/target.gguf" \
 - `advisor` reads the latest 64 completed real Lab runs, including archived history, without launching models. Use `--runs RUN_A,RUN_B` to select up to 64 IDs. Synthetic runs require explicit selection and cannot be combined with real ones. Results include local model labels and run IDs. Review them before sharing.
 - The workload tab uses the listed `--need` to select relevant scored suites. Each distinct question has equal weight after averaging repeats. A star marks the highest observed accuracy, including ties, among at least two configurations tested on matching questions and settings. This descriptive result does not establish a statistically significant advantage or general model quality.
 
+### Choose a goal and retest
+
+```sh
+localbench optimize --backend demo --model demo:a --goal balanced --verify --json
+localbench advisor --runs RUN_ID --goal context --json
+localbench retest RUN_ID --row 0 --goal throughput --json
+localbench parameters RUN_ID --row 0 --runtime ollama --out parameters.json --json
+```
+
+Use a returned Lab ID and the zero-based row from `recommendations`. The app lists each matched group separately under **Candidate configuration**. The older axis plots under **Comparisons** always show throughput or maximum context. The goal selector affects the candidate list. A candidate needs at least two different settings with two or more repetitions each. Keep `--max-p95` in seconds.
+
+| Goal | Selection within each group |
+| --- | --- |
+| `throughput` | Highest measured aggregate output token/s at fixed context and input |
+| `latency` | Lowest end-to-end P95 |
+| `balanced` | Largest geometric mean of throughput / group peak and minimum P95 / P95 |
+| `efficiency` | Most output tokens per joule with complete same-source energy coverage |
+| `context` | Largest successful tested window at fixed width. Longer prompts are intentional |
+| `quality` | Highest mean pass rate on matching workload diagnostic questions |
+
+Throughput, latency, efficiency and balance compare measured batch or concurrency levels within their own suite. Serial-only backends may have no candidate. Missing power, single levels and incompatible tasks leave gaps. A winner is a candidate for retesting, not a significance claim.
+
+**Retest independently** starts a new Lab session. CLI `--verify` checks the first candidate after a sweep. Reselect the original file or directory with `--model` for standalone GGUF or MLX retests and supply `--url` for a custom service. Verification requires matching identified managed weights, runtime, workload, device and settings. Speed or energy efficiency may fall by at most 10%, P95 may increase by at most 10%, or accuracy may fall by at most 5 percentage points, depending on goal. Balance checks both speed and P95. Context checks speed at the same window. Demos never earn verification.
+
+**Export parameters** writes a JSON template for `ollama` or `lmstudio` requests, or a JSON argument array for `llama.cpp` or `mlx`. Replace MODEL and PROMPT yourself. Review the returned `manual` items, runtime versions, context and parallel limits. No backend settings are changed. A different runtime requires a fresh measurement.
+
+### Performance Doctor
+
+```sh
+localbench performance-doctor --language en --json
+```
+
+Read up to 64 complete real runs or choose IDs via `--runs`. Each finding points to a report and gives evidence and a next test. Triggers include serious heat or throttling, pressure onset, swap growth ≥256 MiB, mean measured bandwidth ≥80% of its reference over at least three readings, a sustained decline ≥10%, stream gap P95 ≥0.5 s, or latency P95 at least twice the median over 20 or more requests. Tail variability suggests a controlled rerun to isolate background activity. Longer-context declines over 20%, the first concurrency reaching 90% of peak, and paired quality declines are reported separately.
+
+Peer flags require speed below 80% of the median of at least three other distinct matching evidence digests, identical hardware tier and public v3 cohort. Reviewed and self-reported data remain separate. Self-reports are unverified. Unavailable sensors, unmatched records or no findings cannot certify machine health.
+
+### Compatibility, simulation and Mac shopping
+
+```sh
+localbench compatibility --memory 64 --runtime llama.cpp --kv q8_0 --slots 2 --json
+localbench simulate --memory 128 --size 70 --bits 4 --context 32768 --growth 40 --json
+localbench shopping --need coding --budget 3800 --currency USD --trade-in 200 \
+  --offer 'M4 Pro,48,2400' --offer 'M4 Max,64,3400' --offer 'M4 Max,128,4900' \
+  --model qwen3-32b-4bit --runtime mlx --watts 50 --tps 25 --json
+```
+
+These prices, configurations and energy inputs are examples. Use your own quotes in one currency. The matrix covers 8/14/32/70/120B at Q4/Q6/Q8/FP16. Cells show estimated headroom in GiB after reserve, ideal weights, GQA cache for every slot and workspace (default 2 GiB). Green leaves at least 10% of the post-reserve budget, amber less, red exceeds it. The runtime table describes Lab controls. Explicit KV is available for managed llama.cpp. Other paths show hypothetical cache sizes. Real managed performance rows at the same chip and memory appear separately. Check the model's actual context limit before running.
+
+Override `--weights-gib`, `--layers`, `--kv-heads` (8), `--head-dim` (128) and `--workspace` for a single scenario. F16 uses two bytes per element. Q8_0 and Q4_0 add a two-byte scale per 32 elements. Future margin grows only weights, by 25% by default. Capacity excludes runtime overhead beyond the entered workspace and cannot predict speed.
+
+Shopping highlights the cheapest net green option in budget, preferring nonnegative future headroom. The first quote anchors price and margin differences. Value comparisons need an exact hardware-library model label and at least two tested machines with the same provenance and cohort at default cache and a single slot. Compare price per measured generation token/s within that group. Speeds never carry across chips or memory capacities. Optional watts and end-to-end token/s apply one shared scenario to all offers for payback. Adjust the electricity and API inputs below for your own traffic.
+
 ### Precision and version history
 
 Add `--quant-sweep` for matching quantization names or `--kv-types f16,q8_0,q4_0` for managed GGUF cache comparisons. In **Weights & KV**, the highest available bit width is the baseline. Compare generation speed, first-text latency and accuracy by suite. Storage savings use reported weight bytes or estimated KV allocations. Only verified cache settings with matching weights qualify for a KV comparison. Weight comparisons use the same family name after stripping precision markers. Different artifacts may also differ in training or conversion.
@@ -171,6 +223,58 @@ localbench optimize --backend gguf --model "$HOME/Models/target.gguf" \
 - 至少要有两个不同档位和有效测量值才能推荐。计时证据缺失、未核实的结果可能使列表为空。结果只适用于所测负载，不自动改动系统限制或生产配置。
 - `advisor` 离线读取最近 64 次完整实测，包含已归档记录，不加载模型。用 `--runs 编号甲,编号乙` 选择最多 64 个实验室编号。合成数据需显式选择，不能和实测混合。结果包含本机模型标签和运行编号，分享前请检查。
 - 用途页按 `--need` 筛选相关专项。先对同题重复作答取均值，再按独立题目等权计算。至少两组配置在相同问题和设置下完成测试时，星标表示最高实测正确率，并列时同时标注。星标不代表统计显著或模型的通用能力。
+
+### 选择目标并独立复测
+
+```sh
+localbench optimize --backend demo --model demo:a --goal balanced --verify --json
+localbench advisor --runs RUN_ID --goal context --json
+localbench retest RUN_ID --row 0 --goal throughput --json
+localbench parameters RUN_ID --row 0 --runtime ollama --out parameters.json --json
+```
+
+请替换实际编号，并从 `recommendations` 选择从零开始的行号。客户端的**候选配置**按组展示。下方原有对照图始终标注总吞吐或最大上下文。每组至少两种不同配置，每种重复两次以上。可用 `--max-p95` 限制端到端延迟，单位为秒。
+
+| 目标 | 选择依据 |
+| --- | --- |
+| `throughput` | 固定上下文与输入，选择总输出 token/s 最高者 |
+| `latency` | 端到端 P95 最低 |
+| `balanced` | 吞吐量相对组内峰值的比值，与最低 P95 相对本档 P95 的比值，取几何平均最大者 |
+| `efficiency` | 同一传感器连续覆盖下每焦耳输出 token 最多 |
+| `context` | 同一宽度下完成的最长窗口，输入同时变长 |
+| `quality` | 同题用途专项的平均正确率最高 |
+
+吞吐、低延迟、均衡和能效在各套件内分别比较并发或批量档位。只支持串行的入口、单个档位、缺少能耗或没有可配对题目时，可能没有候选。候选结果用于复测，不能说明差异显著。
+
+点击**独立复测**启动新实验。命令行 `--verify` 在扫描后复测首个候选。单独复测 GGUF 与 MLX 需要用 `--model` 重新指定文件或目录。自定义服务需提供原始 `--url`。验证要求受管模型、框架、设备、负载和配置一致且可核实。吞吐或能效允许降低最多 10%，延迟允许增加最多 10%，正确率允许降低最多 5 个百分点。均衡同时核对吞吐与延迟，上下文复核同档吞吐。演示结果不会标记为已验证。
+
+**导出参数**支持 `ollama` 与 `lmstudio` 的 JSON 请求模板，以及 `llama.cpp` 与 `mlx` 的 JSON 参数数组。替换 MODEL 与 PROMPT 后核对 `manual` 清单、运行时版本、窗口和并行限制。导出不会改动框架设置，换框架后应独立实测。
+
+### 性能医生
+
+```sh
+localbench performance-doctor --json
+```
+
+默认读取最近 64 次完整实测，支持 `--runs` 指定历史编号。每条诊断附带证据、运行编号和下一步检查。规则覆盖严重热压力或降频、内存压力出现、换页增长 ≥256 MiB、至少三次采样的平均实测带宽达到参考值的 80%、持续速度降低 ≥10%、流式间隔 P95 ≥0.5 秒，以及至少 20 次请求时 P95 延迟达到中位数的两倍。长尾异常时建议控制后台活动后复测。另列窗口变长时超过 20% 的降速、首次达到峰值九成的并发档位，以及配对题目的正确率下降。
+
+同机型对照需要相同硬件档位、公开 v3 分组和至少三份不同的其他证据摘要。速度不足其中位数的 80% 才提示。复核结果与未经核实的自报成绩分开展示。传感器缺失、没有匹配记录或无提示均不能证明设备正常。
+
+### 兼容矩阵、容量模拟与 Mac 选购
+
+```sh
+localbench compatibility --memory 64 --runtime llama.cpp --kv q8_0 --slots 2 --json
+localbench simulate --memory 128 --size 70 --bits 4 --context 32768 --growth 40 --json
+localbench shopping --need coding --budget 3800 --currency USD --trade-in 200 \
+  --offer 'M4 Pro,48,2400' --offer 'M4 Max,64,3400' --offer 'M4 Max,128,4900' \
+  --model qwen3-32b-4bit --runtime mlx --watts 50 --tps 25 --json
+```
+
+价格、配置和功耗仅为示例，请填写同币种真实报价。矩阵覆盖 8/14/32/70/120B 与 Q4/Q6/Q8/FP16。预估余量扣除系统预留、理想权重、每个槽位的 GQA 缓存和工作区（默认 2 GiB）。绿色至少留出预留后预算的 10%，黄色不足 10%，红色超出预算。框架表列出实验室可控制的选项。可指定 KV 的入口为受管 llama.cpp，其他入口只作内存假设。同芯片、同内存的受管实测单列。运行前请确认模型实际窗口上限。
+
+单一配置可覆盖 `--weights-gib`、`--layers`、`--kv-heads`（8）、`--head-dim`（128）、`--workspace`。F16 每元素两字节，Q8_0 与 Q4_0 每 32 个元素另加两字节缩放系数。未来余量默认只增加 25% 权重。计算不包含所填工作区以外的运行时开销，不能推断速度。
+
+选购在预算内绿色配置中优先考虑增长后仍有余量的最低净价。价格与余量变化以首份报价为基准。输入硬件库中的精确模型名，在默认缓存、单槽位下，至少两台机器具备同来源同负载实测时，才能比较每单位生成速度的价格。不同芯片和内存之间不外推速度。选填功率和端到端输出速度时，所有报价共用同一回本假设，电价和 API 单价可依下文调整。
 
 ### 量化、缓存与版本回溯
 

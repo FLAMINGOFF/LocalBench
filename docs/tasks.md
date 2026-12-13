@@ -55,6 +55,70 @@ Use `--task-language en` or `zh` and `--difficulty easy`, `medium` or `hard` bef
 
 With `--judge-model ID --judge-url http://127.0.0.1:8000/v1`, a separate trusted local endpoint receives the question, **reference answer** and generated answer for eligible text cases. It returns a score of 0, 0.5 or 1. This is advisory except for the `local_judge` rubric, where only 1 passes. Missing or invalid judgments leave those cases unverified. The judge can be biased or misled by the inputs. Deterministic, paired, multimedia and tool metrics remain independent.
 
+### Daily tasks and private review
+
+```sh
+localbench task-pack daily --out daily
+localbench lab --backend demo --model demo:a --suite custom --dataset daily/dataset.jsonl
+localbench task-pack authored --category translation --out languages
+localbench task-pack concealed --limit 32 --out private-quiz
+localbench task-compare daily/dataset.jsonl --against languages/dataset.jsonl
+localbench task-review daily/dataset.jsonl --out review.jsonl
+```
+
+`task-pack daily` creates a separate 96-item custom dataset. The 84 individually written tasks include 48 translations across Chinese, English, Japanese and Korean. Four original messages each appear in 12 translation directions. Six generated image tasks and six generated inventory tasks round out the set. `authored` excludes generated tasks. These packs have not undergone independent human review. The static 14,868-case catalogue count is unchanged.
+
+| `--category` | Scoring |
+| --- | --- |
+| `writing`, `translation` | A local judge compares the response to a sample reference. Equivalent phrasing is acceptable. No judge leaves the result unverified. Translation language tags denote the target. |
+| `office`, `documents`, `knowledge`, `data` | Check schedules, policy exceptions, linked personal notes and numerical analysis against short exact answers. Personal notes are fictional examples. |
+| `programming` | Match constrained Python, SQL and JavaScript repairs, refactors and regression checks. Formatting matters. See `coding` for execution tests. |
+| `agent` | A temporary SQLite ledger loses the first transfer to a concurrent reservation. The agent must read again, recalculate, retry, then check its receipt. The evaluator reopens the database to verify the committed change. Tools can only perform these operations. The workspace is discarded. |
+| `memory` | Three live exchanges precede the recall question. Custom `followups` accepts up to eight additional text turns for objective text rubrics. |
+| `multimodal` | Send actual numeric images, charts and shape grids from the local pack. |
+
+Repeat `--category` to combine categories. `--limit` selects a subset in rotating category order. For real inference, choose a backend with the required image, history and tool support or split categories into separate packs. Each authored row includes `explanation`, a rationale or review criterion kept out of the tested model's prompt. Review sheets contain sensitive text.
+
+Edit the exported review sheet before applying it. Keep IDs and digests. Give every entry one `decision` of `accept`, `correct` or `reject`. A correction requires an edited `prompt`, `expected` or `explanation`. Corrections and rejections both require a `note`. Apply creates a new validated dataset with copied local media and a decision log. The source stays unchanged. The label `user_reviewed` records your attestation.
+
+```sh
+localbench task-review-apply daily/dataset.jsonl --decisions review.jsonl --out revised
+localbench task-compare revised/dataset.jsonl --embedding-url http://127.0.0.1:8080/v1 --embedding-model MODEL
+localbench task-score private-quiz --run RUN_ID --model MODEL
+```
+
+`task-compare` screens one bank for near duplicates or two for overlap. The default uses character trigram Jaccard similarity. Supplying both embedding flags sends only prompt text to the specified local embedding service and computes cosine similarity. The default threshold is 0.85. Up to 512 rows per input are considered, 256 by default. The output contains hashes and scores. Similarity is a review signal. Templates, different media or shared instructions can cause false positives.
+
+`concealed` samples fresh counterfactual pairs with system randomness. Keep `key.jsonl` private. Share only `dataset.jsonl`, which has no references. Run the latter using `--suite custom --retain-cases`. Score against a completed real run, or pass `--responses answers.jsonl` with one `{"id":"...","response":"..."}` per prompt. `task-score` checks identity coverage, individual accuracy and unchanged responses that became incorrect after a fact changed. This cannot establish exposure to training data. The owner can read the key and the folder is not encrypted.
+
+For two or more judges, `agreement` reports complete-panel unanimity, missing votes, disputes, agreement across valid rating pairs and Fleiss' κ for equally sized complete panels. The categories are 0, 0.5 and 1. κ is undefined with fewer than two complete items or zero expected disagreement. Voting consensus and exact score agreement answer different questions.
+
+### Exchange results with external evaluators
+
+```sh
+localbench standards --format ifeval
+localbench standard-export --format ifeval --dataset questions.jsonl \
+  --revision my-pinned-release --responses answers.jsonl --out bridge
+localbench standard-import bridge --report eval_results_strict.jsonl \
+  --manifest-sha256 MANIFEST_SHA256 --out checked.json
+```
+
+The 19 profiles are **data exchange and command plans**. LocalBench never installs or invokes these harnesses, downloads questions or certifies an official result. Use licensed local files, pin the dataset and evaluator together with `--revision`, and inspect the argument list from `standards`. Commands refer to trusted source checkouts with local assets at `/model`, `/bridge` and `/results`. If running an evaluator separately, isolate it from personal files and the network. Some upstream tools try to fetch data, send requests or execute untrusted model code. Use a disposable copy of the predictions for tools that write alongside their inputs.
+
+For prediction-based plans, give `--responses` containing one JSON object per source ID, or `--run RUN_ID` with previously retained real answers. Set `--model` and `--repeat` for the latter when necessary. IDs come from `task_id`, `question_id`, `instance_id`, `_id`, `id`, `key`, `index` or `query_id` in that order, otherwise the one-based row number. BFCL needs `tool_calls` as well. Retained answers must match case digests. Export needs a new private directory. Exchange files are limited to 128 MiB each. Store the returned manifest hash separately and supply it on import to detect replacement.
+
+| Format | Bridge scope and result validation |
+| --- | --- |
+| `humaneval-plus`, `mbpp-plus` | EvalPlus JSONL with `task_id` and `solution`. Import the evaluator's single-sample `eval` map with matching code and both base and plus statuses. The local Docker approximation requires both input sets. Prompt-only rows stay unverified. |
+| `ifeval` | Export input and prompt/response files. Import one strict or loose JSONL report at a time. Check the prompt, response, instruction list and every verdict before recomputing both accuracies. |
+| `livecodebench`, `swe-bench-verified` | The LiveCodeBench custom evaluator needs a matching release (`--task release_v5` by default). Check `_eval_all.json` by ID, exact code and one grade. Console solutions get a `solve` wrapper. Functional tasks may require a native class adapter. SWE uses the dedicated [harness verifier](swe.md). |
+| `longbench`, `ruler`, `mmmu`, `bfcl` | Export one task at a time. Use `--task` for the matching LongBench subset (place `pred/localbench` under its evaluator) or RULER legacy synthetic task. Import LongBench `result.json`, RULER summary CSV, MMMU `Overall` as JSON, or a BFCL score header. These are aggregate checks. BFCL requires the release-specific model decoder and results directory layout. |
+| `ocrbench` | An independent model run may be necessary. For scored rows preserving exported IDs, compare question text and prediction before counting binary results. |
+| `mmlu-pro`, `gpqa-diamond`, `c-eval`, `cmmlu`, `gsm8k`, `math-500`, `aime`, `truthfulqa` | Rerun with the indicated lm-evaluation-harness task. Import a matching task or group from results JSON. AIME defaults to `aime24` and also supports `aime25` or `aime`. Multiple-choice likelihood scores cannot be reconstructed from selected answer letters. |
+| `mteb` | Rerun the specified embedding task, default `SciFact`. Import the matching task name, split and subset `main_score` values. |
+
+`aggregate_only` checks task labels, score ranges and reported counts where available. It cannot prove the underlying examples, model identity or protocol. To exchange item-level outcomes from a different evaluator version, use `--normalized` with a JSON object containing `standard`, `revision`, `manifest_sha256` and `items`. Each item requires an `id`, its `prediction_sha256` from the `prediction` field of `index.jsonl`, and a boolean `passed`. All selected IDs must occur exactly once. Raw model replies, questions and local metadata may be present in the exported folder.
+
 ### Audit and calibration
 
 ```sh
@@ -194,6 +258,70 @@ For dictation use `{"prompt":"Transcribe the recording.","audio":"voice.wav","ru
 用 `--task-language en` 或 `zh` 以及 `--difficulty easy`、`medium` 或 `hard` 在抽样前筛选，两者默认均为 `all`。难度按题型、结构或长度估计，未经实测校准。全量包含 6,894 对中英文平行题和 `english` 的 1,080 道英文题。配对题共享答案和配对编号。小样本可能截断题对，建议用 `--limit 0` 跑完整题库。自定义行可指定 `language` 和 `difficulty`。缺少语言时按是否含汉字推断，未注明难度的自定义题归为未知。
 
 指定 `--judge-model ID --judge-url http://127.0.0.1:8000/v1` 后，独立的可信本地端点会收到适用文本题的题目、**参考答案**和模型回答。返回的 0、0.5 或 1 分仅供参考，唯有 `local_judge` 规则要求满分才通过，缺少有效判分时为未验证。裁判也可能有偏见或受输入误导。确定性判分、配对、多媒体和工具调用指标保持独立。
+
+### 日常任务与私有复核
+
+```sh
+localbench task-pack daily --out daily
+localbench lab --backend demo --model demo:a --suite custom --dataset daily/dataset.jsonl
+localbench task-pack authored --category translation --out languages
+localbench task-pack concealed --limit 32 --out private-quiz
+localbench task-compare daily/dataset.jsonl --against languages/dataset.jsonl
+localbench task-review daily/dataset.jsonl --out review.jsonl
+```
+
+`task-pack daily` 单独生成 96 道自定义任务。其中 84 道逐条编写，含中、英、日、韩四种语言间的 48 道翻译题，来自四组原创消息，每组 12 种方向。另有六道图片题和六道库存智能体题按种子生成。`authored` 仅保留逐条编写的任务。这些题目尚未经过独立人工审核，未计入原有 14,868 道内置题。
+
+| `--category` | 判分方式 |
+| --- | --- |
+| `writing`、`translation` | 由本地裁判对照参考文本判分，允许不同的自然表达。裁判缺失时保持未验证。翻译题的语言标签指目标语言。 |
+| `office`、`documents`、`knowledge`、`data` | 按简短答案核对日程、政策例外、关联笔记和数值分析。个人笔记为虚构示例。 |
+| `programming` | 精确核对受约束的 Python、SQL、JavaScript 修复、重构和回归测试，格式也参与评分。执行测试另见 `coding`。 |
+| `agent` | 在临时 SQLite 库存中发生并发预订，第一次转移出现版本冲突。智能体须重新读取、计算、重试、检查回执。判题器重新打开数据库核对最终状态，再清理目录。工具只能操作这一库存。 |
+| `memory` | 先开展三轮实际问答，再考查记忆。自定义文本客观题可用 `followups` 添加至多八轮后续对话。 |
+| `multimodal` | 向模型发送本地生成的数字图片、图表或形状网格。 |
+
+可重复指定 `--category` 合并类别，`--limit` 按类别轮流抽取。实测时请选择支持所需图片、历史和工具能力的本地后端，或按类别分开运行。题目中的 `explanation` 提供解析或复核依据，不会发给被测模型。复核表包含敏感原文。
+
+应用复核表前，请保留编号和摘要，逐行把 `decision` 填为 `accept`、`correct` 或 `reject`。纠错必须修改 `prompt`、`expected` 或 `explanation`。纠错和拒绝均须填写 `note`。应用后生成新题库、媒体副本和复核日志，保留原文件。`user_reviewed` 代表用户自行确认。
+
+```sh
+localbench task-review-apply daily/dataset.jsonl --decisions review.jsonl --out revised
+localbench task-compare revised/dataset.jsonl --embedding-url http://127.0.0.1:8080/v1 --embedding-model MODEL
+localbench task-score private-quiz --run RUN_ID --model MODEL
+```
+
+`task-compare` 查找同一题库内的近似重复或两个题库的重叠。默认按字符三元组计算 Jaccard 相似度。指定两个向量参数后，只将提示词文本发往所选本地向量服务，按余弦相似度比较。默认阈值 0.85，每个输入默认检查前 256 行，最多 512 行。输出仅含摘要、分数和统计。模板、相同指令或不同图片都可能造成误报。
+
+`concealed` 用系统随机源生成新鲜的反事实题对。请单独保管 `key.jsonl`，只分发不含答案的 `dataset.jsonl`。使用 `--suite custom --retain-cases` 实测后，按运行编号评分。也可以传入 `--responses answers.jsonl`，每行填写 `{"id":"...","response":"..."}`。`task-score` 核对题目覆盖、单题准确情况、条件改变后回答不变且转为答错的情况。信号无法证明训练数据污染。题库所有者可直接读取答案，目录未加密。
+
+使用两个及以上裁判时，`agreement` 汇总全体一致率、缺失投票、分歧、有效裁判两两一致率，以及人数相同且投票完整题目的 Fleiss κ。按 0、0.5、1 三档比较。少于两条完整记录或预期分歧为零时不算 κ。多数表决和分数完全一致应分别阅读。
+
+### 外部评测器交换
+
+```sh
+localbench standards --format ifeval
+localbench standard-export --format ifeval --dataset questions.jsonl \
+  --revision my-pinned-release --responses answers.jsonl --out bridge
+localbench standard-import bridge --report eval_results_strict.jsonl \
+  --manifest-sha256 MANIFEST_SHA256 --out checked.json
+```
+
+19 项配置用于**数据交换和独立评测命令规划**。LocalBench 不安装或执行第三方评测程序，不下载题目，也不认证官方成绩。使用许可允许的本地数据，以 `--revision` 标记数据和评测器版本，先用 `standards` 检查参数列表。计划对应可信的本地源码，约定 `/model`、`/bridge`、`/results` 为本地挂载位置。独立运行时务必与个人文件和网络隔离，部分外部工具可能尝试下载数据、联网判分或执行模型生成的代码。会在输入旁写文件的评测器应使用一次性副本。
+
+可用 `--responses` 为每个源编号提供一行回答，或用 `--run RUN_ID` 读取主动保留的实测回答。后者必要时指定 `--model` 和 `--repeat`。源编号依次取 `task_id`、`question_id`、`instance_id`、`_id`、`id`、`key`、`index`、`query_id`，都没有时使用从 1 开始的行号。BFCL 另需 `tool_calls`。留存记录须与题目摘要一致。导出至全新私有目录，交换文件各不超过 128 MiB。请另存清单摘要，导入时提供以检查替换。
+
+| 格式 | 桥接范围与验证 |
+| --- | --- |
+| `humaneval-plus`、`mbpp-plus` | 输出含 `task_id` 和 `solution` 的 EvalPlus JSONL。导入单样本 `eval` 映射，核对代码、基础和增强测试状态。本地 Docker 近似评测要求两组输入齐全。仅有题面时保持未验证。 |
+| `ifeval` | 导出输入和问答文件。每次导入一份严格或宽松 JSONL 报告，核对题面、回答、指令列表及逐项判断，重新计算两种准确率。 |
+| `livecodebench`、`swe-bench-verified` | LiveCodeBench 须匹配发行版，默认 `--task release_v5`。按编号、原始代码和单次判分核对 `_eval_all.json`。控制台题带 `solve` 包装，函数题可能需原生类适配。SWE 使用[专用核对流程](swe.md)。 |
+| `longbench`、`ruler`、`mmmu`、`bfcl` | 每次导出一个子任务。用 `--task` 选择 LongBench 子集（将 `pred/localbench` 放在评测器下）或 RULER 旧版 synthetic 题型。可读 LongBench 的 `result.json`、RULER 汇总 CSV、MMMU 的 `Overall` JSON 或 BFCL 得分表头。仅核对汇总。BFCL 需按版本适配模型解码和目录。 |
+| `ocrbench` | 可能需外部独立推理。保留导出编号的结果可按题面和预测文本核对后汇总二元判分。 |
+| `mmlu-pro`、`gpqa-diamond`、`c-eval`、`cmmlu`、`gsm8k`、`math-500`、`aime`、`truthfulqa` | 用指定的 lm-evaluation-harness 任务重测，再核对 JSON 报告中的任务或分组。AIME 默认 `aime24`，也支持 `aime25`、`aime`。仅有选项字母无法还原似然评分。 |
+| `mteb` | 独立运行向量评测，默认 `SciFact`。核对任务名、数据划分及各子集的 `main_score`。 |
+
+`aggregate_only` 只核对任务名、分数范围和可用计数，无法证明底层题目、模型身份或协议来源。不同版本评测器可用 `--normalized` 导入逐题结果，JSON 对象需有 `standard`、`revision`、`manifest_sha256` 和 `items`。每条含 `id`、取自 `index.jsonl` 中 `prediction` 的 `prediction_sha256`，以及布尔型 `passed`。每个选中编号必须恰好出现一次。导出目录可能含模型原始回答、题目及本地元数据。
 
 ### 题库审计与难度校准
 

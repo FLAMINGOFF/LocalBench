@@ -23,11 +23,11 @@ public struct LabPeer: Equatable, Codable, Identifiable {
 
 public struct LabExperiments: Equatable, Codable {
     public static let formats = ["jsonl", "mmlu-pro", "c-eval", "cmmlu", "gsm8k", "math-500",
-                                 "humaneval", "mbpp", "longbench", "ruler", "bfcl", "mmbench", "ocrbench",
+                                 "humaneval", "mbpp", "humaneval-plus", "mbpp-plus", "longbench", "ruler", "bfcl", "mmbench", "ocrbench",
                                  "gpqa-diamond", "bbh", "arc", "hellaswag", "aime", "imo", "olympiadbench",
                                  "evalplus", "livecodebench", "swe-bench-verified", "ifeval", "longbench-v2",
                                  "infinitebench", "mmmu", "mathvista", "docvqa", "mteb", "beir", "truthfulqa", "halueval", "rag"]
-    public static let sandboxFormats = ["humaneval", "mbpp", "evalplus", "livecodebench"]
+    public static let sandboxFormats = ["humaneval", "mbpp", "humaneval-plus", "mbpp-plus", "evalplus", "livecodebench"]
     public static let caches = ["f16", "q8_0", "q4_0"]
 
     public var format = "jsonl"

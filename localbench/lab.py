@@ -12,7 +12,7 @@ from contextlib import ExitStack
 from datetime import datetime, timezone
 from pathlib import Path
 
-from . import __version__, capacity, endpoints, lab_controls, lab_local, tasks, telemetry
+from . import __version__, capacity, endpoints, lab_controls, lab_evidence, lab_local, tasks, telemetry
 from .lab_metrics import compare, curves, measurements, quality_controls, soak_window, summarize
 from .lab_models import SERVICES, label, precision
 from .lab_plan import BASE_SUITES as BASE_SUITES, LIMITS as LIMITS, SUITES as SUITES, Job, plan
@@ -205,7 +205,7 @@ def _consensus(case, result, judges, seed):
 def _grade(case, client, settings, repeat, pending, judges=(), export=None, record=None):
     seed = (settings["seed"] + (repeat - 1 if settings.get("pass_k") else 0)) % (1 << 31)
     item = dict(repeat=repeat, seed=seed, id=case["id"], digest=case["digest"], calls=[], details={})
-    answer = ""
+    answer, tool_calls = "", []
     try:
         if client:
             result = tasks.evaluate(case, client.chat, max_tokens=settings["output_tokens"], seed=seed,
@@ -224,13 +224,15 @@ def _grade(case, client, settings, repeat, pending, judges=(), export=None, reco
             export(case, result["calls"][0])
         if result["calls"]:
             answer = result["calls"][-1].get("text") or ""
+            if record:
+                tool_calls = [tool for call in result["calls"] for tool in call.get("tool_calls") or []]
         if client and result["reason"] == "code_judge_required" and pending is not None:
             pending.append((item, case, answer))
             return item
     except ERRORS as exc:
         item.update(status="error", reason=_reason(exc))
     if record:
-        record(case, item, answer)
+        record(case, dict(item, _tool_calls=tool_calls), answer)
     return item
 
 
@@ -269,6 +271,30 @@ def _prefix(client, job, settings, repeat):
                 reason="cache_counter" if valid else "missing_cache_evidence", calls=readings)
 
 
+def _conversation(client, job, settings, repeat):
+    prompt, expected = _prompt(settings["input_tokens"], f"{settings['seed']}/{repeat}", client.count if client else None)
+    follow = "Continue that story with one new event."
+    messages = [dict(role="user", content=prompt)]
+    readings = []
+    for turn in ("first", "continued"):
+        if client:
+            call = _checked(client.chat(messages.copy(), max_tokens=settings["output_tokens"],
+                                        seed=settings["seed"]), expected if turn == "first" else None)
+            if turn == "first" and not (call.get("text") or "").strip():
+                raise RuntimeError("No first-turn text to continue")
+        else:
+            call = _demo(job.model, settings, (repeat, turn))
+        record = _sample(call)
+        for key in ("ttft_s", "total_s", "generation_tps"):
+            if key in record:
+                record[turn + "_turn_" + key] = record[key]
+        readings.append(record)
+        if turn == "first":
+            messages.extend([dict(role="assistant", content=call.get("text", "")),
+                             dict(role="user", content=follow)])
+    return dict(repeat=repeat, status="ok", digest=_digest(messages), calls=readings)
+
+
 class Runner:
     def __init__(self, args, emit, save, *, previous=None, frozen=None, register=None, home=None):
         if frozen and frozen.get("version") != __version__:
@@ -276,6 +302,7 @@ class Runner:
         self.args, self.emit, self.save = args, emit, save
         self.cancelled = threading.Event()
         self.client = None
+        self.power_baseline = None
         self.extras = []
         self.judges = []
         self.home, self.reviews = home, None
@@ -291,6 +318,8 @@ class Runner:
             self.custom = tasks.Dataset(args.dataset, args.format, args.limit, **self.filters)
             if not self.custom:
                 raise ValueError("没有可用的题目")
+            if getattr(self.custom, "has_tools", False) and any(j.backend in ("mlx", "ollama") for j in self.jobs):
+                raise ValueError("调用工具需要支持工具的本机服务或受管 GGUF")
             if (self.custom.has_images or self.custom.has_audio or self.custom.has_history) and any(
                     j.backend not in (*SERVICES, "demo") for j in self.jobs):
                 raise ValueError("媒体或多轮题集需要兼容的本机服务")
@@ -306,7 +335,7 @@ class Runner:
                              pass_k=args.pass_k, judge_peers=args.judge_peer, power_source=args.power_source,
                              peak_gbps=args.peak_gbps, peak_tflops=args.peak_tflops, batches=args.batches, task_language=args.task_language,
                              difficulty=args.difficulty, judge_model=args.judge_model, limit=args.limit, format=args.format, contexts=args.contexts,
-                             concurrencies=args.concurrencies, kv_types=args.kv_types,
+                             concurrencies=args.concurrencies, auto_concurrency=args.auto_concurrency, kv_types=args.kv_types,
                              speculative=bool(args.draft), cross_runtime=bool(args.peer or args.auto_runtime))
         self.report = previous or dict(
             run=uuid.uuid4().hex, created=datetime.now(timezone.utc).isoformat(),
@@ -422,6 +451,7 @@ class Runner:
 
     def _startup(self, row, job, settings, repeat):
         self._close()
+        before = telemetry.host_memory() if job.backend != "demo" else None
         disk = telemetry.disk_io() if job.backend != "demo" else None
         started = time.monotonic()
         self._open(job)
@@ -459,10 +489,15 @@ class Runner:
                 extra["cold_ttft_s"] = load + cold["ttft_s"]
             if warm.get("ttft_s") is not None:
                 extra["warm_ttft_s"] = warm["ttft_s"]
-            row["samples"].append(dict(repeat=repeat, status="ok", digest=_digest([prompt]),
-                                       input_tokens=expected, calls=[dict(_sample(cold), **extra), _sample(warm)]))
+            active = telemetry.host_memory() if before is not None else None
         finally:
             self._close()
+        if active is not None:
+            after = telemetry.host_memory()
+            if after is not None:
+                extra.update(reclaimed_bytes=active - after, post_unload_delta_bytes=after - before)
+        row["samples"].append(dict(repeat=repeat, status="ok", digest=_digest([prompt]),
+                                   input_tokens=expected, calls=[dict(_sample(cold), **extra), _sample(warm)]))
 
     def _soak(self, row, job, settings, repeat):
         duration = self.args.duration
@@ -575,7 +610,10 @@ class Runner:
         fields = dict(model=row["model"], suite=row["suite"], round=repeat)
         if case:
             fields["case_id"] = case["id"]
+        pauses = self.control.pauses
         skip = self.control.boundary(self.cancelled, self._event, **fields)
+        if self.control.pauses != pauses:
+            row["paused"] = True
         if skip:
             row["samples"].append(dict(repeat=repeat, id=fields.get("case_id"), status="unverified",
                                        digest=case["digest"] if case else _digest([repeat]),
@@ -588,7 +626,9 @@ class Runner:
             self.client.on_text = self._preview(row, repeat)
         if suite not in tasks.SUITES and self._skip(row, repeat):
             return
-        if suite == "prefix":
+        if suite == "conversation":
+            row["samples"].append(_conversation(self.client, job, settings, repeat))
+        elif suite == "prefix":
             row["samples"].append(_prefix(self.client, job, settings, repeat))
         elif suite == "startup":
             self._startup(row, job, settings, repeat)
@@ -651,6 +691,8 @@ class Runner:
         width = job.concurrency if suite in ("mixed", "stress") else (
             (job.batch or 1) if suite in ("performance", "decode", "prefill") else 1)
         target = min(args.input_tokens if args.input_sizes else job.input_tokens, 128) if suite == "decode" else job.input_tokens
+        if suite == "conversation":
+            target = min(256, target)
         settings = dict(self.settings, context=job.context, input_tokens=target, concurrency=job.concurrency,
                         suite=suite, width=width, output_tokens=1 if suite == "prefill" else job.output_tokens or args.output_tokens)
         row["variant"].update(input_tokens=target, output_tokens=settings["output_tokens"])
@@ -663,11 +705,12 @@ class Runner:
             self._open(job)
         if self.client:
             row["identity"] = dict(self.client.identity, model=label(job.backend, job.model))
-        if suite == "prefix":
+        if suite in ("prefix", "conversation"):
+            pair = _prefix if suite == "prefix" else _conversation
             for i in range(args.warmup):
                 if self.cancelled.is_set():
                     return
-                _prefix(self.client, job, settings, -i-1)
+                pair(self.client, job, settings, -i-1)
         if suite in ("performance", "stress", "soak", "mixed", "prefill", "decode"):
             row["waves"] = []
             for i in range(args.warmup):
@@ -704,7 +747,7 @@ class Runner:
                 if suite == "soak" and tokens is not None:
                     totals = [s["completion_tokens"] for s in row.get("windows", [])]
                     tokens = sum(totals) if totals and None not in totals else None
-                if self.judges:
+                if self.judges or row.get("paused"):
                     tokens = None
                 row["telemetry"] = monitor.summary(completion_tokens=tokens)
                 if args.power_source != "auto" and row["telemetry"].get("power_source") != args.power_source:
@@ -805,6 +848,8 @@ class Runner:
             report.update(status="failed", reason=_reason(exc), release_unconfirmed=True)
         except ERRORS as exc:
             report.update(status="failed", reason=_reason(exc))
+        if self.power_baseline:
+            lab_evidence.pair_power(report, self.power_baseline)
         quality_controls(report)
         report["curves"] = curves(report)
         self.save(report)

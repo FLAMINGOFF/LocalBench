@@ -32,8 +32,22 @@ cleanup() {
 trap cleanup EXIT
 prepare_signing
 mkdir -p "$stage" "$mount" ../dist
+if [[ -n "${LB_SPARKLE_PUBLIC_KEY:-}" ]]; then
+    [[ "$sign_identity" != "-" ]] || { echo 'Sparkle releases require Developer ID signing'; exit 1; }
+    export LB_SPARKLE_ROOT="$work/sparkle"
+    bash Packaging/sparkle.sh "$LB_SPARKLE_ROOT"
+fi
 ./build-app.sh "$app" 15.0
-xcrun swiftc -O -target arm64-apple-macos15.0 -framework Accelerate -framework Metal -framework MetalPerformanceShaders Tools/CheckupHardware.swift -o "$resources/localbench-hardware"
+if [[ -n "${LB_SPARKLE_PUBLIC_KEY:-}" ]]; then
+    framework="$app/Contents/Frameworks/Sparkle.framework"
+    for service in "$framework/Versions/B/XPCServices/"*.xpc; do release_sign "$service"; done
+    release_sign "$framework/Versions/B/Autoupdate"
+    release_sign "$framework/Versions/B/Updater.app"
+    release_sign "$framework"
+fi
+bash Packaging/widget.sh "$app"
+release_sign_widget "$app/Contents/PlugIns/LocalBenchWidget.appex"
+xcrun swiftc -O -target arm64-apple-macos15.0 -framework Accelerate -framework CoreML -framework Metal -framework MetalPerformanceShaders Tools/CheckupHardware.swift -o "$resources/localbench-hardware"
 xcrun swiftc -parse-as-library -O -target arm64-apple-macos15.0 Packaging/media.swift -o "$app/Contents/MacOS/localbench-media"
 xcrun clang -arch arm64 -mmacosx-version-min=15.0 -Os -Wall -Werror Packaging/launcher.c \
     -o "$app/Contents/MacOS/localbench"

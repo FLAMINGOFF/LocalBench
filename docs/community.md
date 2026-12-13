@@ -16,9 +16,31 @@ localbench community export RUN_ID --row 0 --out entry.json --json
 cat entry.json
 ```
 
-3. For offline exchange, share only `entry.json` with the intended recipient. For public submission, open the returned `url` in your browser. **Opening the link transmits the entry to GitHub** and may put it in browser history. Check the prefilled title and body, then submit the issue yourself. GitHub publicly associates the issue with your account. LocalBench never submits or requests credentials.
+3. For offline exchange, share only `entry.json` with the intended recipient. For public submission, use the [browser preview](https://flamingoff-localbench.fizzy-sage-8314.chatgpt.site/#submit) or open the returned `url`. **Opening the draft transmits the entry to GitHub** and may put it in browser history. Check the title and body, then submit the issue yourself. GitHub publicly associates the issue with your account and any public profile information.
 
 The entry contains a restricted model label, backend, LocalBench version, chip family, rounded memory in GiB, workload settings including the seed, mean timings and rates, and public content hashes. Unrecognized model labels become `other`. API-only runs use `Unknown` and zero for unverified server hardware. The entry omits paths, private model labels, account names, device IDs, run IDs, endpoints, private keys, prompts and replies. Review the combination of fields for identifying details before sharing. The CLI wrapper includes your local destination path. Share the file itself.
+
+### Optional one-step submission
+
+Each result gets a pseudonym `Mac-` followed by the first ten characters of its ID. That label hides your account from the rendered table. Anyone can follow an issue link to the public author. A signing key and rare hardware configuration may link records.
+
+After inspecting the file, you may publish immediately with a dedicated GitHub token that can create issues on this repository. Supply it as `LOCALBENCH_SUBMISSION_TOKEN` through a private environment or secret manager. Never put it in an argument or the exported JSON. The acknowledgment authorizes one public post. The CLI ignores general GitHub credentials and the read-only sync token. If the response is lost, check GitHub before trying again.
+
+```sh
+localbench community submit entry.json --acknowledge-public-account --json
+```
+
+To avoid publishing from your own account, a trusted organization can run the optional review inbox. **No public relay is configured.** Replace the example host only after checking the operator and retention policy. A relay sees your IP address and public score data. No GitHub token, account or cookies are forwarded. The acknowledgment permits a reviewer to publish later using a designated account. A `queued` response is a receipt, `duplicate` means the same ID is already queued. Neither guarantees publication.
+
+```sh
+localbench community submit entry.json --relay https://review.example.org/v1/submissions --acknowledge-public-account --json
+```
+
+Operators can start a loopback inbox from a source installation. Use a separate non-publishing account and a private directory. Expose only HTTPS POST to `/v1/submissions` through a trusted reverse proxy with access control, request and rate limits, and minimal logging. Do not serve the queue directory. The default inbox accepts 500 files up to 4 KiB each. It rejects duplicate IDs, credentials, unexpected fields and invalid scores. It stores only validated JSON. Review files locally, publish selected entries separately with the direct command above, then remove handled files under your published retention policy. Provide a private contact for corrections and withdrawal by result ID.
+
+```sh
+python3 -m localbench.community_relay --root "$HOME/.localbench-inbox" --port 8788 --capacity 500
+```
 
 ### Browse or combine results
 
@@ -31,11 +53,13 @@ localbench community list --sync
 
 Listing and importing work offline. You can also import a JSON array of entries. The importer validates each entry, recomputes ranks, ignores supplied origin labels and counts rejected records. Invalid JSON or an oversized file stops the import. Keep each input and the offline import cache below 4 MiB. The public database is separate.
 
-The CLI contacts GitHub only with `--sync`. It reads issues from `api.github.com/repos/FLAMINGOFF/LocalBench/issues` in pages of 50, following changes in ascending update order through the last page. Requests are anonymous by default. You can set `LOCALBENCH_COMMUNITY_TOKEN` for read-only access if GitHub rate limits a shared IP. Credentials go only to this HTTPS host. The client rejects redirects, responses over 4 MiB and repeated pages. Each connection times out after six seconds.
+The list command contacts GitHub only with `--sync`. It reads issues from `api.github.com/repos/FLAMINGOFF/LocalBench/issues` in pages of 50, following changes in ascending update order through the last page. Requests are anonymous by default. You can set `LOCALBENCH_COMMUNITY_TOKEN` for read-only access if GitHub rate limits a shared IP. Credentials go only to this HTTPS host. The client rejects redirects, responses over 4 MiB and repeated pages. Each connection times out after six seconds.
 
 A first refresh indexes the repository. Later refreshes overlap the previous update cursor by one minute, include closures and replace edited records by issue number. A removed or transferred issue can disappear from GitHub’s change feed. The next refresh after 24 hours performs a full reconciliation. The public workflow also requests full scans on deletion and transfer. An interrupted fetch leaves the last complete index intact. No local score is uploaded.
 
 ### Independent review, appeal and withdrawal
+
+Only still-ranked entries with an authorized independent `reproduced` decision as their latest review receive the official review badge. A trusted submission key alone is insufficient. Exact result IDs collapse into one entry. When different IDs reuse the same per-round timing evidence in the same chip, RAM and cohort, the earliest eligible public issue keeps its position. Later copies receive `duplicate_evidence` and remain unranked.
 
 - **Review**. Open the result’s source issue. Reproduce the workload separately and open a new evidence issue with the score ID, settings, matching group, observed lengths and redacted measurements. Do not post prompts, raw reports or private keys. A reviewer can document a replication (`reproduced`) or a discrepancy (`disputed`). A dispute suspends public ranking.
 - **Appeal**. Link a new issue to the challenged decision and attach independent evidence. A maintainer records `appealed`. A different reviewer from the original dispute or prior upheld decisions must sign the outcome. `upheld` keeps the suspension and `reinstated` removes that administrative suspension. Automatic flags and missing evidence still prevent ranking. The public result page links each accepted decision to the evidence issue. Local CLI ranks do not consume the website’s editorial registry.
@@ -104,9 +128,23 @@ localbench community export RUN_ID --row 0 --out entry.json --json
 cat entry.json
 ```
 
-3. 离线交流时只分享 `entry.json`。如要公开提交，在浏览器打开返回的 `url`。**打开链接即会把成绩传给 GitHub**，浏览器也可能保留链接。核对预填的标题和正文，再自行提交 Issue。GitHub 会公开显示提交账号。LocalBench 不会代为发布，也不需要凭据。
+3. 离线交流时只分享 `entry.json`。公开提交时可以先在[网页本地预览](https://flamingoff-localbench.fizzy-sage-8314.chatgpt.site/#submit)，也可打开返回的 `url`。**打开草稿即会把成绩传给 GitHub**，浏览器也可能保留链接。核对预填的标题和正文，再自行提交 Issue。GitHub 会公开显示提交账号及个人主页的公开信息。
 
 文件包含受限的模型标签、后端、LocalBench 版本、芯片系列、取整后的 GiB 内存容量、含种子的测试设置、耗时和速度均值及公开字段的摘要。无法识别的模型标签显示为 `other`。仅通过 API 运行时，服务器硬件未核实，芯片显示 `Unknown`，内存记为零。文件不含路径、私有模型名、账号、设备标识、运行编号、服务地址、私钥、提示词或回答。分享前仍需确认字段组合是否可识别个人。命令行返回值含本机保存路径，请直接分享文件。
+
+### 可选的一步发布与代投
+
+榜单用 `Mac-` 加成绩 ID 前十位作为代号。任何人仍可通过议题链接查看公开的提交账号。同一签名密钥和少见的硬件配置也可能关联多次成绩。
+
+查看导出的文件后，可用仅能在本仓库创建议题的专用 GitHub 令牌直接发布。通过安全环境或凭据管理器设置 `LOCALBENCH_SUBMISSION_TOKEN`，勿写入命令参数或成绩文件。确认参数仅授权本次公开发帖。程序不会借用通用 GitHub 凭据或只读同步令牌。若请求中断，重试前请先查看 GitHub。
+
+```sh
+localbench community submit entry.json --acknowledge-public-account --json
+```
+
+如不希望使用自己的账号发布，可选择可信机构自建的复核收件箱。**项目未配置公共中转服务。** 先核实运营者和保留期限，再将英文示例中的 `--relay https://review.example.org/v1/submissions` 替换成真实地址。中转方可见 IP 和成绩，但不会收到 GitHub 账号、令牌或 Cookie。确认参数允许审核方后续用指定账号发帖。`queued` 代表进入队列，`duplicate` 代表同一 ID 已在队列。两者都不保证发布。
+
+运营者可按英文示例运行 `python3 -m localbench.community_relay`。使用无发帖权限的独立账号和私有目录。通过可信 HTTPS 反向代理仅开放 `POST /v1/submissions`，配置访问控制、限流、请求大小限制并尽量少记录日志。禁止公开队列文件夹。默认容量为 500 份，每份不超过 4 KiB。服务拒绝重复 ID、凭据、多余字段和无效成绩，只保存通过校验的 JSON。人工复核后单独发布，按公示期限清理已处理文件，并提供按成绩 ID 私下更正和撤回的联系方式。
 
 ### 查看或合并成绩
 
@@ -119,11 +157,13 @@ localbench community list --sync
 
 查看和导入都能离线使用。也可导入成绩组成的 JSON 数组。导入时逐条校验，重新计算排名，忽略外部指定的来源，并统计拒收条数。JSON 格式损坏或文件过大会中止导入。输入文件和离线导入缓存分别限制为 4 MiB。公开索引独立存储。
 
-命令行只有在指定 `--sync` 时才访问 GitHub，通过 `api.github.com/repos/FLAMINGOFF/LocalBench/issues` 按更新时间升序读取，每页 50 项，持续读取到最后一页。默认匿名访问。遇到共享 IP 限流时，可为命令设置只读的 `LOCALBENCH_COMMUNITY_TOKEN`。凭据只发给固定 HTTPS 主机。拒绝重定向、重复页面及超过 4 MiB 的单页响应。单次连接超时为六秒。
+查看命令只有在指定 `--sync` 时才访问 GitHub，通过 `api.github.com/repos/FLAMINGOFF/LocalBench/issues` 按更新时间升序读取，每页 50 项，持续读取到最后一页。默认匿名访问。遇到共享 IP 限流时，可为命令设置只读的 `LOCALBENCH_COMMUNITY_TOKEN`。凭据只发给固定 HTTPS 主机。拒绝重定向、重复页面及超过 4 MiB 的单页响应。单次连接超时为六秒。
 
 首次同步建立完整索引。后续同步从上次更新时间前一分钟开始，纳入关闭记录，按议题编号替换编辑后的成绩。删除或转移的议题可能不再出现在变更流中，距上次完整扫描超过 24 小时后的首次同步会全量核对。公共工作流还会在删除和转移事件后全量核对。请求中断时保留上次完整索引。同步不会上传本地成绩。
 
 ### 独立复核、申诉与撤回
+
+只有仍可排名且最后一项决定为授权独立复核人签署的 `reproduced`，才会显示官方复测标记。仅有可信提交者签名不足以获得标记。同一成绩 ID 合并为一条。相同芯片、内存及比较组复用逐轮时间证据时，最早的合格议题保留排名，其他不同 ID 的副本标为 `duplicate_evidence` 并暂停排名。
 
 - **复核**。从成绩详情查看原议题，独立复测后另开证据议题，附上成绩 ID、参数、比较组、实测长度和脱敏数据。请勿发布提示词、完整报告或私钥。复核人可记录复测一致（`reproduced`）或争议（`disputed`）。进入争议后暂停公开排名。
 - **申诉**。另开议题，引用有异议的决定并附独立证据。维护者记录 `appealed`。裁决必须由未签署原争议或维持决定的其他人签名。`upheld` 维持暂停，`reinstated` 解除人工暂停。自动异常标记和缺失证据仍会阻止排名。成绩页提供各项决定的证据链接。命令行的本地排名不读取网站复核登记表。

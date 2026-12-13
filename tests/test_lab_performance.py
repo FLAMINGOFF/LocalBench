@@ -96,7 +96,8 @@ class Performance(unittest.TestCase):
         row = dict(status="complete", identity=dict(experts=8, experts_per_token=2),
                    samples=[dict(repeat=1, status="ok", calls=[dict(ttft_s=i)]) for i in range(1, 101)])
         lab_metrics.summarize(row)
-        self.assertEqual(row["ttft_s"], dict(n=100, p50=50.5, p90=90, p95=95, p99=99))
+        self.assertEqual(row["ttft_s"], dict(n=100, p50=50.5, p90=90, p95=95, p99=99, p999=None,
+                                            p99_supported=True, p999_supported=False))
         self.assertEqual(row["metrics"]["active_expert_fraction"]["mean"], .25)
 
     def test_phase_measurements_and_memory_trend(self):

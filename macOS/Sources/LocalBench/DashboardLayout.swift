@@ -2,10 +2,12 @@ import BenchCore
 import SwiftUI
 
 enum HomeTile: String, CaseIterable, Identifiable {
-    case device, guide, routes, library, recommendations, discovery, trends
+    case device, meters, routes, guide, activity, library, recommendations, discovery, trends
     var id: String { rawValue }
     var title: String {
         switch self {
+        case .meters: return quickText("实时负载", "Live utilization", "リアルタイム負荷", "실시간 부하")
+        case .activity: return quickText("近期变化", "Recent activity", "最近の変化", "최근 활동")
         case .device: return tr("设备资源", "Device resources")
         case .guide: return tr("从这里开始", "Start here")
         case .routes: return tr("快速入口", "Quick actions")

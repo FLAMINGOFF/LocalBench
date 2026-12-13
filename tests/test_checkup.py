@@ -265,6 +265,33 @@ class Checkup(unittest.TestCase):
             with self.assertRaisesRegex(ValueError, "mismatch"):
                 verify_mac.verify(self.args)
 
+    def test_explore_each_model_context_independently(self):
+        self.args.explore = True
+        other = dict(MODEL, digest="b" * 64, model="/secret/second.gguf", weights=400)
+        self.inventory.return_value = MODEL, [MODEL, other], 0
+        data = self.run_check()
+        self.assertEqual(Client.opened, [(8192, 0), (16384, 8192), (32768, 16384)] * 2)
+        self.assertEqual(data["largest_verified_model"]["model"], "second.gguf")
+        self.assertEqual(data["models"][1]["verified_context"], 32768)
+        self.assertEqual(data["models"][1]["context_stop"], "ceiling")
+        self.assertEqual(data["exploration"]["verified"], 2)
+        self.assertTrue(all(x["released"] for x in data["models"][1]["contexts"]))
+        self.assertNotIn("secret", json.dumps(data))
+        self.assertEqual(module._ladder(131072, 128000), [16384, 32768, 65536, 128000])
+
+    def test_unsupported_ane_is_unscored(self):
+        from localbench import checkup_hardware as hw
+        host = dict(HOST, available=14 << 30)
+        window = [{"elapsed_ns": 10**9, "operations": 1000}]
+        with (patch.object(hw, "_tool", return_value="/tool"), patch.object(hw, "_copy", return_value=window),
+              patch.object(hw, "_native", return_value=window), patch.object(hw.capacity, "Monitor")):
+            plain = hw.run(host, "quick", lambda: None, lambda *a, **kw: None)
+            extra = hw.run(host, "quick", lambda: None, lambda *a, **kw: None, ane=True)
+        self.assertEqual(plain["scores"], extra["scores"])
+        self.assertEqual(extra["coreml"]["rows_per_s"], 1000)
+        self.assertFalse(extra["coreml"]["dispatch_verified"])
+        self.assertNotIn("ane", extra["windows"])
+
     def test_live_target_requires_actual_host(self):
         with patch("platform.system", return_value="Linux"):
             with self.assertRaises(RuntimeError):

@@ -218,7 +218,8 @@ def _events(response):
 
 
 def _chat_result(response, start, on_text=None):
-    text, calls = [], {}
+    from .lab_evidence import stream_gaps
+    text, calls, arrivals = [], {}, []
     first = last = finish = usage = speed = prompt_speed = truncated = None
     drafted = accepted = None
     reasoning = False
@@ -258,12 +259,13 @@ def _chat_result(response, start, on_text=None):
             boundary = time.monotonic()
         if isinstance(content, str) and content:
             text.append(content)
-            if on_text:
-                on_text(content)
             if streamed and content.strip():
                 last = time.monotonic() - start
+                arrivals.append(last)
                 if first is None:
                     first = last
+            if on_text:
+                on_text(content)
         for pos, item in enumerate(delta.get("tool_calls") or []):
             idx = item.get("index", pos)
             if type(idx) is not int or not 0 <= idx < 1024:
@@ -299,6 +301,7 @@ def _chat_result(response, start, on_text=None):
         speed = (tokens - 1) / (last - first)
         source = "estimated"
     return {
+        **(stream_gaps(arrivals) if first is not None else {}),
         "_start": start,
         "_boundary": boundary,
         "_end": start + total,
