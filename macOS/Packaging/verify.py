@@ -51,17 +51,25 @@ def verify():
     subprocess.run([server, "--version"], check=True, timeout=30)
     env = dict(os.environ, LOCALBENCH_HOME=str(Path.home() / "lab-check"))
     request = [cli, "lab", "--backend", "demo", "--model", "demo:a", "--quant-sweep", "--json"]
-    for suite in ("performance", "stress", "math", "logic", "code", "long", "vision", "tools", "agent", "custom"):
+    for suite in ("performance", "stress", "math", "logic", "code", "long", "vision", "tools", "agent", "custom",
+                  "startup", "soak", "embedding", "reranker", "hallucination", "instruction", "structured", "memory"):
         request += ["--suite", suite]
     request += ["--dataset", str(Path(__file__).resolve().parents[2] / "examples/sample.jsonl")]
     output = subprocess.check_output(request, env=env, timeout=90)
     end = json.loads(output.splitlines()[-1])
-    assert end["status"] == "complete" and end["completed"] == end["total"] == 60
+    assert end["status"] == "complete" and end["completed"] == end["total"] == 108
     report = json.loads(subprocess.check_output(
-        [cli, "lab-show", end["run"], "--json", "--out", Path.home() / "lab-exports"], env=env, timeout=30))
-    assert report["synthetic"] and len(report["rows"]) == 20
+        [cli, "lab-show", end["run"], "--json", "--language", "en", "--out", Path.home() / "lab-exports"], env=env, timeout=30))
+    assert report["synthetic"] and len(report["rows"]) == 36
     assert Path(report["html"]).is_file() and Path(report["json"]).is_file()
-    print("Bundled llama-server and 20 Lab rows verified")
+    assert '<html lang="en">' in Path(report["html"]).read_text()
+    assert Path(report["csv"]).read_text(encoding="utf-8-sig").startswith("run,created,")
+    sensors = json.loads(subprocess.check_output([cli, "telemetry", "--json"], env=env, timeout=30))
+    assert 0 <= sensors["cpu_pct"] <= 100 and sensors["memory_total_bytes"] > 0
+    history = json.loads(subprocess.check_output(
+        [cli, "insights", "--language", "en", "--json"], env=env, timeout=30))
+    assert "M5" in history["families"] and not history["records"]
+    print("Verified 36 Lab rows, telemetry, insights, CSV and English HTML in relocated app")
 
     # A fresh app launches doctor and then asks the CLI for its SQLite history.
     # CI runs as a disposable user. Don't open a window on a developer's Mac.

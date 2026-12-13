@@ -74,6 +74,13 @@ final class CommunityTests: XCTestCase {
         XCTAssertEqual(report.communityExport(row: 2, to: json),
                        ["community", "export", "sample", "--row", "2", "--out", json.path])
         XCTAssertNil(report.communityExport(row: 0, to: json))
+        data["settings"] = ["repeat": 4]
+        XCTAssertTrue(try read(LabReport.self, data).communityRows.isEmpty)
+        data["settings"] = ["repeat": 3, "kv_types": "q8_0"]
+        XCTAssertTrue(try read(LabReport.self, data).communityRows.isEmpty)
+        data["settings"] = ["repeat": 3, "speculative": true]
+        XCTAssertTrue(try read(LabReport.self, data).communityRows.isEmpty)
+        data.removeValue(forKey: "settings")
         data["synthetic"] = true
         XCTAssertTrue(try read(LabReport.self, data).communityRows.isEmpty)
         data["synthetic"] = false
@@ -83,14 +90,28 @@ final class CommunityTests: XCTestCase {
 
     func testOnlyReviewMatchingPublicIssueDraft() throws {
         func draft(_ payload: [String: Any], host: String = "github.com",
-                   suffix: String = "") throws -> CommunityExport.Draft? {
+                   suffix: String = "", expected: [String: Any]? = nil) throws -> CommunityExport.Draft? {
             let data = try JSONSerialization.data(withJSONObject: payload, options: [.sortedKeys])
-            let body = "<!-- localbench-v1 -->\n```json\n" + String(decoding: data, as: UTF8.self) + "\n```"
+            let v = payload["v"] as? Int ?? 1
+            let body = "<!-- localbench-v\(v) -->\n```json\n" + String(decoding: data, as: UTF8.self) + "\n```"
             let escaped = try XCTUnwrap(body.addingPercentEncoding(withAllowedCharacters: .alphanumerics))
-            let query = "title=%5BLocalBench+benchmark+v1%5D+0123456789ab&body=" + escaped
+            let query = "title=%5BLocalBench+benchmark+v\(v)%5D+0123456789ab&body=" + escaped
             let url = "https://\(host)/FLAMINGOFF/LocalBench/issues/new?" + query + suffix
-            return try read(CommunityExport.self, ["entry": entry, "path": json.path, "url": url]).draft
+            return try read(CommunityExport.self, ["entry": expected ?? entry, "path": json.path, "url": url]).draft
         }
+        var modern = entry
+        modern["v"] = 2
+        modern["sample_count"] = 3
+        modern["actual_input_tokens"] = 511.5
+        modern["actual_output_tokens"] = 124.0
+        modern["generation_source"] = "native"
+        modern["quantization"] = "Q4"
+        modern["workload_digest"] = "workload"
+        modern["length_digest"] = "lengths"
+        XCTAssertNotNil(try draft(modern, expected: modern))
+        var extraV2 = modern
+        extraV2["private_path"] = "/Users/example"
+        XCTAssertNil(try draft(extraV2, expected: modern))
         let valid = try XCTUnwrap(draft(entry))
         XCTAssertTrue(valid.body.contains("small+4"))
         XCTAssertTrue(valid.destination.absoluteString.contains("small%2B4"))

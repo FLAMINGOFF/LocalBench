@@ -163,6 +163,19 @@ class Endpoints(unittest.TestCase):
             self.assertEqual(result["generation_source"], "server")
             self.assertLessEqual(result["ttft_s"], result["total_s"])
 
+    def test_automatic_discovery_and_peer_never_read_the_api_key(self):
+        with patch.dict(os.environ, LOCALBENCH_API_KEY="invalid for manual use"):
+            self.assertIn("local", endpoints.list_models("lmstudio", self.url, anonymous=True))
+            with endpoints.Client("openai", "m", url=self.url, anonymous=True) as client:
+                client.chat(MESSAGES)
+            self.assertEqual([r[1] for r in self.server.requests], [None, None])
+
+    def test_experiment_settings_are_never_forwarded_to_shared_servers(self):
+        for options in ({"kv_type": "f16"}, {"draft": "/tmp/example.gguf"}):
+            with self.assertRaises(ValueError):
+                endpoints.Client("llama.cpp", "model", url=self.url, **options)
+        self.assertFalse(self.server.requests)
+
     def test_estimation_requires_visible_reasoning_free_boundaries(self):
         with endpoints.Client("openai", "estimate", url=self.url) as client:
             result = client.chat(MESSAGES)
@@ -246,6 +259,19 @@ assert "--offline" in sys.argv and "--no-webui" in sys.argv and "--jinja" in sys
 assert arg("--host") == "127.0.0.1" and arg("--ctx-size") == "16384" and arg("--parallel") == "2"
 assert "HTTP_PROXY" not in os.environ and "LOCALBENCH_API_KEY" not in os.environ
 Path(arg("-m")).with_suffix(".pid").write_text(str(os.getpid()))
+if "--cache-type-k" in sys.argv:
+    assert arg("--cache-type-k") == arg("--cache-type-v") == "q8_0"
+    assert arg("--flash-attn") == "on" and arg("--verbosity") == "4"
+    print("llama_context: flash_attn = enabled", file=sys.stderr)
+    print("llama_kv_cache: size = 1.2 MiB (4 cells), K (q8_0): 0.6 MiB, V (q8_0): 0.6 MiB", file=sys.stderr)
+if "--spec-type" in sys.argv:
+    assert arg("--spec-type") == "draft-simple" and Path(arg("--spec-draft-model")).is_file()
+    print("common_speculative_init_result: loading draft model", file=sys.stderr)
+    print("llama_kv_cache: size = 2.4 MiB (4 cells), K (f16): 1.2 MiB, V (f16): 1.2 MiB", file=sys.stderr)
+    print("adding speculative implementation 'draft-simple'", file=sys.stderr)
+    print("speculative decoding context initialized", file=sys.stderr)
+print("sensitive diagnostic", file=sys.stderr)
+print("listening on http://127.0.0.1", file=sys.stderr)
 
 class API(BaseHTTPRequestHandler):
     def do_GET(self):
@@ -265,6 +291,8 @@ class API(BaseHTTPRequestHandler):
             self.wfile.write(b'{"prompt":"rendered"}')
         elif self.path == "/tokenize":
             self.wfile.write(b'{"tokens":[1,2,3]}')
+        elif "--spec-type" in sys.argv:
+            self.wfile.write(b'{"choices":[{"message":{"content":"ok"}}],"timings":{"draft_n":8,"draft_n_accepted":5}}')
         else:
             self.wfile.write(b'{"choices":[{"message":{"content":"ok"}}],"usage":{"prompt_tokens":3}}')
 TCPServer(("127.0.0.1", int(arg("--port"))), API).serve_forever()
@@ -285,12 +313,20 @@ class ManagedGGUF(unittest.TestCase):
 
         self.blob = (
             b"GGUF"
-            + struct.pack("<IQQ", 3, 1, 2)
+            + struct.pack("<IQQ", 3, 1, 6)
             + field("general.architecture")
             + struct.pack("<I", 8)
             + field("llama")
             + field("general.file_type")
             + struct.pack("<II", 4, 15)
+            + field("llama.context_length")
+            + struct.pack("<II", 4, 8192)
+            + field("llama.block_count")
+            + struct.pack("<II", 4, 3)
+            + field("llama.embedding_length")
+            + struct.pack("<II", 4, 128)
+            + field("llama.attention.head_count")
+            + struct.pack("<II", 4, 4)
             + b"weights"
         )
         self.model.write_bytes(self.blob)
@@ -331,3 +367,53 @@ class ManagedGGUF(unittest.TestCase):
             self.assertEqual(reply["context"], 8192)
             self.assertNotIn("secret", str(client.identity))
         self.assertFalse(psutil.pid_exists(pid))
+
+    def test_variant_activation_and_draft_accounting(self):
+        draft = self.model.with_name("draft.gguf")
+        draft.write_bytes(self.blob + b"more weights")
+        base = {
+            "physical": 16 << 30,
+            "available": 10 << 30,
+            "swap": 0,
+            "pressure": "normal",
+            "stable": True,
+        }
+        with (
+            patch("localbench.capacity.baseline", return_value=base),
+            patch("localbench.capacity.Monitor"),
+            endpoints.Client(
+                "gguf", str(self.model), concurrency=2, timeout=3, kv_type="q8_0", draft=str(draft)
+            ) as client,
+        ):
+            identity = client.identity
+            self.assertEqual(identity["kv_type"], identity["kv_active"])
+            self.assertEqual(identity["kv_active"], "q8_0")
+            self.assertTrue(identity["flash_attention"])
+            self.assertTrue(identity["draft_active"])
+            self.assertEqual(identity["draft"], "draft.gguf")
+            self.assertEqual(identity["draft_digest"], hashlib.sha256(draft.read_bytes()).hexdigest())
+            self.assertNotIn("sensitive", json.dumps(identity))
+            self.assertNotIn(str(self.model.parent), json.dumps(identity))
+            values = 2 * 8192 * 3 * 128 * 2
+            self.assertEqual(identity["kv_estimate_bytes"], values // 32 * 34)
+            self.assertEqual(identity["draft_kv_estimate_bytes"], values * 2)
+            self.assertEqual(identity["preflight"]["kv_bytes"], 2 * values * 2)
+            self.assertFalse(identity["preflight"]["kv_verified"])
+            self.assertEqual(identity["preflight"]["weights"], len(self.blob) + draft.stat().st_size)
+            result = client.chat(MESSAGES)
+            self.assertEqual(result["draft_tokens"], 8)
+            self.assertEqual(result["accepted_tokens"], 5)
+            self.assertEqual(result["draft_acceptance"], 5 / 8)
+
+    def test_unsafe_variant_rejected_before_launch(self):
+        for options in ({"draft": "relative.gguf"}, {"kv_type": "invalid"}):
+            with self.assertRaises(ValueError):
+                endpoints.Client("gguf", str(self.model), **options)
+        base = {"physical": 16 << 30, "available": 1 << 30, "swap": 0, "pressure": "normal", "stable": True}
+        with (
+            patch("localbench.capacity.baseline", return_value=base),
+            self.assertRaises(RuntimeError),
+            endpoints.Client("gguf", str(self.model), draft=str(self.model)),
+        ):
+            self.fail("unsafe model started")
+        self.assertFalse(self.model.with_suffix(".pid").exists())

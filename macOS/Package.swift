@@ -9,6 +9,7 @@ let package = Package(
     targets: [
         .target(name: "BenchCore"),
         .executableTarget(name: "LocalBench", dependencies: ["BenchCore"]),
-        .testTarget(name: "BenchCoreTests", dependencies: ["BenchCore"])
+        .testTarget(name: "BenchCoreTests", dependencies: ["BenchCore"]),
+        .testTarget(name: "LocalBenchTests", dependencies: ["LocalBench", "BenchCore"])
     ]
 )

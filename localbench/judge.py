@@ -6,16 +6,18 @@ syntax restrictions enforce the task contract, not container isolation.
 
 from __future__ import annotations
 
+import ast
 import hashlib
 import json
+import math
 import os
-from pathlib import Path
 import re
 import secrets
 import selectors
 import subprocess
 import tempfile
 import time
+from pathlib import Path
 
 from .suites import equal_result, python_cases
 
@@ -56,6 +58,7 @@ def evaluate():
     if not limits_applied():
         return {"infrastructure": "limits_unavailable"}
     name, params, cases, source = json.load(sys.stdin)
+    imported = params is None
     source = source.strip()
     if source.startswith("```"):
         block = re.fullmatch(r"```(?:python)?[ \t]*\r?\n(.*?)\r?\n```", source, re.S | re.I)
@@ -73,7 +76,8 @@ def evaluate():
     fn = tree.body[0]
     args = fn.args
     if (fn.name != name or fn.decorator_list or args.defaults or args.posonlyargs or
-        args.vararg or args.kwarg or args.kwonlyargs or [x.arg for x in args.args] != params):
+        args.vararg or args.kwarg or args.kwonlyargs or
+        (not imported and [x.arg for x in args.args] != params)):
         return {"error": "signature"}
     for node in ast.walk(tree):
         if node is not fn and isinstance(node, (
@@ -84,26 +88,45 @@ def evaluate():
         if ((isinstance(node, ast.Name) and node.id.startswith("__")) or
             (isinstance(node, ast.Attribute) and node.attr.startswith("_"))):
             return {"error": "not_pure"}
-    names = ("abs all any bool chr dict enumerate filter float int isinstance len list map max min "
+    names = ("abs all any bin bool chr dict divmod enumerate filter float hex int isinstance len list map max min "
              "ord range reversed round set slice sorted str sum tuple zip Exception ValueError IndexError")
     allowed = {k: getattr(builtins, k) for k in names.split()}
     ns = {"__builtins__": allowed}
     exec(compile(tree, "<candidate>", "exec"), ns)
 
     def valid(value):
+        if imported and type(value) is tuple:
+            return all(valid(v) for v in value)
         if type(value) is list:
             return all(valid(v) for v in value)
         if type(value) is dict:
             return all(type(k) is str and valid(v) for k,v in value.items())
-        return type(value) in (bool, int, str)
+        return type(value) in (bool, int, str) or imported and type(value) in (float, type(None))
+
+    def unpack(value):
+        if not isinstance(value, list):
+            return value
+        tag, body = value
+        if tag == "dict":
+            return {k:unpack(v) for k,v in body.items()}
+        return (list if tag == "list" else tuple)(unpack(v) for v in body)
+
+    def pack(value):
+        if type(value) is dict:
+            return ["dict", {k:pack(v) for k,v in value.items()}]
+        if type(value) in (tuple, list):
+            return [type(value).__name__, [pack(v) for v in value]]
+        return value
 
     results = []
     for i, inputs in enumerate(cases, 1):
+        if imported:
+            inputs = [unpack(v) for v in inputs]
         before = json.dumps(inputs)
         value = ns[name](*inputs)
         if not valid(value) or before != json.dumps(inputs):
             return {"error": "type_or_mutation", "case": i}
-        results.append(value)
+        results.append(pack(value) if imported else value)
     return {"results": results}
 
 try:
@@ -350,6 +373,10 @@ def grade(case_id: str, source: str, image: str, register) -> dict:
     signature, cases = python_cases(case_id)
     name, params = signature[:-1].split("(")
     payload = json.dumps([name, params.split(", "), [args for args, _ in cases], source]).encode()
+    return _grade(payload, cases, image, register)
+
+
+def _grade(payload, cases, image, register):
     resource = None
     released = True
     try:
@@ -375,3 +402,80 @@ def grade(case_id: str, source: str, image: str, register) -> dict:
     if not released:
         result = {"status": "incomplete", "reason": "release_unconfirmed"}
     return {**result, "released": released}
+
+
+def _literal(node, depth=0):
+    """Translate a tiny data grammar. Never evaluate dataset statements or expressions."""
+    if depth > 16:
+        raise ValueError
+    if isinstance(node, ast.Constant):
+        value = node.value
+        if type(value) in (bool, int, str, type(None)) or (type(value) is float and math.isfinite(value)):
+            return value
+    if isinstance(node, ast.UnaryOp) and isinstance(node.op, (ast.USub, ast.UAdd)):
+        value = _literal(node.operand, depth+1)
+        if type(value) in (int,float):
+            return -value if isinstance(node.op, ast.USub) else value
+    if isinstance(node, (ast.List, ast.Tuple)):
+        return ["list" if isinstance(node,ast.List) else "tuple", [_literal(v, depth+1) for v in node.elts]]
+    if isinstance(node, ast.Dict):
+        values = {}
+        for k,v in zip(node.keys, node.values):
+            key = _literal(k, depth+1)
+            if type(key) is not str or key in values:
+                raise ValueError
+            values[key] = _literal(v, depth+1)
+        return ["dict",values]
+    raise ValueError
+
+
+def _assertions(checks, name, human):
+    if not isinstance(checks, str) or not 1 <= len(checks) <= 65536 or not name.isidentifier():
+        raise ValueError
+    tree = ast.parse(checks)
+    nodes = tree.body
+    if human:
+        # Standard HumanEval records may include a literal METADATA dictionary.
+        if nodes and isinstance(nodes[0], ast.Assign) and len(nodes[0].targets) == 1:
+            target = nodes[0].targets[0]
+            if not isinstance(target, ast.Name) or target.id != "METADATA":
+                raise ValueError
+            _literal(nodes[0].value)
+            nodes = nodes[1:]
+        if (len(nodes) != 1 or not isinstance(nodes[0], ast.FunctionDef) or nodes[0].name != "check"
+                or len(nodes[0].args.args) != 1 or nodes[0].decorator_list):
+            raise ValueError
+        name = nodes[0].args.args[0].arg
+        nodes = nodes[0].body
+    if not 1 <= len(nodes) <= 256:
+        raise ValueError
+    cases = []
+    for node in nodes:
+        if not isinstance(node, ast.Assert):
+            raise ValueError
+        test = node.test
+        expected = True
+        if isinstance(test, ast.Compare) and len(test.ops) == 1 and isinstance(test.ops[0], ast.Eq):
+            expected = _literal(test.comparators[0])
+            test = test.left
+        elif isinstance(test, ast.UnaryOp) and isinstance(test.op, ast.Not):
+            expected, test = False, test.operand
+        if (not isinstance(test, ast.Call) or not isinstance(test.func, ast.Name)
+                or test.func.id != name or test.keywords):
+            raise ValueError
+        cases.append(([_literal(v) for v in test.args], expected))
+    return cases
+
+
+def grade_assertions(name, checks, human, source, image, register):
+    """Only literal inputs enter a container. The assertion answers remain here."""
+    try:
+        cases = _assertions(checks, name, human)
+    except (ValueError, TypeError, SyntaxError, RecursionError, OverflowError):
+        return dict(status="incomplete", reason="unsupported_test_logic", released=True)
+    if not image or register is None:
+        return dict(status="incomplete",reason="judge_unavailable",released=True)
+    payload = json.dumps([name, None, [args for args, _ in cases], source]).encode()
+    result = _grade(payload, cases, image, register)
+    result["tests"] = len(cases)
+    return result

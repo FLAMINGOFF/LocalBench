@@ -33,6 +33,7 @@ DEFAULT_URLS = {
         ("ollama-api", 11434),
     )
 }
+KV_TYPES = ("f16", "q8_0", "q4_0")
 _MAX_BYTES = 16 * 1024 * 1024
 _SPLIT = re.compile(r"(.+)-(\d{5})-of-(\d{5})\.gguf$", re.IGNORECASE)
 # general.file_type is the model-level enum from llama.h, not a tensor type.
@@ -154,6 +155,29 @@ def _nonnegative(value):
         return value
 
 
+def _finite(value):
+    return type(value) in (int, float) and -sys.float_info.max <= value <= sys.float_info.max
+
+
+def _check_texts(texts):
+    if not (isinstance(texts, list) and texts and all(isinstance(t, str) and t.strip() for t in texts)):
+        raise ValueError("Expected a batch of nonempty texts")
+
+
+def _ordered(rows, size, *, positional=False):
+    if not isinstance(rows, list) or len(rows) != size or not all(isinstance(r, dict) for r in rows):
+        raise RuntimeError("Incomplete retrieval batch")
+    if positional and all("index" not in row for row in rows):
+        return rows
+    ordered = [None] * size
+    for row in rows:
+        index = _nonnegative(row.get("index"))
+        if index is None or index >= size or ordered[index] is not None:
+            raise RuntimeError("Invalid retrieval batch indices")
+        ordered[index] = row
+    return ordered
+
+
 def _events(response):
     """Yield complete SSE messages, or a single JSON response from a non-streaming server."""
     remaining = _MAX_BYTES
@@ -188,6 +212,7 @@ def _events(response):
 def _chat_result(response, start):
     text, calls = [], {}
     first = last = finish = usage = speed = prompt_speed = truncated = None
+    drafted = accepted = None
     reasoning = False
     streamed = completed = received = False
     for streamed, event in _events(response):
@@ -200,6 +225,11 @@ def _chat_result(response, start):
         if type(event.get("truncated")) is bool:
             truncated = event["truncated"]
         timing = event.get("timings") or {}
+        if "draft_n" in timing:
+            drafted = _nonnegative(timing["draft_n"])
+            accepted = _nonnegative(timing.get("draft_n_accepted"))
+            if drafted is None or (accepted is not None and accepted > drafted):
+                drafted = accepted = None
         rate = timing.get("predicted_per_second")
         if type(rate) in (int, float) and rate > 0 and math.isfinite(rate):
             speed = rate
@@ -267,6 +297,9 @@ def _chat_result(response, start):
         "truncated": truncated,
         "reasoning_tokens": _nonnegative(details.get("reasoning_tokens")),
         "cache_hits": _nonnegative(prompt_info.get("cached_tokens")),
+        "draft_tokens": drafted,
+        "accepted_tokens": accepted,
+        "draft_acceptance": accepted / drafted if drafted and accepted is not None else None,
         "ttft_s": first,
         "total_s": total,
         "generation_tps": speed,
@@ -278,7 +311,19 @@ def _chat_result(response, start):
 class Client:
     """Use one client per benchmark. Each request owns its own TCP connection."""
 
-    def __init__(self, backend, model, *, url=None, context=8192, concurrency=1, timeout=120):
+    def __init__(
+        self,
+        backend,
+        model,
+        *,
+        url=None,
+        context=8192,
+        concurrency=1,
+        timeout=120,
+        kv_type=None,
+        draft=None,
+        anonymous=False,
+    ):
         if type(context) is not int or not 1 <= context <= 2**24:
             raise ValueError("Invalid context")
         if type(concurrency) is not int or not 1 <= concurrency <= 256:
@@ -292,6 +337,7 @@ class Client:
         self.backend, self.model = backend, model
         self.context, self.concurrency, self.timeout = context, concurrency, timeout
         self._proc = self._monitor = self._home = None
+        self._diagnostics = None
         self._cancelled = threading.Event()
         self._warning = threading.Event()
         self._lock = threading.Lock()
@@ -299,6 +345,12 @@ class Client:
         self._counts = {}
         self._actual_context = None
         managed = backend == "gguf"
+        if not managed and (kv_type is not None or draft is not None):
+            raise ValueError("KV precision and draft models require managed GGUF")
+        if kv_type is not None and kv_type not in KV_TYPES:
+            raise ValueError("Unsupported GGUF KV cache type")
+        self._kv_type = kv_type
+        self._draft = _shards(Path(draft)) if draft is not None else []
         if managed:
             if url is not None:
                 raise ValueError("Managed GGUF does not accept an endpoint URL")
@@ -307,7 +359,7 @@ class Client:
             self._alias = "localbench-" + secrets.token_hex(12)
         else:
             self._address = _address(backend, url)
-            self._key = os.getenv("LOCALBENCH_API_KEY", "")
+            self._key = "" if anonymous else os.getenv("LOCALBENCH_API_KEY", "")
             if self._key and not re.fullmatch(r"[!-~]{1,8192}", self._key):
                 raise ValueError("Invalid LOCALBENCH_API_KEY")
             self._alias = model
@@ -357,6 +409,8 @@ class Client:
                 status = self._proc.wait(timeout=8)
             except subprocess.TimeoutExpired:
                 raise RuntimeError("Could not verify llama-server shutdown") from None
+            if self._diagnostics:
+                self._diagnostics.join(timeout=1)
             self._proc = None
         if self._home:
             self._home.cleanup()
@@ -449,6 +503,56 @@ class Client:
             ids = [name for name in ids if not re.search(r"(^|[-:/])cloud($|[-:/])", name, re.IGNORECASE)]
         return sorted(set(ids))
 
+    def _batch(self, path, payload, *, fallback=None):
+        if self.backend == "gguf":
+            raise ValueError("Use a local embedding or reranking API for retrieval")
+        started = time.monotonic()
+        deadline = started + self.timeout
+        body = dict(payload, model=self._alias)
+        try:
+            response = self._json(self._address[3] + path, body, deadline=deadline)
+        except _HTTPError as error:
+            if error.status not in (404, 405) or not fallback:
+                raise
+            response = self._json(fallback, body, deadline=deadline)
+        elapsed = time.monotonic() - started
+        usage = response.get("usage")
+        tokens = _nonnegative(usage.get("prompt_tokens")) if isinstance(usage, dict) else None
+        return response, {"total_s": elapsed, "prompt_tokens": tokens}
+
+    def embeddings(self, inputs):
+        """Return one vector per text, in original input order."""
+        _check_texts(inputs)
+        data, call = self._batch("/embeddings", {"input": inputs})
+        rows = _ordered(data.get("data"), len(inputs), positional=True)
+        vectors = [row.get("embedding") for row in rows]
+        for vector in vectors:
+            if (
+                not isinstance(vector, list)
+                or not 1 <= len(vector) <= 65536
+                or len(vector) != len(vectors[0])
+                or not all(_finite(x) for x in vector)
+            ):
+                raise RuntimeError("Invalid embedding vector")
+        return dict(call, vectors=vectors)
+
+    def rerank(self, query, documents):
+        """Score every document. A sorted subset cannot establish complete ranks."""
+        _check_texts([query])
+        _check_texts(documents)
+        base = self._address[3]
+        fallback = base.removesuffix("/v1") + "/rerank" if base.endswith("/v1") else None
+        data, call = self._batch(
+            "/rerank",
+            {"query": query, "documents": documents, "top_n": len(documents)},
+            fallback=fallback,
+        )
+        rows = _ordered(data.get("results", data.get("data")), len(documents))
+        scores = [row.get("relevance_score", row.get("score")) for row in rows]
+        if not all(_finite(score) for score in scores):
+            raise RuntimeError("Invalid document relevance score")
+        return dict(call, scores=scores)
+
     def chat(self, messages, *, max_tokens=128, seed=42, tools=None):
         _check_messages(messages)
         if type(max_tokens) is not int or not 0 < max_tokens < self.context or type(seed) is not int:
@@ -481,6 +585,8 @@ class Client:
             with self._request(path, body, deadline=deadline) as response:
                 result = _chat_result(response, start)
         result["context"] = self._actual_context
+        if self._draft and result["draft_tokens"]:
+            self.identity.update(draft_active=True, draft_source="timings.draft_n")
         # llama-server does not expose a truncation flag in every OpenAI
         # completion. Require a matching single-user template count and enough
         # measured slot capacity before recording full input evidence.
@@ -549,7 +655,7 @@ class Client:
         def snapshot():
             return [
                 (s.st_dev, s.st_ino, s.st_size, s.st_mtime_ns)
-                for s in (path.stat() for path in self._paths)
+                for s in (path.stat() for path in [*self._paths, *self._draft])
             ]
 
         locked = snapshot()
@@ -557,9 +663,32 @@ class Client:
         ftype = metadata.get("general.file_type")
         quant = _TYPES[ftype] if type(ftype) is int and 0 <= ftype < len(_TYPES) else "-"
         bits = re.search(r"\d+", quant)
-        base, policy, verdict = gguf_preflight(
-            self._paths[0], self.context, weights=weights, concurrency=self.concurrency, metadata=metadata
-        )
+        experiment = bool(self._kv_type or self._draft)
+        if experiment:
+            self.identity.update(kv_type=self._kv_type, kv_active=None, kv_source=None)
+            models = [(metadata, weights)]
+            if self._draft:
+                info, size, fingerprint = _inspect(self._draft, self._cancelled)
+                models.append((info, size))
+                self.identity.update(
+                    draft=self._draft[0].name,
+                    draft_digest=fingerprint,
+                    draft_weights=size,
+                    draft_active=None,
+                    draft_source=None,
+                )
+            estimates, (base, policy, verdict) = _experiment_preflight(
+                models, self.context, self.concurrency, self._kv_type
+            )
+            self.identity.update(estimates)
+        else:
+            base, policy, verdict = gguf_preflight(
+                self._paths[0],
+                self.context,
+                weights=weights,
+                concurrency=self.concurrency,
+                metadata=metadata,
+            )
         memory = {"samples": 0, "peak_delta": None, "swap_growth": None}
         arch = metadata.get("general.architecture")
         self.identity.update(
@@ -624,11 +753,26 @@ class Client:
             "--cache-ram",
             "0",
         ]
+        if experiment:
+            command.extend(["--verbosity", "4"])
+        if self._kv_type:
+            command.extend(
+                [
+                    "--cache-type-k",
+                    self._kv_type,
+                    "--cache-type-v",
+                    self._kv_type,
+                    "--flash-attn",
+                    "on",
+                ]
+            )
+        if self._draft:
+            command.extend(["--spec-type", "draft-simple", "--spec-draft-model", str(self._draft[0])])
         self._proc = subprocess.Popen(
             [sys.executable, "-I", "-B", __file__, *command],
             stdin=subprocess.PIPE,
             stdout=subprocess.DEVNULL,
-            stderr=subprocess.DEVNULL,
+            stderr=subprocess.PIPE if experiment else subprocess.DEVNULL,
             start_new_session=True,
             cwd=self._home.name,
             env={
@@ -639,6 +783,12 @@ class Client:
                 "HF_HUB_OFFLINE": "1",
             },
         )
+        if experiment:
+            evidence, ready = {}, threading.Event()
+            self._diagnostics = threading.Thread(
+                target=_read_diagnostics, args=(self._proc.stderr, evidence, ready), daemon=True
+            )
+            self._diagnostics.start()
         self._monitor = capacity.Monitor(policy, base, pressure, sample)
         self._monitor.start()
         deadline = time.monotonic() + self.timeout
@@ -656,6 +806,8 @@ class Client:
             else:
                 if self._alias not in models:
                     raise RuntimeError("The listening server does not own this GGUF session")
+                if experiment and ready.wait(max(0, min(0.25, deadline - time.monotonic()))):
+                    self.identity.update(evidence)
                 try:
                     props = self._json("/props", deadline=deadline)
                     settings = props.get("default_generation_settings") or {}
@@ -669,7 +821,69 @@ class Client:
         raise TimeoutError("Timed out loading GGUF model")
 
 
-def list_models(backend, url=None, timeout=10):
+def _experiment_preflight(models, context, concurrency, kv_type):
+    """Reserve both weights and full F16 caches, even when requesting quantization."""
+    from . import capacity, lab_local
+
+    # llama.cpp aligns each slot's allocation. This is a conservative estimate
+    # for dense attention and never establishes an engine-verified allocation.
+    aligned = ((context + 255) // 256) * 256
+    parts = []
+    limits = []
+    for metadata, _ in models:
+        layout = lab_local._gguf_kv(metadata, concurrency)
+        if not capacity.kv_bytes(layout, aligned):
+            raise RuntimeError("GGUF cache experiment needs known attention dimensions for each model")
+        parts.append(layout)
+        limit = metadata.get(f"{metadata.get('general.architecture')}.context_length")
+        if type(limit) is not int or limit <= 0:
+            raise RuntimeError("GGUF cache experiment needs a known model context limit")
+        limits.append(limit)
+    target = dict(parts[0])
+    if kv_type in ("q8_0", "q4_0"):
+        if target["head_dim"] % 32:
+            raise ValueError("Quantized GGUF K/V needs a head width divisible by 32")
+        target.update(group_size=32, bits=8 if kv_type == "q8_0" else 4, scale_bytes=2)
+    estimates = {"kv_estimate_bytes": capacity.kv_bytes(target, aligned), "kv_budget_type": "f16"}
+    if len(parts) > 1:
+        estimates["draft_kv_estimate_bytes"] = capacity.kv_bytes(parts[1], aligned)
+    config = {
+        "weights": sum(size for _, size in models),
+        "kv": {"parts": parts, "verified": False},
+        "max_context": min(limits),
+    }
+    return estimates, lab_local.preflight(config, aligned)
+
+
+def _read_diagnostics(stream, evidence, ready):
+    """Keep only typed startup evidence. Drain and discard every other byte."""
+    draft = implementation = False
+    cache_types = set()
+    with stream:
+        for line in iter(lambda: stream.readline(8192), b""):
+            if ready.is_set():
+                continue
+            if b"common_speculative_init_result: loading draft model" in line:
+                draft = True
+            if not draft:
+                match = re.search(rb"llama_kv_cache: size = .*, K \((\w+)\):[^,]+, V \((\w+)\):", line)
+                if match:
+                    cache_types.update(match.groups())
+                if re.search(rb"llama_context: flash_attn\s+= enabled", line):
+                    evidence["flash_attention"] = True
+            if b"adding speculative implementation 'draft-simple'" in line:
+                implementation = True
+            if implementation and b"speculative decoding context initialized" in line:
+                evidence.update(draft_active=True, draft_source="llama-server.startup")
+            if b"listening on http://" in line:
+                if len(cache_types) == 1:
+                    active = cache_types.pop().decode("ascii")
+                    if active in KV_TYPES:
+                        evidence.update(kv_active=active, kv_source="llama_kv_cache")
+                ready.set()
+
+
+def list_models(backend, url=None, timeout=10, *, anonymous=False):
     """Return model IDs. No probing of arbitrary interfaces or recursive directory scans."""
     if backend == "gguf":
         if url is not None:
@@ -684,7 +898,7 @@ def list_models(backend, url=None, timeout=10):
                 if file.suffix.lower() == ".gguf" and file.is_file() and (not split or split[2] == "00001"):
                     models.add(str(file.absolute()))
         return sorted(models)
-    with Client(backend, "discovery", url=url, timeout=timeout) as client:
+    with Client(backend, "discovery", url=url, timeout=timeout, anonymous=anonymous) as client:
         return client._models()
 
 

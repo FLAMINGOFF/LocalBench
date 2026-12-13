@@ -120,6 +120,8 @@ class LabIntegration(unittest.TestCase):
         payload = json.loads(entry.read_text())
         self.assertEqual(payload, draft["entry"])
         self.assertEqual((payload["model"], payload["concurrency"], payload["repeat"]), ("qwen3:8b", 1, 2))
+        self.assertEqual((payload["v"], payload["sample_count"], payload["generation_source"]), (2, 2, "server"))
+        self.assertEqual((payload["actual_input_tokens"], payload["actual_output_tokens"]), (64, 8))
         self.assertEqual(payload["generation_tps"], 35.5)
         self.assertNotIn(run, entry.read_text())
         self.assertNotIn(self.url, entry.read_text())
@@ -129,6 +131,10 @@ class LabIntegration(unittest.TestCase):
         self.assertEqual((first["imported"], second["imported"]), (1, 0))
         self.assertEqual(first["entries"], [dict(payload, source="local", issue=None, rank=1)])
         self.assertEqual(second["entries"], first["entries"])
+        overview, = self.cli("insights", "--language", "en")
+        self.assertEqual([r["source"] for r in overview["records"]], ["local", "self_reported"])
+        self.assertTrue(all(row["chip"] == "Unknown" for row in overview["records"]))
+        self.assertTrue(all(r["source"] == "estimate" for r in overview["recommendations"]))
         self.assertEqual(len(self.server.calls), 12)
 
     def test_partial_stream_cannot_be_published(self):

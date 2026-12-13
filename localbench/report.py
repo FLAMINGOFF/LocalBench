@@ -359,8 +359,11 @@ pre{max-width:100%;max-height:32rem;overflow:auto;overflow-wrap:anywhere;white-s
 """
 
 
-def html(report: dict) -> str:
+def html(report: dict, language="zh") -> str:
     """Self-contained static HTML. Only literal identifiers are used as attributes."""
+    if language == "en":
+        from .report_en import render
+        return render(report)
     plan = report["plan"]
     sides = [k for k in ("A", "B") if k in report["configs"]]
     device = report.get("device") or {}

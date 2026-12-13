@@ -12,6 +12,7 @@ def measured(model, suite, samples, workload="same"):
         "suite": suite,
         "samples": samples,
         "workload": workload,
+        "variant": {"context": 8192, "concurrency": 1},
         "status": "complete",
     }
     return lab_metrics.summarize(row)
@@ -53,7 +54,12 @@ class LabReportTests(unittest.TestCase):
                     "repeat": i,
                     "status": "ok",
                     "calls": [
-                        {"generation_tps": tps + i, "generation_source": "estimated"}
+                        {
+                            "generation_tps": tps + i,
+                            "generation_source": "estimated",
+                            "prompt_tokens": 64,
+                            "completion_tokens": 32,
+                        }
                     ],
                 }
                 for i in range(3)
@@ -158,3 +164,93 @@ class LabReportTests(unittest.TestCase):
         self.assertIn("已停止", output)
         self.assertIn("本轮未收到", output)
         self.assertNotIn("1 / 0", output)
+
+    def test_sweeps_english_safe_labels_and_language_isolation(self):
+        data = {
+            "run": "模型",
+            "synthetic": True,
+            "rows": [],
+            "curves": [
+                {
+                    "model": "</summary><script>",
+                    "suite": "stress",
+                    "kind": "concurrency",
+                    "metric": "throughput_tps",
+                    "knee": 2,
+                    "points": [
+                        {"x": 1, "y": 20, "label": "1"},
+                        {"x": 2, "y": 40, "label": "2"},
+                        {"x": 3, "y": None, "label": "<script>", "error_rate": 0.5},
+                    ],
+                }
+            ],
+        }
+        english = lab_report.render(data, language="en")
+        for token in (
+            "Benchmark Lab",
+            'lang="en"',
+            "模型",
+            "Suggested concurrency 2",
+            "40.000",
+            "50.0%",
+            "Synthetic replay",
+        ):
+            self.assertIn(token, english)
+        self.assertNotIn("<script>", english)
+        self.assertIn("建议并发 2", lab_report.render(data))
+
+    def test_telemetry_missing_sources_and_soak_repetitions(self):
+        row = measured("A", "soak", [])
+        row["telemetry"] = {
+            "sources": {"cpu_pct": "sensor", "power_w": "battery"},
+            "limitations": ["<script>"],
+            "thermal_state": "serious",
+            "throttled": True,
+            "energy_j": 26.5,
+            "energy_coverage_pct": 71,
+            "samples": [
+                {"elapsed_s": i, "cpu_pct": n, "memory_used_bytes": 2**30}
+                for i, n in enumerate([20, None, 50])
+            ],
+        }
+        row["timeline"] = [
+            {"repeat": i, "elapsed_s": 4, "generation_tps": 37} for i in [1, 2]
+        ]
+        result = lab_report.render({"run": "test", "rows": [row]}, language="en")
+        for token in (
+            "1.00 – 1.00 GiB",
+            "26.500 J",
+            "71.000 %",
+            "Throttling detected",
+            "sensor",
+            "No readings",
+            "Sustained generation · 2",
+        ):
+            self.assertIn(token, result)
+        self.assertNotIn("<script>", result)
+        self.assertIn('d="M4.00 76.00 M396.00 4.00"', result)
+        self.assertNotIn('d="M4.00 76.00 L396.00 4.00"', result)
+
+    def test_metric_tables_for_new_suites(self):
+        def sample(**call):
+            return [{"status": "pass", "repeat": 1, "calls": [call]}]
+
+        rows = [
+            measured("A", "embedding", sample(items_s=34, recall_at_1=0.68, mrr=0.82)),
+            measured("A", "startup", sample(cold_s=4, warm_s=2, load_s=1.5)),
+            measured(
+                "A", "performance", sample(draft_acceptance=0.47, draft_tokens=22)
+            ),
+        ]
+        result = lab_report.render({"run": "test", "rows": rows}, language="en")
+        for token in (
+            "Cold · s",
+            "Warm · s",
+            "Items/s",
+            "Recall@1",
+            "MRR",
+            "68.0%",
+            "Draft acceptance",
+            "47.0%",
+        ):
+            self.assertIn(token, result)

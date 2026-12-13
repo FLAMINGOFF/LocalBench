@@ -13,14 +13,21 @@ from localbench import community
 def fixture(tps=45.0, **settings):
     workload = dict(context=8192, input_tokens=256, output_tokens=128, concurrency=1,
                     seed=0, repeat=3, warmup=1)
-    stats = {k: dict(mean=v, n=3) for k, v in
+    workload.update(settings)
+    count = workload["repeat"]
+    stats = {k: dict(mean=v, n=count) for k, v in
              [("ttft_s", .24), ("total_s", 3.1), ("generation_tps", tps)]}
+    samples = [dict(repeat=i, digest=f"{i:064x}", status="ok", calls=[dict(
+        ttft_s=.24, total_s=3.1, generation_tps=tps, generation_source="native",
+        prompt_tokens=256, completion_tokens=120, cache_hits=0,
+    )]) for i in range(1, count + 1)]
     return dict(
         version="0.3.0", backend="mlx", synthetic=False, status="complete",
-        run="private-run", created="private-time", settings=workload | settings,
+        run="private-run", created="private-time", settings=workload,
         device=dict(chip="Apple M5 Ultra", physical=512 << 30, uuid="private-id"),
         rows=[dict(suite="performance", status="complete", model="/Users/private-account/Qwen3-32B-4bit",
-                   errors=0, count=3, identity=dict(digest="private-digest", key="private-auth"),
+                   errors=0, count=count, identity=dict(digest="private-digest", key="private-auth", bits=4),
+                   samples=samples,
                    prompt="private-prompt", raw="private-reply", metrics=stats)],
     )
 
@@ -79,6 +86,71 @@ class CommunityTests(unittest.TestCase):
         for bad in (0, -1, True, float("inf"), float("nan"), None):
             with self.assertRaises(ValueError):
                 community.export(fixture(bad), self.file)
+
+    def test_core_metrics_must_cover_every_repetition(self):
+        for key in ("ttft_s", "generation_tps", "total_s"):
+            report = fixture()
+            report["rows"][0]["metrics"][key]["n"] = 1
+            with self.assertRaises(ValueError):
+                community.export(report, self.file)
+        report = fixture()
+        report["rows"][0]["metrics"]["throughput_tps"] = {"mean": 80, "n": 2}
+        entry = community.export(report, self.file)["entry"]
+        self.assertEqual(entry["sample_count"], 3)
+        self.assertIsNone(entry["throughput_tps"])
+        report["rows"][0]["samples"].pop()
+        with self.assertRaises(ValueError):
+            community.export(report, self.file)
+
+    def test_variants_and_noncomparable_rows(self):
+        report = fixture()
+        r = report["rows"][0]
+        r["variant"] = dict(model="llama3:8b", backend="gguf", context=4096, concurrency=2)
+        entry = community.export(report, self.file)["entry"]
+        self.assertEqual((entry["model"], entry["backend"], entry["context"], entry["concurrency"]),
+                         ("llama3:8b", "gguf", 4096, 2))
+        for field, value in [("draft", "private-model"), ("kv_type", "q8_0")]:
+            r["variant"][field] = value
+            with self.assertRaises(ValueError):
+                community.export(report, self.file)
+            del r["variant"][field]
+        for item in r["samples"]:
+            item["calls"][0]["generation_source"] = "estimated"
+        estimated = community.export(report, self.file)["entry"]
+        self.assertNotEqual(estimated["cohort"], entry["cohort"])
+        self.assertIsNone(community.board(self.home, source=self.file)["entries"][0]["rank"])
+
+    def test_observed_lengths_and_cache_state_change_cohort(self):
+        report = fixture()
+        original = community.export(report, self.file)["entry"]
+        calls = [s["calls"][0] for s in report["rows"][0]["samples"]]
+        calls[0]["completion_tokens"] -= 1
+        calls[1]["completion_tokens"] += 1
+        variant = community.export(report, self.file)["entry"]
+        self.assertEqual(variant["actual_output_tokens"], original["actual_output_tokens"])
+        self.assertNotEqual(variant["cohort"], original["cohort"])
+        calls[0]["cache_hits"] = 2
+        self.assertNotEqual(community.export(report, self.file)["entry"]["cohort"], variant["cohort"])
+        calls[0]["completion_tokens"], calls[1]["completion_tokens"] = 129, 111
+        self.assertFalse(community.comparable(community.export(report, self.file)["entry"]))
+        calls[1].pop("prompt_tokens")
+        missing = community.export(report, self.file)["entry"]
+        self.assertIsNone(missing["actual_input_tokens"])
+        self.assertFalse(community.comparable(missing))
+
+    @patch.object(community, "_page")
+    def test_v1_cache_and_github_issue_stay_readable_unranked(self, page):
+        current = community.export(fixture(), self.file)["entry"]
+        legacy = {k: v for k, v in current.items() if k in community._FIELDS - {"id", "cohort"}}
+        legacy = community._seal(dict(legacy, v=1))
+        self.file.write_text(json.dumps(legacy))
+        first = community.board(self.home, source=self.file)["entries"][0]
+        self.assertIsNone(first["rank"])
+        page.return_value = [dict(title="[LocalBench benchmark v1] " + legacy["id"][:12],
+                                  body="<!-- localbench-v1 -->\n```json\n" + json.dumps(legacy) + "\n```",
+                                  state="open", number=5)]
+        actual = community.board(self.home, sync=True)["entries"]
+        self.assertEqual(actual, [dict(first, source="github", issue=5)])
 
     @patch.object(community.http.client, "HTTPSConnection", side_effect=AssertionError("unexpected network"))
     def test_import_board_and_recompute_cohort_ranks(self, _):

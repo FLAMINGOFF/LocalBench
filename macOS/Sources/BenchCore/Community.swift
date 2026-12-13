@@ -16,14 +16,15 @@ public enum CommunityRequest {
 public extension LabReport {
     /// Preserve original report indices. The CLI independently validates the selected row.
     var communityRows: [Int] {
-        guard status == "complete", !synthetic else { return [] }
+        guard status == "complete", !synthetic, settings?.kvTypes?.isEmpty != false, settings?.speculative != true else { return [] }
         return rows.indices.filter { index in
             let row = rows[index]
             return row.suite == "performance" && row.status == "complete"
-                && row.count > 0 && row.errors == 0
+                && row.count > 0 && row.errors == 0 && row.count == (settings?.repeat ?? row.count)
+                && (row.variant?.kvType ?? "").isEmpty && (row.variant?.draft ?? "").isEmpty
                 && ["ttft_s", "generation_tps", "total_s"].allSatisfy {
                     guard let stat = row.metrics[$0], let value = stat.mean else { return false }
-                    return stat.n > 0 && value.isFinite && value > 0
+                    return stat.n == row.count && value.isFinite && value > 0
                 }
         }
     }
@@ -43,11 +44,21 @@ public struct CommunityEntry: Decodable, Identifiable, Equatable {
     public let `repeat`: Int
     public let ttftS, generationTps, totalS: Double
     public let throughputTps: Double?
+    public let sampleCount: Int?
+    public let actualInputTokens, actualOutputTokens: Double?
+    public let generationSource, quantization, workloadDigest, lengthDigest: String?
     public let rank, issue: Int?
     public let source: String?
 
     public var cohortLabel: String {
-        "\(context) 上下文 · \(inputTokens) 入 / \(outputTokens) 出 · \(concurrency) 并发 · \(warmup) 预热 · \(self.repeat) 次 · 种子 \(seed) · v\(version)"
+        tr("\(context) 上下文 · \(inputTokens) 入 / \(outputTokens) 出 · \(concurrency) 并发 · \(warmup) 预热 · \(self.repeat) 次 · 种子 \(seed) · v\(version)", "\(context) context · \(inputTokens) in / \(outputTokens) out · \(concurrency) concurrent · \(warmup) warmups · \(self.repeat) repeats · seed \(seed) · v\(version)")
+    }
+
+    public var observed: String? {
+        guard let generationSource else { return nil }
+        let input = actualInputTokens.map { String(format: "%.1f", $0) } ?? "?"
+        let output = actualOutputTokens.map { String(format: "%.1f", $0) } ?? "?"
+        return "\(generationSource) · \(input) → \(output) tokens"
     }
 
     public var issueURL: URL? {
@@ -95,22 +106,26 @@ public struct CommunityExport: Decodable, Identifiable {
               let parts = URLComponents(string: url.replacingOccurrences(of: "+", with: "%20")),
               parts.fragment == nil, let items = parts.queryItems, items.count == 2,
               let title = items.first(where: { $0.name == "title" })?.value,
-              title == "[LocalBench benchmark v1] \(entry.id.prefix(12))",
+              title == "[LocalBench benchmark v\(entry.v)] \(entry.id.prefix(12))",
               let body = items.first(where: { $0.name == "body" })?.value,
               var destination = URLComponents(string: base)
         else { return nil }
 
-        let start = "<!-- localbench-v1 -->\n```json\n"
+        let start = "<!-- localbench-v\(entry.v) -->\n```json\n"
         let end = "\n```"
-        guard body.hasPrefix(start), body.hasSuffix(end), entry.v == 1,
+        guard body.hasPrefix(start), body.hasSuffix(end), [1, 2].contains(entry.v),
               entry.suite == "performance", entry.status == "complete", !entry.synthetic
         else { return nil }
         let json = Data(body.dropFirst(start.count).dropLast(end.count).utf8)
-        let fields: Set<String> = [
+        var fields: Set<String> = [
             "v", "id", "version", "model", "backend", "chip", "cohort", "memory_gib",
             "context", "input_tokens", "output_tokens", "warmup", "concurrency", "repeat",
             "ttft_s", "generation_tps", "total_s", "throughput_tps", "seed", "suite", "status", "synthetic"
         ]
+        if entry.v == 2 {
+            fields.formUnion(["sample_count", "actual_input_tokens", "actual_output_tokens",
+                              "generation_source", "quantization", "workload_digest", "length_digest"])
+        }
         guard let object = try? JSONSerialization.jsonObject(with: json) as? [String: Any],
               Set(object.keys) == fields,
               let submitted = try? decode(CommunityEntry.self, from: json), submitted == entry

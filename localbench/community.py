@@ -10,6 +10,7 @@ import math
 import os
 import re
 import stat
+import statistics
 import ssl
 import sys
 import tempfile
@@ -17,8 +18,8 @@ from pathlib import Path
 from urllib.parse import urlencode
 
 _REPO = "FLAMINGOFF/LocalBench"
-_TITLE = "[LocalBench benchmark v1] "
-_BODY = "<!-- localbench-v1 -->\n```json\n{}\n```"
+_TITLE = "[LocalBench benchmark v{}] "
+_BODY = "<!-- localbench-v{} -->\n```json\n{}\n```"
 _BACKENDS = ("mlx", "ollama", "gguf", "lmstudio", "llama.cpp", "omlx", "openai", "ollama-api")
 _LIMIT = 4 << 20
 _PAGE_SIZE = 50
@@ -27,8 +28,11 @@ _WORKLOAD = ("context", "input_tokens", "output_tokens", "repeat", "warmup", "co
 _STATS = ("ttft_s", "generation_tps", "total_s", "throughput_tps")
 _FIELDS = {"v", "version", "model", "chip", "memory_gib", "backend", "cohort", "id",
            "suite", "status", "synthetic", *_WORKLOAD, *_STATS}
-_CAVEAT = ("社区结果由用户自行报告，未经独立核验。仅在相同请求设置内按平均生成速度排名。"
-           "模型、分词器、实际输出长度和运行环境可能不同。")
+_MEASURED = ("sample_count", "actual_input_tokens", "actual_output_tokens", "generation_source",
+             "quantization", "workload_digest", "length_digest")
+_CAVEAT = ("社区结果为用户自报，未独立核验。仅对同模型标签、量化、后端、工作量和测速口径的"
+           "完整记录按生成速度排名。旧版、估算及缺失证据的记录仅展示。同名模型的权重仍可能不同。")
+_QUANT = re.compile(r"(?:I?Q(?:[1-9]|1[0-6])(?:_[0-9KMSLXN]{1,3}){0,2}|BF16|FP8|F16|F32|unknown)")
 # Only known family and size/variant tokens can cross the privacy boundary.
 # A basename alone could still identify a user or a proprietary project.
 _MODEL = re.compile(
@@ -64,7 +68,10 @@ def _parse(raw):
 
 
 def _seal(fields):
-    group = _digest([fields[k] for k in ("version", *_WORKLOAD)])[:16]
+    keys = ("version", *_WORKLOAD)
+    if fields["v"] == 2:
+        keys += ("v", "backend", "model", *_MEASURED)
+    group = _digest([fields[k] for k in keys])[:16]
     fields = dict(fields, cohort=group)
     return dict(fields, id=_digest(fields))
 
@@ -73,10 +80,37 @@ def _integer(value, low, high):
     return type(value) is int and low <= value <= high
 
 
-def _valid(entry):
-    if not isinstance(entry, dict) or entry.keys() != _FIELDS:
+def _sha(value):
+    return isinstance(value, str) and bool(re.fullmatch("[0-9a-f]{64}", value))
+
+
+def _valid_measurements(entry):
+    if (not _integer(entry["sample_count"], 1, 100) or entry["sample_count"] != entry["repeat"]
+            or not 1024 <= entry["context"] <= 131072 or entry["output_tokens"] > 8192
+            or entry["concurrency"] > (16 if entry["backend"] == "gguf" else 1)
+            or entry["warmup"] > 5 or entry["seed"] > 2**31 - 1
+            or not isinstance(entry["quantization"], str) or not _QUANT.fullmatch(entry["quantization"])
+            or entry["generation_source"] not in ("native", "server", "estimated", "mixed", "unknown")):
         return False
-    if not (_integer(entry["v"], 1, 1) and entry["suite"] == "performance"
+    for key in ("workload_digest", "length_digest"):
+        if entry[key] is not None and not _sha(entry[key]):
+            return False
+    for key in ("actual_input_tokens", "actual_output_tokens"):
+        value = entry[key]
+        if value is None:
+            if entry["length_digest"] is not None:
+                return False
+        elif type(value) not in (int, float) or not 0 < value <= 2**24:
+            return False
+    return entry["input_tokens"] + entry["output_tokens"] <= entry["context"]
+
+
+def _valid(entry):
+    if not isinstance(entry, dict) or not _integer(entry.get("v"), 1, 2):
+        return False
+    if entry.keys() != (_FIELDS if entry["v"] == 1 else _FIELDS.union(_MEASURED)):
+        return False
+    if not (entry["suite"] == "performance"
             and entry["status"] == "complete" and entry["synthetic"] is False
             and entry["backend"] in _BACKENDS):
         return False
@@ -92,6 +126,8 @@ def _valid(entry):
         return False
     if (entry["repeat"] > 10000 or entry["warmup"] > 10000 or entry["concurrency"] > 1024
             or max(entry["input_tokens"], entry["output_tokens"]) > entry["context"]):
+        return False
+    if entry["v"] == 2 and not _valid_measurements(entry):
         return False
     for key in _STATS:
         value = entry[key]
@@ -110,42 +146,101 @@ def _label(model):
     return label if len(label) <= 80 and _MODEL.fullmatch(label) else "other"
 
 
-def _submission(report, row):
+def _quantization(row):
+    identity = row.get("identity") or {}
+    quant = identity.get("quantization")
+    if isinstance(quant, str) and _QUANT.fullmatch(quant.upper()):
+        return quant.upper()
+    bits = identity.get("bits")
+    if not bits and isinstance(quant, dict):
+        bits = quant.get("bits")
+    return f"Q{bits}" if _integer(bits, 1, 16) else "unknown"
+
+
+def _observations(row, workload):
+    repeat = workload["repeat"]
+    samples = row.get("samples", [])
+    if samples and (len(samples) != repeat or any(
+            s.get("status") != "ok" or s.get("repeat") != index or len(s.get("calls", [])) != 1
+            for index, s in enumerate(samples, 1))):
+        raise ValueError("性能测试缺少完整的逐轮测量")
+    calls = [s["calls"][0] for s in samples]
+    sources = {c.get("generation_source") for c in calls}
+    source = next(iter(sources)) if len(sources) == 1 else "mixed" if sources else "unknown"
+    if source not in ("native", "server", "estimated", "mixed"):
+        source = "unknown"
+    digests = [s.get("digest") for s in samples]
+    prompt_digest = _digest(digests) if digests and all(map(_sha, digests)) else None
+    lengths = []
+    for key in ("prompt_tokens", "completion_tokens"):
+        values = [c.get(key) for c in calls]
+        lengths.append(values if values and all(_integer(n, 1, 2**24) for n in values) else None)
+    observed = [round(statistics.fmean(v), 6) if v else None for v in lengths]
+    # Equal means can conceal different per-request lengths and cache hits.
+    cache = [c.get("cache_hits") for c in calls]
+    consistent = all(lengths) and all(
+        n + m <= workload["context"] and m <= workload["output_tokens"]
+        and (hits is None or _integer(hits, 0, n))
+        for n, m, hits in zip(*lengths, cache))
+    digest = _digest([*lengths, cache]) if consistent else None
+    return dict(sample_count=repeat, generation_source=source, quantization=_quantization(row),
+                actual_input_tokens=observed[0], actual_output_tokens=observed[1],
+                workload_digest=prompt_digest, length_digest=digest)
+
+
+def comparable(entry):
+    """Only like-for-like backend measurements receive ranks, including on import."""
+    return bool(entry["v"] == 2 and entry["model"] != "other"
+                and entry["generation_source"] in ("native", "server")
+                and entry["length_digest"] and entry["workload_digest"]
+                and entry["actual_input_tokens"] + entry["actual_output_tokens"] <= entry["context"]
+                and entry["actual_output_tokens"] <= entry["output_tokens"])
+
+
+def measurement(report, row, *, publishing=False):
+    """Extract the safe performance fields shared by public and local views."""
     rows = report.get("rows")
     if not isinstance(rows, list) or not _integer(row, 0, len(rows) - 1):
         raise ValueError("请按报告行号选择一条性能结果，首行为 0")
     r = rows[row]
+    variant = r.get("variant") or {}
+    if publishing and (variant.get("kv_type") or variant.get("draft")
+                       or report["settings"].get("kv_types") or report["settings"].get("speculative")):
+        raise ValueError("社区榜单暂不接受自定义 KV 或推测解码设置")
+    backend = variant.get("backend", report["backend"])
+    repeat = report["settings"]["repeat"]
     if (report.get("synthetic") is not False or report.get("status") != "complete"
             or r.get("suite") != "performance" or r.get("status") != "complete"
-            or not _integer(r.get("errors"), 0, 0) or not _integer(r.get("count"), 1, 10**7)):
+            or not _integer(r.get("errors"), 0, 0) or not _integer(repeat, 1, 100)
+            or not _integer(r.get("count"), repeat, repeat)):
         raise ValueError("仅能分享已完成且无错误的真实性能测试")
     physical = report["device"].get("physical")
     chip = report["device"].get("chip")
     if not isinstance(chip, str) or not _CHIP.fullmatch(chip):
         chip = "Other"
     memory = round(physical / 2**30) if _integer(physical, 1, 2**46) else 0
-    if report["backend"] not in ("gguf", "mlx", "ollama"):
+    if backend not in ("gguf", "mlx", "ollama"):
         chip, memory = "Unknown", 0  # A client cannot attest to its server's hardware.
     stats = {}
     for name in _STATS:
         data = r["metrics"].get(name) or {}
         n, value = data.get("n"), data.get("mean")
-        if value is None and name == "throughput_tps":
+        if name == "throughput_tps" and (value is None or not _integer(n, repeat, repeat)):
             stats[name] = None
             continue
-        if (not _integer(n, 1, 10**7) or type(value) not in (int, float)
+        if (not _integer(n, repeat, repeat) or type(value) not in (int, float)
                 or not 0 < value <= 1e9):
-            raise ValueError("性能指标缺失或无效")
+            raise ValueError("每轮都需要有效的生成速度、首段等待和总耗时")
         stats[name] = round(float(value), 6)
-    workload = {k: report["settings"][k] for k in _WORKLOAD}
+    workload = {k: variant.get(k, report["settings"][k]) for k in _WORKLOAD}
     # Stress may run in the same session, but the performance suite is serial.
     # A managed GGUF worker reserves all configured slots even for serial work.
-    if report["backend"] != "gguf":
+    if backend != "gguf":
         workload["concurrency"] = 1
     entry = _seal(dict(
-        v=1, version=report["version"], suite="performance", status="complete", synthetic=False,
-        model=_label(r.get("model")), backend=report["backend"], chip=chip, memory_gib=memory,
-        **workload, **stats,
+        v=2, version=report["version"], suite="performance", status="complete", synthetic=False,
+        model=_label(variant.get("model", r.get("model"))), backend=backend, chip=chip, memory_gib=memory,
+        **workload, **stats, **_observations(r, workload),
     ))
     if not _valid(entry):
         raise ValueError("报告缺少可核验的性能参数")
@@ -169,14 +264,15 @@ def _write(path, obj):
 
 def export(report: dict, path: Path, *, row: int = 0) -> dict:
     """Build a local file and a draft link. Opening the link is a separate action."""
-    entry = _submission(report, row)
+    entry = measurement(report, row, publishing=True)
     path = Path(path).expanduser().absolute()
     _write(path, entry)
-    query = urlencode({"title": _TITLE + entry["id"][:12], "body": _BODY.format(_json(entry))})
+    query = urlencode({"title": _TITLE.format(entry["v"]) + entry["id"][:12],
+                       "body": _BODY.format(entry["v"], _json(entry))})
     return dict(path=str(path), url=f"https://github.com/{_REPO}/issues/new?{query}", entry=entry)
 
 
-def _read(path):
+def _read_bytes(path):
     fd = os.open(path, os.O_RDONLY | os.O_NONBLOCK | os.O_NOFOLLOW)
     with os.fdopen(fd, "rb") as stream:
         if not stat.S_ISREG(os.fstat(fd).st_mode):
@@ -184,7 +280,11 @@ def _read(path):
         data = stream.read(_LIMIT + 1)
     if len(data) > _LIMIT:
         raise ValueError("社区文件不能超过 4 MiB")
-    return _parse(data)
+    return data
+
+
+def _read(path):
+    return _parse(_read_bytes(path))
 
 
 def _page(number):
@@ -238,19 +338,20 @@ def _github():
             if not isinstance(issue, dict) or "pull_request" in issue:
                 continue
             title, body, num = issue.get("title"), issue.get("body"), issue.get("number")
-            if not isinstance(title, str) or not title.startswith(_TITLE):
+            if not isinstance(title, str) or not title.startswith((_TITLE.format(1), _TITLE.format(2))):
                 continue
+            version = 1 if title.startswith(_TITLE.format(1)) else 2
             if (not isinstance(body, str) or len(body) > 2048 or not _integer(num, 1, 2**31)
                     or issue.get("state") != "open"):
                 rejected += 1
                 continue
             body = body.replace("\r\n", "\n").strip()
-            match = re.fullmatch(_BODY.format("([^\n]+)"), body)
+            match = re.fullmatch(_BODY.format(version, "([^\n]+)"), body)
             try:
                 entry = _parse(match[1]) if match else None
             except ValueError:
                 entry = None
-            if not _valid(entry) or title != _TITLE + entry["id"][:12]:
+            if not _valid(entry) or version != entry["v"] or title != _TITLE.format(version) + entry["id"][:12]:
                 rejected += 1
                 continue
             found.setdefault(entry["id"], dict(entry=entry, issue=num))
@@ -283,7 +384,7 @@ def _rank(cache):
             base = i
         if i == base or entries[i-1]["generation_tps"] != entry["generation_tps"]:
             rank = i - base + 1
-        entry["rank"] = rank
+        entry["rank"] = rank if comparable(entry) else None
     return entries
 
 

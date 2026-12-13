@@ -32,7 +32,7 @@ class LabTests(unittest.TestCase):
         file.write_text('{"id":"q1","prompt":"secret-question","expected":"secret-answer","rubric":"exact"}')
         steps = self.invoke("lab", "--backend", "demo", "--model", "demo:a", "--quant-sweep", "--warmup", 2,
                             "--repeat", 3, "--dataset", file, "--concurrency", 2,
-                            *[x for suite in lab.SUITES for x in ("--suite", suite)])
+                            *[x for suite in lab.BASE_SUITES for x in ("--suite", suite)])
         self.assertEqual(steps[0]["event"], "lab_start")
         self.assertEqual(steps[-1]["event"], "session_end")
         self.assertEqual(steps[-1]["status"], "complete")

@@ -17,11 +17,17 @@ import stat
 import struct
 import zlib
 from decimal import Decimal, InvalidOperation
+from itertools import islice
 from pathlib import Path
 
+from . import task_banks, task_imports
 from .suites import equal_result
+from .task_banks import BANK_SIZES
+from .task_imports import FORMATS
 
-SUITES = ("math", "logic", "code", "long", "vision", "tools", "agent", "custom")
+SUITES = ("math", "logic", "code", "long", "vision", "tools", "agent", "custom",
+          "hallucination", "instruction", "structured", "memory")
+_DEFAULTS = dict(zip(SUITES, (8,8,8,4,4,4,3,None,8,8,8,6)))
 VERSION = "1"
 _MIB = 1024 * 1024
 _MAX_IMAGE = 4 * _MIB
@@ -248,7 +254,7 @@ def _code(rng):
          "时间复杂度最紧的渐近界是哪项？ A.常数 B.对数 C.线性 D.平方。只写选项字母。", "B", "exact"),
         (f"Python 3\ns = '山' * {n} + 'b'\nprint(len(s), len(s.encode('utf-8')))",
          "只写两个整数构成的 JSON 数组。", [n+1, n*3+1], "json"),
-        (f"Python 3\ndef f(a,b):\n    try:\n        return a // b\n    except ZeroDivisionError:\n        return None",
+        ("Python 3\ndef f(a,b):\n    try:\n        return a // b\n    except ZeroDivisionError:\n        return None",
          f"输入依次为 ({n}, 0)、(-{n}, {k})、(0, {k})。只写输出组成的 JSON 数组。", [None, -n // k, 0], "json"),
     ]]
 
@@ -258,8 +264,8 @@ def _long(rng, context, count):
     if type(context) is not int or not 1024 <= context <= 262144:
         raise ValueError("long context must be 1024..262144")
     budget = context - 256
-    result = []
-    for index in range(4):
+    for position in range(BANK_SIZES['long']):
+        index = position % 8
         salt = f"{rng.getrandbits(64):016x}"
         prefix = f"Ledger {salt}. Independent records marked by type.\n"
         keys = [f"{x:06X}" for x in rng.sample(range(0x1000000), 12)]
@@ -277,6 +283,19 @@ def _long(rng, context, count):
                        f"order {keys[0]} crate {keys[1]}\n"]
             suffix = f"Follow order {keys[0]} through its crate and route. Only return the depot ID."
             answer, kind = keys[3], "exact"
+        elif index < 7 and index > 3:
+            needles = [f"bin {key} count {q}\\n" for key, q in zip(keys, quantities)]
+            targets = ", ".join(keys[:5])
+            if index == 4:
+                suffix = f"Which of bins {targets} has the largest count? Return only its ID."
+                answer, kind = keys[quantities.index(max(quantities))], "exact"
+            elif index == 5:
+                suffix = f"Total the counts of bins {targets}. Only an integer."
+                answer, kind = sum(quantities), "number"
+            else:
+                suffix = f"List bins {targets} from smallest count to largest. Only a JSON array of bin IDs."
+                answer = [item for _, item in sorted(zip(quantities, keys))]
+                kind = "json"
         else:
             sold, rate = rng.randint(5, 25), rng.randint(2, 12)
             needles = [f"order {keys[0]} crate {keys[1]}\n", f"crate {keys[1]} bin {keys[2]}\n",
@@ -285,6 +304,11 @@ def _long(rng, context, count):
                       "Multiply the remaining units by its unit_price. Only return an integer.")
             answer, kind = (quantities[0] - sold) * rate, "number"
 
+        if index == 7:
+            suffix = (f"Follow order {keys[0]} to its crate and bin. "
+                      "Return a JSON array [original count, sold, total revenue on units sold].")
+            answer, kind = [quantities[0], sold, sold * rate], "json"
+            needles.reverse()
         rows = []
         def document(n):
             while len(rows) < n:
@@ -337,9 +361,8 @@ def _long(rng, context, count):
             n = adjusted
         if best is None:
             raise ValueError("context cannot fit long task with output reserve")
-        result.append(dict(prompt=best[1], expected=answer, rubric=kind, context=context,
-                           input_tokens=best[2], group="retrieval" if index < 2 else "reasoning"))
-    return result
+        yield dict(prompt=best[1], expected=answer, rubric=kind, context=context,
+                           input_tokens=best[2], group="retrieval" if index < 2 else "reasoning")
 
 
 def _chunk(kind, data):
@@ -437,27 +460,89 @@ def _simulated(rng, agent):
     ]]
 
 
-def build(suite, *, seed=42, context=8192, dataset=None, count=None):
-    """Build serializable cases. Only prompt, images and tool schemas go to chat."""
-    rng = random.Random(f"LocalBench-{VERSION}/{suite}/{seed}")
-    if suite == "custom":
-        cases = _custom(dataset)
-    elif suite == "long":
-        cases = _long(rng, context, count)
-    elif suite in ("tools", "agent"):
-        cases = _simulated(rng, suite == "agent")
+def _bank(suite, rng, context, count):
+    if suite == "long":
+        yield from _long(rng, context, count)
+        return
+    if suite in ("tools", "agent"):
+        yield from _simulated(rng, suite == "agent")
     elif suite in ("math", "logic", "code", "vision"):
-        cases = {"math": _math, "logic": _logic, "code": _code, "vision": _vision}[suite](rng)
+        yield from {"math": _math, "logic": _logic, "code": _code, "vision": _vision}[suite](rng)
+    yield from task_banks.generated(suite, rng, _png, _function)
+
+
+def iter_cases(suite, *, seed=42, context=8192, dataset=None, count=None, limit=None, format=None):
+    """Yield stable prefixes, keeping only a single long document and row digests."""
+    if suite not in SUITES or (limit is not None and (type(limit) is not int or limit < 0)):
+        raise ValueError("unknown suite or invalid case limit")
+    if suite == "custom":
+        fmt = (format or "jsonl").lower()
+        if fmt not in FORMATS:
+            raise ValueError("unknown dataset format")
+        cases = _custom(dataset) if fmt == "jsonl" else task_imports.load(dataset, fmt, _image, _png_check, _jpeg_check)
+        yield_from = islice(cases, limit or None)
     else:
-        raise ValueError("unknown task suite")
-    for i, case in enumerate(cases, 1):
+        rng = random.Random(f"LocalBench-{VERSION}/{suite}/{seed}")
+        size = _DEFAULTS[suite] if limit is None else min(limit or BANK_SIZES[suite], BANK_SIZES[suite])
+        def unique():
+            seen = set()
+            for case in _bank(suite, rng, context, count):
+                ident = hashlib.sha256(case["prompt"].encode()).digest()
+                if ident not in seen:
+                    seen.add(ident)
+                    yield case
+        yield_from = islice(unique(), size)
+    for i, case in enumerate(yield_from, 1):
         case.setdefault("id", f"{suite}-{i:02}")
         case.update(suite=suite, version=VERSION)
         if "tools" in case:
             case["tools"] = copy.deepcopy(case["tools"])
+        if "steps" in case:
             case["steps"] = copy.deepcopy(case["steps"])
         case["digest"] = hashlib.sha256(_json(case).encode()).hexdigest()
-    return cases
+        yield case
+
+
+def build(suite, *, seed=42, context=8192, dataset=None, count=None, limit=None, format=None):
+    """Materialize a small sample or a full bank. Use iter_cases for large inputs."""
+    return list(iter_cases(suite, seed=seed, context=context, dataset=dataset, count=count,
+                           limit=limit, format=format))
+
+
+class Dataset:
+    """Freeze a selected prefix by digest, then verify each row before dispatch."""
+
+    def __init__(self, dataset, format=None, limit=None):
+        self._options = dict(dataset=dataset, format=format, limit=limit)
+        self.has_images = False
+        digests = []
+        for row in iter_cases("custom", **self._options):
+            self.has_images |= bool(row.get("images"))
+            digests.append(row["digest"])
+        self.digests = tuple(digests)
+
+    def __len__(self):
+        return len(self.digests)
+
+    def __iter__(self):
+        size = 0
+        for row in iter_cases("custom", **self._options):
+            if size >= len(self) or row["digest"] != self.digests[size]:
+                raise ValueError("dataset changed after validation")
+            size += 1
+            yield row
+        if size != len(self):
+            raise ValueError("dataset changed after validation")
+
+
+def _same_shape(obj, reference):
+    if type(obj) is not type(reference):
+        return False
+    if isinstance(obj, dict):
+        return obj.keys() == reference.keys() and all(_same_shape(obj[k], v) for k,v in reference.items())
+    if isinstance(obj, list):
+        return len(obj) == len(reference) and all(_same_shape(a,b) for a,b in zip(obj, reference))
+    return True
 
 
 def _score(case, text):
@@ -477,6 +562,8 @@ def _score(case, text):
             ok = abs(Decimal(value) - Decimal(str(expected))) <= Decimal(str(case.get("tolerance", 0)))
         except InvalidOperation:
             return False, "invalid_number"
+    elif kind in ("math_answer", "ocr", "qa", "ruler"):
+        ok = task_imports.matches(kind, value, expected)
     elif kind == "contains":
         ok = all(part in value for part in expected)
     elif kind == "any_of":
@@ -526,7 +613,8 @@ def _evaluate(case, chat, max_tokens, seed, synthetic):
         return dict(passed=ok and not unknown, reason=reason, calls=calls, details=details,
                     status="unverified" if unknown else ("pass" if ok else "fail"), synthetic=synthetic)
 
-    for turn in range(len(steps) + 1):
+    followups = case.get("turns", [])
+    for turn in range(len(steps) + len(followups) + 1):
         reply = chat(copy.deepcopy(messages), max_tokens=max_tokens, seed=seed,
                      tools=copy.deepcopy(case.get("tools")))
         if not isinstance(reply, dict):
@@ -536,6 +624,18 @@ def _evaluate(case, chat, max_tokens, seed, synthetic):
             return result(False, "invalid_text")
         if reply.get("finish_reason") in ("length", "max_tokens", "limit"):
             return result(False, "output_limit")
+        if turn < len(followups):
+            if reply.get("tool_calls"):
+                return result(False, "unexpected_tool_call")
+            messages.extend([dict(role="assistant", content=reply.get("text") or ""),
+                             dict(role="user", content=followups[turn])])
+            details["memory_turns"] = len(calls)
+            continue
+        if case["rubric"] == "bfcl":
+            ok = task_imports.match_calls(case, reply.get("tool_calls") or [], _parse)
+            return result(ok, "ok" if ok else "wrong_tool_calls")
+        if case["rubric"] == "python_tests":
+            return result(False, "code_judge_required", unknown=True)
         if turn < len(steps):
             step = steps[turn]
             clean, reason = _tool_call(reply, step, used)
@@ -555,6 +655,17 @@ def _evaluate(case, chat, max_tokens, seed, synthetic):
         if reply.get("tool_calls"):
             return result(False, "unexpected_tool_call")
         ok, reason = _score(case, reply.get("text"))
+        if case["suite"] == "hallucination":
+            value = (reply.get("text") or "").strip()
+            details.update(answerable=case["answerable"], abstained=value == "UNKNOWN",
+                           hallucinated=bool(value) and value != "UNKNOWN" and not ok)
+        elif case["suite"] == "structured":
+            details.update(valid_json=False, schema_valid=False)
+            try:
+                obj = _parse(reply.get("text"))
+                details.update(valid_json=True, schema_valid=_same_shape(obj,case["expected"]))
+            except (ValueError, RecursionError, OverflowError):
+                pass
         if case["suite"] == "long":
             total = case.get("input_tokens")
             reported = reply.get("prompt_tokens")
@@ -578,15 +689,17 @@ def evaluate(case, chat, *, max_tokens=128, seed=42):
 def demo(case):
     """Exercise the same scoring code with a labelled, zero-duration transcript."""
     steps = case.get("steps", [])
-    replies = []
+    replies = [("OK", []) for _ in case.get("turns", [])]
     for index, (name, args, _) in enumerate(steps, 1):
         fn = {"name": name, "arguments": _json(args)}
         replies.append(("", [dict(id=f"call_{index}", type="function", function=fn)]))
     kind, expected = case["rubric"], case["expected"]
-    if kind != "call":
-        if kind == "contains":
+    if kind == "bfcl":
+        replies.append(("", task_imports.example_calls(case)))
+    elif kind != "call":
+        if kind in ("contains", "ruler"):
             text = " ".join(expected)
-        elif kind == "any_of":
+        elif kind in ("any_of", "ocr", "qa"):
             text = expected[0]
         elif kind == "json":
             text = _json(expected)
@@ -601,3 +714,16 @@ def demo(case):
                     finish_reason="tool_calls" if calls else "stop")
 
     return _evaluate(case, simulate, 128, 42, synthetic=True)
+
+
+def judge_code(case, text, image, register):
+    """Second phase for supported HumanEval/MBPP tests, after releasing all models."""
+    from . import judge
+    if case.get("rubric") != "python_tests" or case.get("format") not in ("humaneval", "mbpp"):
+        raise ValueError("expected a HumanEval or MBPP case")
+    outcome = judge.grade_assertions(case["entry"], case["tests"], case["format"] == "humaneval",
+                                     text, image, register)
+    status = "unverified" if outcome["status"] == "incomplete" else outcome["status"]
+    return dict(status=status, passed=status == "pass", reason=outcome["reason"],
+                details=dict(rubric="python_tests", tests=outcome.get("tests"), failed=outcome.get("cases", [])),
+                released=outcome["released"])

@@ -3,7 +3,7 @@ import BenchCore
 import SwiftUI
 
 enum Page: Hashable {
-    case plan, progress, report(String), lab
+    case home, hardware, preferences, plan, progress, report(String), lab
 }
 
 struct LiveRun {
@@ -70,17 +70,40 @@ final class Workspace: NSObject, ObservableObject, NSApplicationDelegate {
     var executable: String { selection.path }
     var cliLabel: String {
         switch selection.source {
-        case .bundled: return "使用内置命令行"
-        case .selected: return "使用自选命令行"
-        case .searchPath: return "使用系统命令行"
-        case .missing: return "选择命令行"
+        case .bundled: return tr("使用内置命令行", "Bundled CLI")
+        case .selected: return tr("使用自选命令行", "Custom CLI")
+        case .searchPath: return tr("使用系统命令行", "System CLI")
+        case .missing: return tr("选择命令行", "Choose CLI")
         }
     }
 
     @Published var device: Device?
     @Published var models: [Model] = []
     @Published var history: [HistoryItem] = []
-    @Published var page = Page.plan
+    @Published var page = Page.home
+    @Published var language = UserDefaults.standard.string(forKey: "appLanguage") ?? "zh" {
+        didSet {
+            UserDefaults.standard.set(language, forKey: "appLanguage")
+            guard language != oldValue, !busy else { return }
+            versionMessage = nil
+            notificationMessage = nil
+            perform { [self] in
+                await fetchInsights()
+                if case .report(let run) = page { try await readReport(run) }
+            }
+        }
+    }
+    @Published var insights: Insights?
+    @Published var insightsError: String?
+    @Published var discovered: [Discovery] = []
+    @Published var library = PersonalLibrary.load() {
+        didSet { library.save() }
+    }
+    @Published var showGuide = !UserDefaults.standard.bool(forKey: "guideViewed")
+    @Published var update: PublishedVersion?
+    @Published var checkingVersion = false
+    @Published var versionMessage: String?
+    @Published var notificationMessage: String?
     @Published var labTab = LabTab.setup
     @Published var labDraft = LabDraft()
     @Published var labHistory: [LabHistory] = []
@@ -108,6 +131,7 @@ final class Workspace: NSObject, ObservableObject, NSApplicationDelegate {
         NSApp.setActivationPolicy(.regular)
         NSApp.activate(ignoringOtherApps: true)
         refresh()
+        if UserDefaults.standard.bool(forKey: "automaticUpdates") { checkVersion() }
     }
 
     func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication) -> Bool {
@@ -167,7 +191,9 @@ final class Workspace: NSObject, ObservableObject, NSApplicationDelegate {
         if selection != resolved {
             selection = resolved
             invalidate()
-            page = .plan
+            page = .home
+            discovered = []
+            insights = nil
             history = []
             labHistory = []
             labReport = nil
@@ -192,10 +218,16 @@ final class Workspace: NSObject, ObservableObject, NSApplicationDelegate {
                 applySelection(fallback)
                 cli.workingDirectory = try folder()
                 device = try await cli.query(Device.self, at: executable, args: ["doctor"])
-                notice = "自选命令行无法启动或输出不兼容，已恢复内置命令行。"
+                notice = tr("自选命令行无法启动或输出不兼容，已恢复内置命令行。", "The custom CLI failed to launch or produced incompatible output. Restored the bundled CLI.")
             }
             try await readHistory()
-            models = try await cli.query([Model].self, at: executable, args: ["models", "list"])
+            await fetchInsights()
+            try await readLabHistory()
+            if UserDefaults.standard.bool(forKey: "discoverServices") {
+                try await readDiscovery()
+            } else {
+                models = try await cli.query([Model].self, at: executable, args: ["models", "list"])
+            }
         }
     }
 
@@ -205,11 +237,11 @@ final class Workspace: NSObject, ObservableObject, NSApplicationDelegate {
 
     func chooseExecutable() {
         let panel = NSOpenPanel()
-        panel.message = "选择 localbench 命令行程序。按 ⌘⇧G 可输入完整路径。"
+        panel.message = tr("选择 localbench 命令行程序。按 ⌘⇧G 可输入完整路径。", "Choose the localbench executable. Press ⌘⇧G to enter a path.")
         guard panel.runModal() == .OK, let url = panel.url else { return }
         let resolved = CLISelection.resolve(selectedPath: url.path)
         guard resolved.path == url.path, resolved.source != .missing else {
-            notice = "选择的文件不可执行。请指定有效的 localbench 程序。"
+            notice = tr("选择的文件不可执行。请指定有效的 localbench 程序。", "Select a valid executable localbench file.")
             return
         }
         UserDefaults.standard.set(url.path, forKey: "cliPath")
@@ -273,6 +305,7 @@ final class Workspace: NSObject, ObservableObject, NSApplicationDelegate {
             }
             running = false
             if quitting { return }
+            notifyCompletion(status: live.status)
             try await readHistory()
             if !live.run.isEmpty && history.contains(where: { $0.id == live.run }) {
                 try await readReport(live.run)
@@ -298,7 +331,7 @@ final class Workspace: NSObject, ObservableObject, NSApplicationDelegate {
 
     private func generateReport(_ id: String, to dir: URL) async throws -> ReportFiles {
         try await cli.query(ReportFiles.self, at: executable, args: [
-            "report", id, "--formats", "html,json", "--out", dir.path
+            "report", id, "--formats", "html,json", "--out", dir.path, "--language", language
         ])
     }
 
@@ -307,7 +340,7 @@ final class Workspace: NSObject, ObservableObject, NSApplicationDelegate {
         panel.canChooseFiles = false
         panel.canChooseDirectories = true
         panel.canCreateDirectories = true
-        panel.prompt = "导出脱敏报告"
+        panel.prompt = tr("导出脱敏报告", "Export redacted report")
         guard panel.runModal() == .OK, let destination = panel.url else { return }
         perform { [self] in
             let paths = try await generateReport(id, to: destination)

@@ -34,9 +34,11 @@ struct LabResults: View {
                 heading
                 if !rows.isEmpty {
                     comparison
+                    LabCharts(report: report)
+                    LabExports(report: report)
                     details
                 } else if report.rows.isEmpty {
-                    Text("未产生测量记录。").foregroundStyle(.secondary)
+                    Text(tr("未产生测量记录。", "No measurements recorded.")).foregroundStyle(.secondary)
                 }
             }.padding(22).disabled(app.busy)
         }
@@ -62,33 +64,37 @@ struct LabResults: View {
             }
             if let config = report.settings {
                 HStack {
-                    if let context = config.context { Text("上下文 \(context)") }
-                    if let runs = config.repeat { Text("重复 \(runs) 次") }
-                    if let seed = config.seed { Text("种子 " + String(seed)) }
-                    if report.quantSweep == true { Text("量化对比") }
+                    if let context = config.context { Text(tr("上下文 \(context)", "Context \(context)")) }
+                    if let runs = config.repeat { Text(tr("重复 \(runs) 次", "\(runs) repeats")) }
+                    if let seed = config.seed { Text(tr("种子 ", "Seed ") + String(seed)) }
+                    if report.quantSweep == true { Text(tr("量化对比", "Quantization sweep")) }
                     Spacer()
                     if let version = report.version { Text("v" + version) }
                 }.font(.callout).foregroundStyle(.secondary)
+            }
+            if !app.labImported && report.status != "complete"
+                && app.labHistory.first(where: { $0.id == report.run })?.resumable == true {
+                Button(tr("继续未完成的评测", "Resume unfinished run")) { app.resumeLab(report.run) }
             }
             if let reason = report.reason, !reason.isEmpty {
                 Text(reason).foregroundStyle(.orange).textSelection(.enabled)
             }
             if report.synthetic {
-                Label("合成回放 · 数据仅用于验证工作流。", systemImage: "info.circle.fill")
+                Label(tr("合成回放 · 数据仅用于验证工作流。", "Synthetic replay · Data is for testing the workflow only."), systemImage: "info.circle.fill")
                     .foregroundStyle(.orange)
             }
             if app.labImported {
-                Label("外部报告 · 只读展示，未核实来源。", systemImage: "doc").foregroundStyle(.secondary)
+                Label(tr("外部报告 · 只读展示，未核实来源。", "External report · Read-only, source unverified."), systemImage: "doc").foregroundStyle(.secondary)
             }
             HStack {
-                Button("打开 JSON") { app.loadLabReport() }
+                Button(tr("打开 JSON", "Open JSON")) { app.loadLabReport() }
                 if !app.labImported {
-                    Button("打开离线 HTML") { app.exportLabReport(open: true) }
-                    Button("导出 HTML 与 JSON") { app.exportLabReport() }
+                    Button(tr("打开离线 HTML", "Open offline HTML")) { app.exportLabReport(open: true) }
+                    Button(tr("导出 HTML、JSON 和 CSV", "Export HTML, JSON & CSV")) { app.exportLabReport() }
                     if !report.communityRows.isEmpty {
                         Spacer()
                         Button { app.labTab = .community } label: {
-                            Label("分享至社区…", systemImage: "square.and.arrow.up")
+                            Label(tr("分享至社区…", "Share with community…"), systemImage: "square.and.arrow.up")
                         }
                     }
                 }
@@ -97,14 +103,14 @@ struct LabResults: View {
     }
 
     private var comparison: some View {
-        Panel("模型对比", icon: "chart.bar.fill") {
+        Panel(tr("模型对比", "Model comparison"), icon: "chart.bar.fill") {
             HStack(spacing: 24) {
-                Picker("评测", selection: $suite) {
+                Picker(tr("评测", "Suite"), selection: $suite) {
                     ForEach(suites, id: \.self) { key in Text(labTitle(key)).tag(key) }
                 }
                 if !metrics.isEmpty {
-                    Picker("指标", selection: $metric) {
-                        ForEach(metrics, id: \.self) { key in Text(metricTitle(key)).tag(key) }
+                    Picker(tr("指标", "Metric"), selection: $metric) {
+                        ForEach(metrics, id: \.self) { key in Text(labMetricTitle(key)).tag(key) }
                     }
                 }
             }
@@ -117,7 +123,7 @@ struct LabResults: View {
                             .help(row.model)
                         Spacer()
                         if row.judged > 0 {
-                            Text("答对 \(row.passed) / \(row.judged)").monospacedDigit()
+                            Text(tr("答对 \(row.passed) / \(row.judged)", "Correct \(row.passed) / \(row.judged)")).monospacedDigit()
                         }
                         Text(label(row.status)).font(.callout).foregroundStyle(.secondary)
                     }
@@ -129,13 +135,13 @@ struct LabResults: View {
                         }
                         Text(interval(stat)).font(.caption).foregroundStyle(.secondary)
                     } else {
-                        Text("缺少有效样本").font(.caption).foregroundStyle(.secondary)
+                        Text(tr("缺少有效样本", "No valid samples")).font(.caption).foregroundStyle(.secondary)
                     }
                     evidence(row)
                 }.padding(.vertical, 3)
             }
             Divider()
-            Text("色条表示均值，线段表示 95% 自助法置信区间，n 为有效重复次数。耗时越短越好，速度越高越好。请结合错误数和样本量判断差异。")
+            Text(tr("色条表示均值，线段表示 95% 自助法置信区间，n 为有效重复次数。耗时越短越好，速度越高越好。请结合错误数和样本量判断差异。", "Bars show means and lines show bootstrap 95% confidence intervals. n counts valid repeats. Lower times and higher speeds are better. Check errors and sample counts before comparing."))
                 .font(.caption).foregroundStyle(.secondary)
         }
     }
@@ -143,26 +149,26 @@ struct LabResults: View {
     @ViewBuilder private func evidence(_ row: LabRow) -> some View {
         if metric == "generation_tps" && row.metrics[metric]?.mean != nil {
             let sources = row.generationSources
-            let titles = ["server": "服务端计时", "native": "引擎原生计时",
-                          "synthetic": "合成速度", "estimated": "按可见输出流估计"]
-            let names = sources.sorted().map { titles[$0] ?? "来源未核实" }
-            Text(names.isEmpty ? "来源未核实" : names.joined(separator: "、"))
+            let titles = ["server": tr("服务端计时", "Server timer"), "native": tr("引擎原生计时", "Native timer"),
+                          "synthetic": tr("合成速度", "Synthetic speed"), "estimated": tr("按可见输出流估计", "Estimated from visible output")]
+            let names = sources.sorted().map { titles[$0] ?? tr("来源未核实", "Unverified source") }
+            Text(names.isEmpty ? tr("来源未核实", "Unverified source") : names.joined(separator: "、"))
                 .font(.caption).foregroundStyle(sources.contains("estimated") ? Color.orange : Color.secondary)
         }
         if row.suite == "stress", let latency = row.latencyS {
-            Text("单次耗时　P50 " + seconds(latency.p50) + "　P95 " + seconds(latency.p95))
+            Text(tr("单次耗时　P50 ", "Request latency P50 ") + seconds(latency.p50) + "　P95 " + seconds(latency.p95))
                 .font(.callout).monospacedDigit()
         }
         if let compare = row.comparison {
             if !compare.identicalWorkload {
-                Text("两组任务不同，不能直接归因。").foregroundStyle(.orange)
+                Text(tr("两组任务不同，不能直接归因。", "These workloads differ. The comparison is inconclusive.")).foregroundStyle(.orange)
             } else if let delta = compare.metrics[metric]?.percent {
-                Text("较首个完整结果 " + compare.baseline + "　" + String(format: "%+.1f%%", delta))
+                Text(tr("较首个完整结果 ", "vs. first complete result ") + compare.baseline + "　" + String(format: "%+.1f%%", delta))
                     .foregroundStyle(.secondary).font(.caption)
             }
         }
         if let count = row.unverified, count > 0 {
-            Text("有 \(count) 个样本未验证。").foregroundStyle(.orange)
+            Text(tr("有 \(count) 个样本未验证。", "\(count) unverified samples.")).foregroundStyle(.orange)
         }
         if let reason = row.reason, !reason.isEmpty {
             Text(reason).foregroundStyle(.orange).textSelection(.enabled)
@@ -170,13 +176,13 @@ struct LabResults: View {
     }
 
     private var details: some View {
-        Panel("测量明细", icon: "tablecells") {
+        Panel(tr("测量明细", "Measurement details"), icon: "tablecells") {
             Text(report.run).font(.caption.monospaced()).foregroundStyle(.secondary).textSelection(.enabled)
             ForEach(rows.indices, id: \.self) { index in
                 let row = rows[index]
                 DisclosureGroup {
                     if let latency = row.latencyS {
-                        Text("单次耗时　P50 " + seconds(latency.p50) + "　P95 " + seconds(latency.p95)
+                        Text(tr("单次耗时　P50 ", "Request latency P50 ") + seconds(latency.p50) + "　P95 " + seconds(latency.p95)
                              + "　n = " + String(latency.n))
                             .font(.callout).foregroundStyle(.secondary)
                     }
@@ -185,7 +191,7 @@ struct LabResults: View {
                         ForEach(metrics, id: \.self) { key in
                             if let stat = row.metrics[key] {
                                 GridRow {
-                                    Text(metricTitle(key))
+                                    Text(labMetricTitle(key))
                                     Text(number(stat.mean)).monospacedDigit()
                                     Text(interval(stat)).foregroundStyle(.secondary)
                                 }
@@ -196,7 +202,7 @@ struct LabResults: View {
                     HStack {
                         Text(row.model).lineLimit(1).truncationMode(.middle)
                         Spacer()
-                        Text("样本 \(row.count) · 错误 \(row.errors)")
+                        Text(tr("样本 \(row.count) · 错误 \(row.errors)", "Samples \(row.count) · Errors \(row.errors)"))
                     }
                 }
             }
@@ -208,11 +214,11 @@ struct LabResults: View {
             ["error", "unverified", "fail"].contains($0.status ?? "")
         }
         if !issues.isEmpty {
-            DisclosureGroup("异常与未通过样本 · " + String(issues.count)) {
+            DisclosureGroup(tr("异常与未通过样本 · ", "Errors & failed samples · ") + String(issues.count)) {
                 LazyVStack(alignment: .leading, spacing: 6) {
                     ForEach(issues.indices, id: \.self) { i in
                         let sample = issues[i]
-                        let round = sample.repeat.map { "第 " + String($0) + " 轮" }
+                        let round = sample.repeat.map { tr("第 ", "Round ") + String($0) + tr(" 轮", " ") }
                         let parts = [sample.id, round, label(sample.status ?? ""), sample.reason]
                         Text(parts.compactMap { $0 }.joined(separator: " · ")).textSelection(.enabled)
                     }
@@ -221,30 +227,9 @@ struct LabResults: View {
         }
     }
 
-    private func metricTitle(_ key: String) -> String {
-        switch key {
-        case "ttft_s": return "首段等待（秒）"
-        case "generation_tps": return "生成速度（token/s）"
-        case "throughput_tps": return "总吞吐（token/s）"
-        case "total_s": return "整题耗时（秒）"
-        case "prompt_tokens": return "输入 token"
-        case "completion_tokens": return "生成 token"
-        case "prompt_tps": return "后端输入速度（token/s）"
-        case "input_tps": return "输入速度（token/s）"
-        case "accuracy": return "正确率（0–1）"
-        case "error_rate": return "错误率（0–1）"
-        case "peak_memory": return "峰值内存（字节）"
-        case "reasoning_tokens": return "思考 token"
-        case "cache_hits": return "缓存命中 token"
-        case "requests_s": return "每秒请求数"
-        case "wall_s": return "并发批次耗时（秒）"
-        default: return key
-        }
-    }
-
     private func interval(_ stat: LabStat) -> String {
-        guard let low = stat.low, let high = stat.high else { return "n = \(stat.n) · 区间未测" }
-        return "n = \(stat.n) · 95% 区间　\(number(low)) ～ \(number(high))"
+        guard let low = stat.low, let high = stat.high else { return tr("n = \(stat.n) · 区间未测", "n = \(stat.n) · Interval unavailable") }
+        return tr("n = \(stat.n) · 95% 区间　\(number(low)) ～ \(number(high))", "n = \(stat.n) · 95% CI \(number(low)) – \(number(high))")
     }
 
     private func number(_ value: Double?) -> String {
@@ -282,5 +267,45 @@ private struct IntervalBar: View {
                 }
             }
         }.frame(height: 12).accessibilityHidden(true)
+    }
+}
+
+func labMetricTitle(_ key: String) -> String {
+    switch key {
+    case "ttft_s": return tr("首段等待（秒）", "TTFT (s)")
+    case "generation_tps": return tr("生成速度（token/s）", "Generation (tokens/s)")
+    case "throughput_tps": return tr("总吞吐（token/s）", "Total throughput (tokens/s)")
+    case "total_s": return tr("整题耗时（秒）", "Total time (s)")
+    case "prompt_tokens": return tr("输入 token", "Prompt tokens")
+    case "completion_tokens": return tr("生成 token", "Completion tokens")
+    case "prompt_tps": return tr("后端输入速度（token/s）", "Backend prefill (tokens/s)")
+    case "input_tps": return tr("输入速度（token/s）", "Prefill (tokens/s)")
+    case "accuracy": return tr("正确率（0–1）", "Accuracy (0–1)")
+    case "error_rate": return tr("错误率（0–1）", "Error rate (0–1)")
+    case "peak_memory": return tr("峰值内存（字节）", "Peak memory (bytes)")
+    case "reasoning_tokens": return tr("思考 token", "Reasoning tokens")
+    case "cache_hits": return tr("缓存命中 token", "Cached tokens")
+    case "requests_s": return tr("每秒请求数", "Requests/s")
+    case "wall_s": return tr("并发批次耗时（秒）", "Batch latency (s)")
+    case "cold_s": return tr("冷启动（秒）", "Cold start (s)")
+    case "warm_s": return tr("热启动（秒）", "Warm start (s)")
+    case "load_s": return tr("模型加载（秒）", "Model load (s)")
+    case "joules_per_token": return tr("每 token 能耗（J）", "Energy (J/token)")
+    case "power_w": return tr("功耗（W）", "Power (W)")
+    case "cpu_pct": return tr("CPU 使用率（%）", "CPU usage (%)")
+    case "gpu_pct": return tr("GPU 使用率（%）", "GPU usage (%)")
+    case "temperature_c": return tr("温度（°C）", "Temperature (°C)")
+    case "bandwidth_gbps": return tr("内存带宽（GB/s）", "Memory bandwidth (GB/s)")
+    case "bandwidth_pct": return tr("内存带宽占用（%）", "Bandwidth utilization (%)")
+    case "peak_memory_bytes": return tr("整机峰值（字节）", "Peak system memory (bytes)")
+    case "decline_pct": return tr("速度下降（%）", "Speed decline (%)")
+    case "hallucination_rate": return tr("幻觉率（0–1）", "Hallucination rate (0–1)")
+    case "draft_tokens": return tr("草稿 token", "Draft tokens")
+    case "accepted_tokens": return tr("接受的 token", "Accepted tokens")
+    case "draft_acceptance": return tr("草稿接受率", "Draft acceptance")
+    case "recall_at_1": return tr("首位召回率", "Recall@1")
+    case "mrr": return tr("平均倒数排名", "Mean reciprocal rank")
+    case "items_s": return tr("每秒处理项数", "Items/s")
+    default: return key
     }
 }

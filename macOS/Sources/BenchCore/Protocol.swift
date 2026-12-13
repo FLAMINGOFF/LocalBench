@@ -8,11 +8,21 @@ public func decode<T: Decodable>(_ type: T.Type, from data: Data) throws -> T {
 }
 
 public struct Device: Decodable {
-    public let chip, os: String?
+    public let chip, os, version, mlxLm, sqlite: String?
+    public let ollama, docker, llamaServer: Bool?
     public let physical, available, diskFree, metal: Double?
 }
 
 public struct Model: Decodable {
+    public init(name: String, backend: String) {
+        self.name = name
+        self.backend = backend
+        version = nil
+        engine = nil
+        digest = nil
+        weights = nil
+    }
+
     public let name: String
     public let backend, version, engine, digest: String?
     public let weights: Double?
@@ -98,6 +108,7 @@ public struct PlanPreview: Decodable {
 }
 
 public struct Event: Decodable {
+    public let sample: LabTelemetrySample?
     public let model, suite: String?
     public let run, event, config, phase, status, reason: String?
     public let `case`: String?
@@ -109,6 +120,7 @@ public struct Event: Decodable {
 }
 
 public struct ReportFiles: Decodable {
+    public let csv: String?
     public let html, json: String
 }
 
@@ -147,7 +159,7 @@ public struct Attempt: Decodable {
     public let session: String?
 
     public var pairingKey: String {
-        "\(phase) · \(context) · \(`case`) · 第 \(round) 轮"
+        tr("\(phase) · \(context) · \(`case`) · 第 \(round) 轮", "\(phase) · \(context) · \(`case`) · round \(round)")
     }
 }
 

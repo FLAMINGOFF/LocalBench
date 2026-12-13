@@ -8,10 +8,10 @@ struct LabPage: View {
     var body: some View {
         VStack(spacing: 0) {
             HStack(spacing: 20) {
-                Text("评测实验室").font(.title.bold())
+                Text(tr("评测实验室", "Benchmark Lab")).font(.title.bold())
                 Spacer()
-                Picker("实验室", selection: $app.labTab) {
-                    ForEach(LabTab.allCases) { tab in Text(tab.rawValue).tag(tab) }
+                Picker(tr("实验室", "Lab"), selection: $app.labTab) {
+                    ForEach(LabTab.allCases) { tab in Text(tab.title).tag(tab) }
                 }
                 .pickerStyle(.segmented).labelsHidden()
                 .frame(maxWidth: 420).disabled(app.busy)
@@ -27,7 +27,7 @@ struct LabPage: View {
                     if let report = app.labReport {
                         LabResults(report: report).id(report.run)
                     } else {
-                        LabEmptyState(title: "尚未选择报告", hint: "完成评测后在这里对比各个模型，也可以打开已有的实验室 JSON。")
+                        LabEmptyState(title: tr("尚未选择报告", "No report selected"), hint: tr("完成评测后在这里对比各个模型，也可以打开已有的实验室 JSON。", "Compare finished runs here or open a Lab JSON report."))
                     }
                 case .history: LabHistoryPage()
                 case .community: LabCommunity()
@@ -52,8 +52,8 @@ private struct LabEmptyState: View {
             Text(title).font(.title2.bold())
             Text(hint).foregroundStyle(.secondary).multilineTextAlignment(.center)
             HStack {
-                Button("新建评测") { app.labTab = .setup }.buttonStyle(.borderedProminent)
-                Button("打开 JSON") { app.loadLabReport() }
+                Button(tr("新建评测", "New run")) { app.labTab = .setup }.buttonStyle(.borderedProminent)
+                Button(tr("打开 JSON", "Open JSON")) { app.loadLabReport() }
             }
         }.padding().frame(maxWidth: .infinity, maxHeight: .infinity).disabled(app.busy)
     }
@@ -76,17 +76,17 @@ private struct LabHistoryPage: View {
     var body: some View {
         VStack(spacing: 12) {
             HStack {
-                TextField("搜索模型、入口、评测或运行编号", text: $search).textFieldStyle(.roundedBorder)
-                Toggle("隐藏合成数据", isOn: $hideDemo)
-                Button("打开 JSON") { app.loadLabReport() }
+                TextField(tr("搜索模型、入口、评测或运行编号", "Search by model, backend, suite or run ID"), text: $search).textFieldStyle(.roundedBorder)
+                Toggle(tr("隐藏合成数据", "Hide synthetic data"), isOn: $hideDemo)
+                Button(tr("打开 JSON", "Open JSON")) { app.loadLabReport() }
                 Button { app.refreshLabHistory() } label: {
-                    Label("刷新", systemImage: "arrow.clockwise").labelStyle(.iconOnly)
+                    Label(tr("刷新", "Refresh"), systemImage: "arrow.clockwise").labelStyle(.iconOnly)
                 }
             }
             if app.labHistory.isEmpty {
-                LabEmptyState(title: "尚无本地记录", hint: "实验室与经典测试的历史分别保存。")
+                LabEmptyState(title: tr("尚无本地记录", "No local runs yet"), hint: tr("实验室与经典测试的历史分别保存。", "Lab and Classic histories are stored separately."))
             } else if matches.isEmpty {
-                Text("没有符合筛选条件的运行。").foregroundStyle(.secondary)
+                Text(tr("没有符合筛选条件的运行。", "No runs match these filters.")).foregroundStyle(.secondary)
                 Spacer()
             } else {
                 ScrollView {
@@ -127,11 +127,11 @@ private struct LabRunning: View {
         let live = app.labLive
         ScrollView {
             VStack(alignment: .leading, spacing: 18) {
-                Panel("正在执行 · " + app.labDraft.backend.title, icon: "waveform.path.ecg") {
-                    Text(live.model.isEmpty ? "准备模型队列…" : live.model)
+                Panel(live.resuming ? tr("继续评测", "Resume") : tr("正在执行 · ", "Running · ") + app.labDraft.backend.title, icon: "waveform.path.ecg") {
+                    Text(live.model.isEmpty ? tr("准备模型队列…", "Preparing model queue…") : live.model)
                         .font(.title2.bold()).lineLimit(2).truncationMode(.middle)
-                    if app.labDraft.backend == .demo {
-                        Label("合成回放，不代表本机性能。", systemImage: "info.circle").foregroundStyle(.orange)
+                    if !live.resuming && app.labDraft.backend == .demo {
+                        Label(tr("合成回放，不代表本机性能。", "Synthetic replay. Results do not reflect this Mac."), systemImage: "info.circle").foregroundStyle(.orange)
                     }
                     if live.total > 0 {
                         ProgressView(value: Double(min(max(0, live.completed), live.total)),
@@ -140,22 +140,25 @@ private struct LabRunning: View {
                         ProgressView().progressViewStyle(.linear)
                     }
                     HStack {
-                        Metric("当前评测", live.suite.isEmpty ? "准备中" : labTitle(live.suite))
-                        Metric("已完成", live.total > 0 ? "\(live.completed) / \(live.total)" : "待派发")
+                        Metric(tr("当前评测", "Current test"), live.suite.isEmpty ? tr("准备中", "Preparing") : labTitle(live.suite))
+                        Metric(tr("已完成", "Complete"), live.total > 0 ? "\(live.completed) / \(live.total)" : tr("待派发", "Queued"))
                         TimelineView(.periodic(from: .now, by: 1)) { frame in
-                            Metric("已用时间", duration(frame.date.timeIntervalSince(live.started)))
+                            Metric(tr("已用时间", "Elapsed"), duration(frame.date.timeIntervalSince(live.started)))
                         }
                     }
                     if !live.reason.isEmpty { Text(live.reason).textSelection(.enabled) }
                     Text(live.run).font(.caption.monospaced()).foregroundStyle(.secondary).textSelection(.enabled)
-                    Button(live.stopping ? "正在停止…" : "停止评测", role: .destructive) {
+                    Button(live.stopping ? tr("正在停止…", "Stopping…") : tr("停止评测", "Stop test"), role: .destructive) {
                         app.stopLab()
                     }.disabled(live.stopping)
                 }
-                Panel("执行计划", icon: "list.number") {
+                LabTelemetryView()
+                if !live.resuming {
+                    Panel(tr("执行计划", "Run plan"), icon: "list.number") {
                     Text(app.labDraft.models.joined(separator: "  →  ")).textSelection(.enabled)
-                    Text("各模型依次执行。只有并发压力评测会同时发送多个请求。")
+                    Text(tr("各模型依次执行。只有并发压力评测会同时发送多个请求。", "Models run one at a time. Only the stress suite sends multiple requests at once."))
                         .foregroundStyle(.secondary)
+                    }
                 }
             }.padding(22)
         }

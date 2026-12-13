@@ -35,9 +35,9 @@ public final class CLI {
     public func invoke(
         _ path: String, args: [String], onEvent: ((Event) -> Void)? = nil
     ) async throws -> Data {
-        guard child == nil else { throw CLIError("已有命令在执行。") }
+        guard child == nil else { throw CLIError(tr("已有命令在执行。", "Another command is active.")) }
         guard path.hasPrefix("/"), FileManager.default.isExecutableFile(atPath: path) else {
-            throw CLIError("找不到 localbench。请在侧栏选择已安装的命令行程序。")
+            throw CLIError(tr("找不到 localbench。请在侧栏选择已安装的命令行程序。", "Could not find localbench. Select your installed CLI in the sidebar."))
         }
         let process = Process()
         child = process
@@ -91,7 +91,7 @@ public final class CLI {
             let info = try? decode(Failure.self, from: diagnostics.isEmpty ? data : diagnostics)
             let fallback = String(decoding: diagnostics.prefix(1024), as: UTF8.self)
             let message = failure ?? info?.error ?? info?.reason ?? fallback
-            throw CLIError(message.isEmpty ? "命令中断或输出格式不兼容。请检查运行历史。" : message)
+            throw CLIError(message.isEmpty ? tr("命令中断或输出格式不兼容。请检查运行历史。", "The command stopped or returned incompatible output. Check your run history.") : message)
         }
         return data
     }

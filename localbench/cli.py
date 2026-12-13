@@ -75,6 +75,7 @@ def arguments(argv):
     export = command("report", "根据已保存事件生成离线报告")
     export.add_argument("run_id")
     export.add_argument("--formats", default="html,json")
+    export.add_argument("--language", choices=("zh", "en"), default="zh")
     export.add_argument("--out", type=Path, default=Path("reports"))
     export.add_argument("--include-raw", action="store_true", help="导出主动保留的回答原文")
     from . import lab_cli
@@ -137,7 +138,7 @@ def export(store, args):
     paths = {}
     for fmt in formats:
         path = args.out.absolute() / f"{args.run_id}{'-raw' if args.include_raw else ''}.{fmt}"
-        save(path, report.html(snapshot) if fmt == "html" else encode(snapshot))
+        save(path, report.html(snapshot, language=args.language) if fmt == "html" else encode(snapshot))
         paths[fmt] = str(path)
     return paths
 
@@ -239,14 +240,17 @@ def main(argv=None):
     args = arguments(argv)
     try:
         home = Path(os.environ.get("LOCALBENCH_HOME", "~/.localbench")).expanduser()
-        if args.command in ("lab", "lab-history", "lab-models", "lab-show", "community"):
+        if args.command.startswith("lab") or args.command in ("community", "insights", "telemetry"):
             from . import lab_cli
             return lab_cli.dispatch(args, home)
         if args.command == "doctor":
             from importlib import metadata
             from shutil import which
+            from . import endpoints
             data = dict(capacity.device(), version=__version__, sqlite=sqlite3.sqlite_version,
-                        ollama=bool(which("ollama")), docker=bool(which("docker")), mlx_lm=None)
+                        ollama=bool(which("ollama")), docker=bool(which("docker")), mlx_lm=None, llama_server=False)
+            with contextlib.suppress(ValueError, OSError):
+                data["llama_server"] = bool(endpoints._llama_server())
             with contextlib.suppress(metadata.PackageNotFoundError):
                 data["mlx_lm"] = metadata.version("mlx-lm")
         elif args.command == "profile":

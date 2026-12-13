@@ -1,33 +1,93 @@
-"""Deterministic, self-contained HTML for the Lab. Render committed summaries only."""
+"""Deterministic, self-contained Lab HTML. Render committed summaries only."""
 
 import math
+from contextvars import ContextVar
 from datetime import datetime
 from html import escape
+from itertools import groupby
+
+_ENGLISH = ContextVar("lab_report_english", default=False)
 
 _SUITES = {
-    "performance": "推理性能",
-    "math": "数学",
-    "logic": "逻辑推理",
-    "code": "编程",
-    "long": "长文检索",
-    "vision": "视觉理解",
-    "tools": "工具调用",
-    "agent": "多步任务",
-    "custom": "自定义题集",
-    "stress": "并发压力",
+    "performance": ("推理性能", "Performance"),
+    "math": ("数学", "Math"),
+    "logic": ("逻辑推理", "Reasoning"),
+    "code": ("编程", "Coding"),
+    "long": ("长文检索", "Long context"),
+    "vision": ("视觉理解", "Vision"),
+    "tools": ("工具调用", "Tool use"),
+    "agent": ("多步任务", "Multi-step tasks"),
+    "custom": ("自定义题集", "Custom tasks"),
+    "stress": ("并发压力", "Concurrency"),
+    "hallucination": ("幻觉检测", "Hallucination"),
+    "instruction": ("指令遵循", "Instructions"),
+    "structured": ("结构化输出", "Structured output"),
+    "memory": ("多轮记忆", "Conversation memory"),
+    "startup": ("启动延迟", "Startup"),
+    "soak": ("持续运行", "Sustained generation"),
+    "embedding": ("向量检索", "Embedding"),
+    "reranker": ("重排序", "Reranking"),
 }
 _STATES = {
-    "complete": "已完成",
-    "partial": "部分完成",
-    "failed": "运行失败",
-    "stopped": "已停止",
-    "running": "运行中",
-    "pass": "通过",
-    "fail": "未通过",
-    "error": "运行错误",
-    "unverified": "未验证",
-    "ok": "正常完成",
+    "complete": ("已完成", "Complete"),
+    "partial": ("部分完成", "Partial"),
+    "failed": ("运行失败", "Failed"),
+    "stopped": ("已停止", "Stopped"),
+    "running": ("运行中", "Running"),
+    "pass": ("通过", "Pass"),
+    "fail": ("未通过", "Fail"),
+    "error": ("运行错误", "Error"),
+    "unverified": ("未验证", "Unverified"),
+    "ok": ("正常完成", "OK"),
 }
+_METRICS = {
+    "input_tps": ("输入 · token/s", "Input · token/s"),
+    "prompt_tps": ("MLX 提示 · token/s", "MLX prompt · token/s"),
+    "cache_hits": ("命中 token", "Cached tokens"),
+    "reasoning_tokens": ("思考 token", "Reasoning tokens"),
+    "draft_tokens": ("草稿 token", "Draft tokens"),
+    "accepted_tokens": ("采纳 token", "Accepted tokens"),
+    "draft_acceptance": ("草稿采纳率", "Draft acceptance"),
+    "error_rate": ("错误率", "Error rate"),
+    "hallucination_rate": ("幻觉率", "Hallucination rate"),
+    "generation_tps": ("生成 · token/s", "Generation · token/s"),
+    "throughput_tps": ("总吞吐 · token/s", "Throughput · token/s"),
+    "ttft_s": ("首段正文 · 秒", "First text · s"),
+    "total_s": ("整题 · 秒", "Completion · s"),
+    "cold_s": ("冷启动 · 秒", "Cold · s"),
+    "warm_s": ("热启动 · 秒", "Warm · s"),
+    "cold_ttft_s": ("冷首段 · 秒", "Cold first text · s"),
+    "warm_ttft_s": ("热首段 · 秒", "Warm first text · s"),
+    "load_s": ("加载 · 秒", "Load · s"),
+    "decline_pct": ("降速 · %", "Slowdown · %"),
+    "accuracy": ("平均通过率", "Mean pass rate"),
+    "items_s": ("条目 / 秒", "Items/s"),
+    "recall_at_1": ("Recall@1", "Recall@1"),
+    "mrr": ("MRR", "MRR"),
+    "bandwidth_pct": ("带宽占用 · %", "Bandwidth used · %"),
+}
+_RATIOS = {
+    "accuracy",
+    "recall_at_1",
+    "draft_acceptance",
+    "error_rate",
+    "hallucination_rate",
+}
+_AXES = {
+    "context": ("上下文", "Context"),
+    "concurrency": ("并发", "Concurrency"),
+    "kv": ("KV 缓存", "KV cache"),
+    "runtime": ("运行时", "Runtime"),
+    "speculative": ("推测解码", "Speculative decoding"),
+}
+
+
+def _t(zh, en):
+    return en if _ENGLISH.get() else zh
+
+
+def _label(key, catalog=_METRICS):
+    return _text(_t(*catalog[key]) if key in catalog else key)
 
 
 def _text(value):
@@ -53,14 +113,14 @@ def _num(value, digits=2, *, signed=False, percent=False):
 
 def _stat(row, key):
     data = row.get("metrics", {}).get(key, {})
-    pct = key in ("accuracy", "error_rate")
+    pct = key in _RATIOS
     digits = 1 if pct else 3 if key.endswith("_s") and key != "requests_s" else 2
     mean = _num(data.get("mean"), digits, percent=pct)
     if mean == "—":
         return mean
     lo = _num(data.get("low"), digits, percent=pct)
     hi = _num(data.get("high"), digits, percent=pct)
-    interval = f"{lo} – {hi}" if "—" not in (lo, hi) else "区间未测"
+    interval = f"{lo} – {hi}" if "—" not in (lo, hi) else _t("区间未测", "No interval")
     source = ""
     if key == "generation_tps":
         methods = {
@@ -70,15 +130,17 @@ def _stat(row, key):
             if "generation_tps" in call
         }
         if "estimated" in methods:
-            source = '<small class="warn">含客户端估算</small>'
+            source = f'<small class="warn">{_t("含客户端估算", "Includes estimates")}</small>'
         elif None in methods:
-            source = '<small class="warn">来源未核实</small>'
+            source = (
+                f'<small class="warn">{_t("来源未核实", "Unverified source")}</small>'
+            )
     return f"<strong>{mean}</strong><small>{interval} · n={_text(data.get('n'))}</small>{source}"
 
 
 def _badge(status):
     color = "good" if status in ("complete", "pass", "ok") else "warn"
-    return f'<span class="badge {color}">{_text(_STATES.get(status, status))}</span>'
+    return f'<span class="badge {color}">{_label(status, _STATES)}</span>'
 
 
 def _table(headings, body):
@@ -95,33 +157,40 @@ def _table(headings, body):
     )
 
 
-def _delta(row, base, key):
-    """Require the stored workload evidence, including both sides of the comparison."""
-    if not base or row.get("status") != "complete":
+def _delta(row, complete, key):
+    """Require the stored evidence for this comparison pair."""
+    if not complete or row["status"] != "complete":
         return "—"
-    if row is base:
-        return '<span class="base">基准</span>'
+    if row is next(iter(complete.values())):
+        return f'<span class="base">{_t("基准", "Baseline")}</span>'
     comparison = row.get("comparison") or {}
+    base = complete.get(comparison.get("baseline"))
     if (
-        comparison.get("baseline") != base["model"]
+        not base
         or comparison.get("identical_workload") is not True
         or not row.get("workload")
         or row["workload"] != base.get("workload")
+        or any(
+            (row.get("variant") or {}).get(k) != (base.get("variant") or {}).get(k)
+            for k in ("context", "concurrency")
+        )
     ):
-        return '<span class="warn">任务不一致或未核实</span>'
-    if key == "accuracy" and (row.get("unverified") or base.get("unverified")):
-        return '<span class="warn">判定不全</span>'
+        return f'<span class="warn">{_t("任务不一致或未核实", "Different or unverified task")}</span>'
+    if row.get("unverified") or base.get("unverified"):
+        return f'<span class="warn">{_t("判定不全", "Incomplete grading")}</span>'
     stats = comparison.get("metrics", {}).get(key, {})
     difference = stats.get("difference")
     if difference is None:
         return "—"
-    if key == "accuracy":
-        return _num(100 * difference, 1, signed=True) + " 个百分点"
-    amount = _num(difference, 2, signed=True)
-    relative = _num(stats.get("percent"), 1, signed=True)
-    return (
-        amount + " token/s" + (f"<small>{relative}%</small>" if relative != "—" else "")
-    )
+    if key in _RATIOS:
+        amount = _num(100 * difference, 1, signed=True) + _t(" 个百分点", " pp")
+    else:
+        unit = " s" if key.endswith("_s") else " token/s"
+        amount = _num(difference, 3 if unit == " s" else 2, signed=True) + unit
+        relative = _num(stats.get("percent"), 1, signed=True)
+        if relative != "—":
+            amount += f"<small>{relative}%</small>"
+    return amount + f"<small>vs {_text(base['model'])}</small>"
 
 
 def _model(row):
@@ -131,19 +200,53 @@ def _model(row):
     return f"{name}<small>{_badge(row['status'])}{hint}</small>"
 
 
-def _timings(rows, base, stress):
-    key = "throughput_tps" if stress else "generation_tps"
-    header = ["模型", "总吞吐 · token/s" if stress else "生成 · token/s", "相对基准"]
-    header += (
-        ["请求 / 秒", "请求 P50 · 秒", "请求 P95 · 秒"]
-        if stress
-        else ["首段正文 · 秒", "整题 · 秒", "输入 / 输出 token"]
+def _timings(rows, complete, suite):
+    main = {"stress": "throughput_tps", "startup": "cold_s"}.get(
+        suite, "generation_tps"
     )
-    header.append("错误 / 样本")
+    header = [_t("模型", "Model"), _label(main), _t("相对基准", "Difference")]
+    if suite == "stress":
+        header.extend(
+            [
+                _t("请求 / 秒", "Requests/s"),
+                _t("请求 P50 · 秒", "P50 · s"),
+                _t("请求 P95 · 秒", "P95 · s"),
+            ]
+        )
+        note = _t(
+            "总吞吐按每批成功请求的输出 token 总数除以该批墙钟耗时。P50 和 P95 使用有计时的成功请求。",
+            "Throughput divides successful output tokens by elapsed time per batch. P50 and P95 cover timed successful requests.",
+        )
+    elif suite == "startup":
+        keys = ["warm_s", "load_s", "cold_ttft_s", "warm_ttft_s"]
+        header.extend(map(_label, keys))
+        note = _t(
+            "冷启动耗时包含加载与首次请求。热启动耗时使用紧接着的第二次请求。",
+            "Cold time includes loading and the first request. Warm time covers the next request.",
+        )
+    else:
+        header.extend(
+            [
+                _label("ttft_s"),
+                _label("total_s"),
+                _t("输入 / 输出 token", "Tokens in / out"),
+            ]
+        )
+        note = _t(
+            "输入与输出为后端报告的平均实际 token 数。分词器、缓存命中或提前停止均可能影响速度。",
+            "Token counts are actual backend means. Tokenization, cache hits and early stops may affect speed.",
+        )
+        if suite == "soak":
+            header.append(_label("decline_pct"))
+            note = _t(
+                "比较每轮开头和结尾各约 20% 的生成速度，至少需要五个有效样本。正值表示减速。仅凭速度无法判定降频。",
+                "Slowdown compares the first and last fifths of each run with at least five readings. Positive values mean slower generation. This alone cannot identify throttling.",
+            )
+    header.append(_t("错误 / 样本", "Errors / samples"))
     body = []
     for row in rows:
-        cells = [_model(row), _stat(row, key), _delta(row, base, key)]
-        if stress:
+        cells = [_model(row), _stat(row, main), _delta(row, complete, main)]
+        if suite == "stress":
             latency = row.get("latency_s", {})
             cells.extend(
                 [
@@ -153,6 +256,8 @@ def _timings(rows, base, stress):
                     + f"<small>n={_text(latency.get('n'))}</small>",
                 ]
             )
+        elif suite == "startup":
+            cells.extend(_stat(row, k) for k in keys)
         else:
             counts = [
                 _num(row["metrics"].get(k, {}).get("mean"), 1)
@@ -161,45 +266,48 @@ def _timings(rows, base, stress):
             cells.extend(
                 [_stat(row, "ttft_s"), _stat(row, "total_s"), " / ".join(counts)]
             )
+            if suite == "soak":
+                cells.append(_stat(row, "decline_pct"))
         cells.append(
             f"{_text(row['errors'])} / {_text(row['count'])}"
             if row["count"]
-            else "无样本"
+            else _t("无样本", "No samples")
         )
         body.append(cells)
-    note = (
-        "总吞吐按每批成功请求的输出 token 总数除以该批墙钟耗时。P50 和 P95 使用有计时的成功请求。"
-        if stress
-        else "输入与输出为后端报告的平均实际 token 数。分词器、缓存命中或提前停止均可能影响速度。"
-    )
     return _table(header, body) + f"<p>{note}</p>"
 
 
-def _quality(rows, base):
+def _quality(rows, complete, suite):
+    extra = (
+        ["items_s", "recall_at_1", "mrr"] if suite in ("embedding", "reranker") else []
+    )
+    if suite == "hallucination":
+        extra.append("hallucination_rate")
     header = [
-        "模型",
-        "通过 / 已判",
-        "平均通过率",
-        "相对基准",
-        "未通过",
-        "未验证",
-        "运行错误",
+        _t("模型", "Model"),
+        _t("通过 / 已判", "Pass / graded"),
+        _label("accuracy"),
+        _t("相对基准", "Difference"),
+        *map(_label, extra),
+        _t("未通过", "Failed"),
+        _t("未验证", "Unverified"),
+        _t("运行错误", "Errors"),
     ]
     body = []
     for row in rows:
         judged, passed = row["judged"], row["passed"]
-        verdict = f"{_text(passed)} / {_text(judged)}" if judged else "未判定"
-        meter = (
-            f'<meter min="0" max="1" value="{passed / judged:.5f}"></meter>'
-            if judged
-            else ""
+        verdict = (
+            f"{_text(passed)} / {_text(judged)}" if judged else _t("未判定", "Ungraded")
         )
+        if judged:
+            verdict += f'<meter min="0" max="1" value="{passed / judged:.5f}"></meter>'
         body.append(
             [
                 _model(row),
-                verdict + meter,
+                verdict,
                 _stat(row, "accuracy"),
-                _delta(row, base, "accuracy"),
+                _delta(row, complete, "accuracy"),
+                *(_stat(row, k) for k in extra),
                 _text(judged - passed),
                 _text(row["unverified"]),
                 _text(row["errors"]),
@@ -208,22 +316,178 @@ def _quality(rows, base):
     return _table(header, body)
 
 
+def _valid(x):
+    return type(x) in (int, float) and math.isfinite(x)
+
+
+def _trace(points, *, marks=False):
+    """Build SVG from numeric coordinates only. Break paths at missing samples."""
+    valid = [y for x, y in points if _valid(x) and _valid(y)]
+    xs = [x for x, _ in points if _valid(x)]
+    if not valid:
+        return "<p>—</p>"
+    low, high = min(valid), max(valid)
+    left, right = min(xs), max(xs)
+    commands, dots = [], []
+    pen = False
+    for x, y in points:
+        if not _valid(x) or not _valid(y):
+            pen = False
+            continue
+        u = 4 + 392 * (x - left) / (right - left) if right > left else 200
+        v = 76 - 72 * (y - low) / (high - low) if high > low else 40
+        commands.append(f"{'L' if pen else 'M'}{u:.2f} {v:.2f}")
+        if marks or not pen:
+            dots.append(f'<circle cx="{u:.2f}" cy="{v:.2f}" r="3"/>')
+        pen = True
+    return (
+        f'<svg aria-hidden="true" viewBox="0 0 400 80"><path d="M4 4H396 M4 40H396 M4 76H396" stroke="#d7e5e3"/>'
+        f'<path d="{" ".join(commands)}" stroke="currentColor" stroke-width="2.6" fill="none"/>{"".join(dots)}</svg>'
+    )
+
+
+def _tile(title, points, unit, source=None):
+    data = [y for _, y in points if _valid(y)]
+    hint = f"<small>{_text(source)}</small>" if source else ""
+    if data:
+        text = f"{_num(min(data))} – {_num(max(data))} {unit} · n={len(data)}"
+    else:
+        text = _t("暂无读数", "No readings")
+    return (
+        f"<article><b>{title}</b>{_trace(points)}<small>{text}</small>{hint}</article>"
+    )
+
+
+def _monitor(row):
+    telem = row.get("telemetry") or {}
+    samples = telem.get("samples") or []
+    traces = []
+    for rep, run in groupby(row.get("timeline", []), key=lambda p: p.get("repeat")):
+        points = [(p.get("elapsed_s"), p.get("generation_tps")) for p in run]
+        title = _t("持续运行", "Sustained generation") + " · " + _text(rep)
+        traces.append(_tile(title, points, "token/s", _num(points[-1][0]) + " s"))
+    if not samples and not traces:
+        return ""
+    info = []
+    if samples:
+        sensors = {
+            "cpu_pct": ("CPU", "%"),
+            "gpu_pct": ("GPU", "%"),
+            "memory_used_bytes": (_t("已用内存", "Memory used"), "GiB"),
+            "power_w": (_t("功耗", "Power"), "W"),
+            "temperature_c": (_t("温度", "Temperature"), "°C"),
+            "bandwidth_gbps": (_t("内存带宽", "Memory bandwidth"), "GB/s"),
+        }
+        for key, (title, unit) in sensors.items():
+            scale = 2**30 if key == "memory_used_bytes" else 1
+            points = [
+                (s.get("elapsed_s"), s[key] / scale if _valid(s.get(key)) else None)
+                for s in samples
+            ]
+            traces.append(_tile(title, points, unit, telem.get("sources", {}).get(key)))
+        fields = [
+            (_t("监测时长", "Duration"), "duration_s", "s"),
+            (_t("能耗", "Energy"), "energy_j", "J"),
+            (_t("每 token 能耗", "Per token"), "joules_per_token", "J/token"),
+            (_t("功耗覆盖率", "Power coverage"), "energy_coverage_pct", "%"),
+        ]
+        values = [
+            f"{label} {_num(telem.get(key), 3)} {unit}"
+            if _valid(telem.get(key))
+            else f"{label} —"
+            for label, key, unit in fields
+        ]
+        if telem.get("thermal_state"):
+            values.append(_t("热状态 ", "Thermal ") + _text(telem["thermal_state"]))
+        if telem.get("throttled") is True:
+            values.append(_t("检测到降频", "Throttling detected"))
+        info.append(" · ".join(values))
+        info.append(
+            _t(
+                "整机内存与功耗可能包含其他进程。",
+                "Power and memory readings may include other processes.",
+            )
+        )
+        info.extend(map(_text, telem.get("limitations", [])))
+    note = _t(
+        "横轴为经过时间。各图按自身范围缩放，缺失数据留空。",
+        "Each trace uses its observed range over elapsed time. Gaps indicate missing readings.",
+    )
+    title = _text(row["model"]) + " · " + _t("设备与运行曲线", "Device and run traces")
+    return (
+        f'<details><summary>{title}</summary><p>{note}</p><div class="tiles">{"".join(traces)}</div>'
+        + "".join(f"<p>{line}</p>" for line in info)
+        + "</details>"
+    )
+
+
+def _curves(curves):
+    if not curves:
+        return ""
+    title = _t("参数曲线", "Parameter sweeps")
+    note = _t(
+        "每条曲线按表格顺序等距绘制。缺少有效结果的点留空。建议并发为无错误档位中，吞吐达到最高值 90% 的最小并发数。",
+        "Points follow the table order with equal spacing. Invalid results leave gaps. Suggested concurrency is the lowest error-free setting reaching 90% of the best error-free throughput.",
+    )
+    result = [f'<section id="curves"><h2>{title}</h2><p>{note}</p>']
+    for i, curve in enumerate(curves):
+        axis = _label(curve["kind"], _AXES)
+        summary = " · ".join(
+            [axis, _label(curve["suite"], _SUITES), _text(curve["model"])]
+        )
+        if curve.get("knee") is not None:
+            summary += (
+                " · " + _t("建议并发 ", "Suggested concurrency ") + _text(curve["knee"])
+            )
+        points = curve["points"]
+        trace = _trace([(j, p.get("y")) for j, p in enumerate(points)], marks=True)
+        key = curve["metric"]
+        values = [
+            [
+                _text(p["label"]),
+                _num(p.get("y"), 3, percent=key in _RATIOS),
+                _num(p.get("ttft_s"), 3),
+                _num(p.get("p95_s"), 3),
+                _num(p.get("error_rate"), 1, percent=True),
+            ]
+            for p in points
+        ]
+        table = _table(
+            [axis, _label(key), _label("ttft_s"), "P95 · s", _label("error_rate")],
+            values,
+        )
+        result.append(
+            f'<details{" open" if i == 0 else ""}><summary>{summary}</summary><div class="sweep">{trace}{table}</div></details>'
+        )
+    return "".join(result) + "</section>"
+
+
 def _evidence(rows):
-    """Keep raw text and local paths out of the view, even if additional keys exist."""
+    """Keep raw text and local paths out of the view, even when present in JSON."""
     result = []
     for row in rows:
         identity = row.get("identity", {})
         memory = identity.get("memory") or {}
+        variant = row.get("variant") or {}
         meta = [
-            ("引擎", identity.get("engine")),
-            ("版本", identity.get("version")),
-            ("缓存策略", identity.get("cache_policy")),
-            ("分组大小", identity.get("group_size")),
-            ("内存峰值增量 / 字节", memory.get("peak_delta")),
-            ("交换增长 / 字节", memory.get("swap_growth")),
-            ("权重摘要", identity.get("digest")),
-            ("任务摘要", row.get("workload")),
-            ("名称中的精度提示", row.get("precision_hint")),
+            (_t("引擎", "Engine"), identity.get("engine")),
+            (_t("版本", "Version"), identity.get("version")),
+            (_t("缓存策略", "Cache policy"), identity.get("cache_policy")),
+            (_t("分组大小", "Group size"), identity.get("group_size")),
+            (_t("上下文", "Context"), variant.get("context")),
+            (_t("并发", "Concurrency"), variant.get("concurrency")),
+            (_t("KV 缓存", "KV cache"), variant.get("kv_type")),
+            (
+                _t("内存峰值增量 / 字节", "Peak memory delta / bytes"),
+                memory.get("peak_delta"),
+            ),
+            (_t("交换增长 / 字节", "Swap growth / bytes"), memory.get("swap_growth")),
+            (_t("权重摘要", "Weight digest"), identity.get("digest")),
+            (_t("任务摘要", "Task digest"), row.get("workload")),
+            (
+                _t("名称中的精度提示", "Precision hinted by name"),
+                row.get("precision_hint"),
+            ),
         ]
         fields = "".join(
             f"<dt>{k}</dt><dd>{_text(v)}</dd>" for k, v in meta if v is not None
@@ -244,46 +508,64 @@ def _evidence(rows):
                 ]
             )
         table = (
-            _table(["题号 / 并发序号", "轮次", "判定", "原因"], records)
+            _table(
+                [
+                    _t("题号 / 并发序号", "Task / slot"),
+                    _t("轮次", "Round"),
+                    _t("判定", "Verdict"),
+                    _t("原因", "Reason"),
+                ],
+                records,
+            )
             if records
             else ""
         )
         extra = [
-            ("input_tps", "输入 · token/s"),
-            ("prompt_tps", "MLX 提示 · token/s"),
-            ("cache_hits", "命中 token"),
-            ("reasoning_tokens", "思考 token"),
-            ("error_rate", "错误率"),
+            "input_tps",
+            "prompt_tps",
+            "cache_hits",
+            "reasoning_tokens",
+            "draft_tokens",
+            "accepted_tokens",
+            "draft_acceptance",
+            "error_rate",
+            "bandwidth_pct",
         ]
         if row["suite"] == "stress":
-            extra += [
-                ("generation_tps", "单请求生成 · token/s"),
-                ("ttft_s", "首段正文 · 秒"),
-            ]
+            extra.extend(["generation_tps", "ttft_s"])
         observed = [
-            [name, _stat(row, key)] for key, name in extra if key in row["metrics"]
+            [_label(key), _stat(row, key)] for key in extra if key in row["metrics"]
         ]
         if observed:
-            table = _table(["补充指标", "均值与区间"], observed) + table
+            table = (
+                _table(
+                    [
+                        _t("补充指标", "More metrics"),
+                        _t("均值与区间", "Mean and interval"),
+                    ],
+                    observed,
+                )
+                + table
+            )
+        result.append(_monitor(row))
         result.append(
-            f"<details><summary>{_text(row['model'])} · 运行依据</summary>"
+            f"<details><summary>{_text(row['model'])} · {_t('运行依据', 'Run evidence')}</summary>"
             f"{reason}<dl>{fields}</dl>{table}</details>"
         )
     return "".join(result)
 
 
 def _section(suite, rows, index):
-    base = next((r for r in rows if r["status"] == "complete"), None)
+    complete = {r["model"]: r for r in rows if r["status"] == "complete"}
     if not rows:
-        body = "<p>本轮未收到该套件的结果。</p>"
-    elif suite in ("performance", "stress"):
-        body = _timings(rows, base, suite == "stress")
+        body = _t(
+            "<p>本轮未收到该套件的结果。</p>", "<p>No results for this suite.</p>"
+        )
+    elif suite in ("performance", "stress", "startup", "soak"):
+        body = _timings(rows, complete, suite)
     else:
-        body = _quality(rows, base)
-    return (
-        f'<section id="s{index}"><h2>{_text(_SUITES.get(suite, suite))}</h2>'
-        f"{body}{_evidence(rows)}</section>"
-    )
+        body = _quality(rows, complete, suite)
+    return f'<section id="s{index}"><h2>{_label(suite, _SUITES)}</h2>{body}{_evidence(rows)}</section>'
 
 
 _STYLE = """
@@ -317,6 +599,12 @@ meter{display:block;max-width:100%;width:98px;height:11px;margin-top:6px}meter::
 details{border-top:1px solid var(--line)}summary{cursor:pointer;padding:9px 0;color:var(--accent);font-size:14px}
 dl{display:grid;grid-template-columns:minmax(6em,auto) 1fr;gap:6px 14px;font-size:13px}dd{margin:0;color:var(--sub)}
 footer{padding:12px}
+.tiles,.sweep{display:grid;align-items:center;grid-template-columns:repeat(auto-fit,minmax(min(100%,280px),1fr));gap:12px}
+article{padding:14px;border-radius:11px;background:#f4f9f7}
+svg{display:block;width:100%;margin:10px auto;color:#08786c;fill:currentColor}
+article:nth-child(2n) svg{color:#5162ba}
+.sweep{grid-template-columns:minmax(0,2fr) minmax(0,3fr)}
+@media(max-width:850px){.sweep{grid-template-columns:minmax(0,1fr)}}
 @media(max-width:700px){main{padding:12px}section,header,aside{padding:16px 12px}.grid{gap:12px}.grid b{font-size:18px}
 nav a{font-size:13px;padding:5px 9px}th,td{padding:10px 7px}tbody th{min-width:104px}th:first-child{position:sticky;left:0;background:#f3f7f6}}
 @media print{main{padding:0}nav{display:none}header,body{background:white;color:black}.meta,.grid small{color:black}
@@ -324,63 +612,111 @@ tr,details{break-inside:avoid}h2{break-after:avoid}.scroll{overflow:visible}td,t
 """
 
 
-def render(report: dict) -> str:
+def render(report: dict, language: str = "zh") -> str:
+    """Select only UI labels. Model names, identifiers and recorded reasons stay intact."""
+    token = _ENGLISH.set(language == "en")
+    try:
+        return _render(report)
+    finally:
+        _ENGLISH.reset(token)
+
+
+def _render(report):
     settings, rows = report.get("settings", {}), report.get("rows", [])
     suites = list(
         dict.fromkeys([*report.get("suites", []), *(r["suite"] for r in rows)])
     )
     models = report.get("models") or {r["model"] for r in rows}
     marker = (
-        '<span class="badge warn">合成回放 · 非实机测量</span>'
+        f'<span class="badge warn">{_t("合成回放 · 非实机测量", "Synthetic replay · simulated data")}</span>'
         if report.get("synthetic")
         else ""
     )
     links = "".join(
-        f'<a href="#s{i}">{_text(_SUITES.get(s, s))}</a>' for i, s in enumerate(suites)
+        f'<a href="#s{i}">{_label(s, _SUITES)}</a>' for i, s in enumerate(suites)
     )
     sections = "".join(
         _section(s, [r for r in rows if r["suite"] == s], i)
         for i, s in enumerate(suites)
     )
+    if report.get("curves"):
+        links += f'<a href="#curves">{_t("参数曲线", "Parameter sweeps")}</a>'
+        sections += _curves(report["curves"])
+    if not sections:
+        sections = _t(
+            "<section>尚无可显示的结果。</section>",
+            "<section>No results available.</section>",
+        )
     settings_grid = [
-        ("模型", len(models)),
-        ("上下文", settings.get("context")),
-        ("目标输入", settings.get("input_tokens")),
-        ("输出上限", settings.get("output_tokens")),
-        ("重复次数", settings.get("repeat")),
-        ("预热次数", settings.get("warmup")),
+        (_t("模型 / 配置", "Configurations"), len(models)),
+        (_t("上下文", "Context"), settings.get("contexts") or settings.get("context")),
+        (_t("目标输入", "Target input"), settings.get("input_tokens")),
+        (_t("输出上限", "Output limit"), settings.get("output_tokens")),
+        (_t("重复次数", "Repetitions"), settings.get("repeat")),
+        (_t("预热次数", "Warmups"), settings.get("warmup")),
     ]
     if "stress" in suites:
-        settings_grid.append(("压力测试并发", settings.get("concurrency")))
+        settings_grid.append(
+            (
+                _t("压力测试并发", "Concurrency"),
+                settings.get("concurrencies") or settings.get("concurrency"),
+            )
+        )
     grid = "".join(
-        f"<div><small>{name}</small><b>{_num(value, 0)}</b></div>"
+        f"<div><small>{name}</small><b>{_text(value) if isinstance(value, str) else _num(value, 0)}</b></div>"
         for name, value in settings_grid
     )
     reason = (
         f'<p class="warn">{_text(report["reason"])}</p>' if report.get("reason") else ""
     )
-    hint = (
-        "<p>量化版本按名称发现。只有同源、同模板、同运行时等条件均核实后，才适合将差异归因于位宽。</p>"
-        if report.get("quant_sweep")
-        else ""
-    )
+    notes = [
+        _t(
+            "差值为当前均值减去首个匹配基准的均值。仅比较任务、上下文、并发和有效轮数匹配的结果。实际分词与输出量仍可能不同。",
+            "Differences subtract the first matching baseline mean. Tasks, context, concurrency and valid round counts must match. Tokenization and output lengths may still differ.",
+        ),
+        _t(
+            "均值下方显示按重复轮次自助抽样的 95% 区间，n 为有效轮数。单轮不估计区间。小样本仅供复核，缺失值以破折号表示。",
+            "Means include 95% bootstrap intervals across n rounds when n ≥ 2. Treat small samples cautiously. Dashes mark missing values.",
+        ),
+        _t(
+            "通过数汇总各轮已判题目。平均通过率对每轮等权，未验证与运行错误单列。运行完成不代表答案正确。",
+            "Pass counts pool graded tasks. The mean pass rate weights rounds equally. Unverified tasks and errors are separate. Completed runs can include wrong answers.",
+        ),
+    ]
+    if report.get("quant_sweep"):
+        notes.append(
+            _t(
+                "量化版本按名称发现。只有同源、同模板、同运行时等条件均核实后，才适合将差异归因于位宽。",
+                "Quantized variants were detected by name. Verify model origin, template and runtime before attributing differences to bit width.",
+            )
+        )
+    if settings.get("cross_runtime"):
+        notes.append(
+            _t(
+                "跨运行时比较需要另行核实权重、量化与提示模板。",
+                "Verify weights, quantization and prompt templates when comparing runtimes.",
+            )
+        )
     device = report.get("device") or {}
+    title = _t("评测实验室", "Benchmark Lab")
+    count = _t(
+        f"{len(suites)} 项评测",
+        "1 suite" if len(suites) == 1 else f"{len(suites)} suites",
+    )
     return f"""<!doctype html>
-<html lang="zh-CN"><head><meta charset="utf-8">
+<html lang="{_t("zh-CN", "en")}"><head><meta charset="utf-8">
 <meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; base-uri 'none'; form-action 'none'">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>LocalBench · 评测实验室 · {_text(report["run"])}</title>
+<title>LocalBench · {title} · {_text(report["run"])}</title>
 <style>{_STYLE}</style></head><body><main>
 <header><div class="brand"><b><i>▂▅▇</i>LocalBench</b>{marker}</div>
-<h1>评测实验室 · {len(suites)} 项评测</h1>
+<h1>{title} · {count}</h1>
 <div class="meta">{_badge(report.get("status"))}<span>{_text(report.get("backend"))}</span>
-<span>客户端设备 · {_text(device.get("chip"))}</span><span>{_stamp(report.get("created"))}</span></div>
+<span>{_t("客户端设备", "Client")} · {_text(device.get("chip"))}</span><span>{_stamp(report.get("created"))}</span></div>
 <div class="grid">{grid}</div></header>
 <nav>{links}</nav>{reason}
-<aside><b>如何读这份报告</b>
-<p>每项以首个完成的模型为基准。任务摘要一致时，差值为当前模型均值减基准均值。摘要相同仍可能存在分词和实际输出量差异。</p>
-<p>均值下方显示按重复轮次自助抽样的 95% 区间，n 为有效轮数。单轮不估计区间。小样本仅供复核，缺失值以破折号表示。</p>
-<p>通过数汇总各轮已判题目。平均通过率对每轮等权，未验证与运行错误单列。运行完成不代表答案正确。</p>{hint}</aside>
-{sections or "<section>尚无可显示的结果。</section>"}
-<footer>LocalBench v{_text(report.get("version"))} · 种子 {_text(settings.get("seed"))} · 运行 {_text(report["run"])}</footer>
+<aside><b>{_t("如何读这份报告", "Reading the report")}</b>
+{"".join(f"<p>{note}</p>" for note in notes)}</aside>
+{sections}
+<footer>LocalBench v{_text(report.get("version"))} · {_t("种子", "Seed")} {_text(settings.get("seed"))} · {_t("运行", "Run")} {_text(report["run"])}</footer>
 </main></body></html>"""

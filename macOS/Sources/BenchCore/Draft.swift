@@ -1,27 +1,27 @@
 import Foundation
 
-public enum Preset: String, CaseIterable, Identifiable {
+public enum Preset: String, CaseIterable, Identifiable, Codable {
     case quick, standard, studio
     public var id: String { rawValue }
 
     public var title: String {
         switch self {
-        case .quick: return "快速检查"
-        case .standard: return "日常对比"
-        case .studio: return "大模型验证"
+        case .quick: return tr("快速检查", "Quick check")
+        case .standard: return tr("日常对比", "Daily comparison")
+        case .studio: return tr("大模型验证", "Large model validation")
         }
     }
 
     public var detail: String {
         switch self {
-        case .quick: return "每套做 1 次首跑、1 次预热和 5 次短测。"
-        case .standard: return "快速检查后比较 20 道中文题，可加测 Python。"
-        case .studio: return "日常对比后每档检索 9 题，目标档通过后持续测试 30 分钟。"
+        case .quick: return tr("每套做 1 次首跑、1 次预热和 5 次短测。", "One first run, one warmup and five short tests per setup.")
+        case .standard: return tr("快速检查后比较 20 道中文题，可加测 Python。", "Follow the quick check with 20 Chinese questions and optional Python tests.")
+        case .studio: return tr("日常对比后每档检索 9 题，目标档通过后持续测试 30 分钟。", "Follow the daily test with 9 retrieval tasks per context. A passing target gets a 30-minute stability test.")
         }
     }
 }
 
-public struct Draft: Equatable {
+public struct Draft: Equatable, Codable {
     public static let tiers = [8192, 32768, 65536, 131072]
     public var a = ""
     public var b = ""

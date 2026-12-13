@@ -1,6 +1,6 @@
 import Foundation
 
-public enum LabBackend: String, CaseIterable, Identifiable {
+public enum LabBackend: String, CaseIterable, Identifiable, Codable {
     case demo, mlx, ollama, gguf, lmstudio, llamaCpp = "llama.cpp", omlx, openai
     case ollamaAPI = "ollama-api"
 
@@ -8,14 +8,14 @@ public enum LabBackend: String, CaseIterable, Identifiable {
 
     public var title: String {
         switch self {
-        case .demo: return "合成回放"
+        case .demo: return tr("合成回放", "Synthetic replay")
         case .mlx: return "MLX-LM"
-        case .ollama: return "受管 Ollama"
-        case .gguf: return "本地 GGUF"
+        case .ollama: return tr("受管 Ollama", "Managed Ollama")
+        case .gguf: return tr("本地 GGUF", "Local GGUF")
         case .lmstudio: return "LM Studio"
         case .llamaCpp: return "llama.cpp"
         case .omlx: return "oMLX"
-        case .openai: return "OpenAI 兼容服务"
+        case .openai: return tr("OpenAI 兼容服务", "OpenAI-compatible API")
         case .ollamaAPI: return "Ollama API"
         }
     }
@@ -32,33 +32,43 @@ public enum LabBackend: String, CaseIterable, Identifiable {
 
     public func supports(_ suite: LabSuite) -> Bool {
         switch suite {
-        case .vision: return self == .demo || endpoint != nil
-        case .agent, .tools, .stress: return self == .demo || self == .gguf || endpoint != nil
+        case .vision, .embedding, .reranker: return self == .demo || endpoint != nil
+        case .startup: return endpoint == nil
+        case .agent, .tools, .stress, .memory: return self == .demo || self == .gguf || endpoint != nil
         default: return true
         }
     }
 }
 
-public enum LabSuite: String, CaseIterable, Identifiable {
+public enum LabSuite: String, CaseIterable, Identifiable, Codable {
     case performance, math, logic, code, long, vision, tools, agent, custom, stress
+    case hallucination, instruction, structured, memory, startup, soak, embedding, reranker
     public var id: String { rawValue }
     public var title: String {
         switch self {
-        case .performance: return "推理性能"
-        case .math: return "数学"
-        case .logic: return "逻辑推理"
-        case .code: return "编程"
-        case .long: return "长文检索"
-        case .vision: return "视觉理解"
-        case .tools: return "工具调用"
-        case .agent: return "多步任务"
-        case .custom: return "自定义题集"
-        case .stress: return "并发压力"
+        case .performance: return tr("推理性能", "Inference")
+        case .math: return tr("数学", "Math")
+        case .logic: return tr("逻辑推理", "Logic")
+        case .code: return tr("编程", "Coding")
+        case .long: return tr("长文检索", "Long context")
+        case .vision: return tr("视觉理解", "Vision")
+        case .tools: return tr("工具调用", "Tool use")
+        case .agent: return tr("多步任务", "Agent")
+        case .custom: return tr("自定义题集", "Custom dataset")
+        case .stress: return tr("并发压力", "Concurrency")
+        case .hallucination: return tr("幻觉检测", "Hallucination")
+        case .instruction: return tr("指令遵循", "Instructions")
+        case .structured: return tr("结构化输出", "Structured output")
+        case .memory: return tr("多轮记忆", "Chat memory")
+        case .startup: return tr("启动延迟", "Startup")
+        case .soak: return tr("持续运行", "Endurance")
+        case .embedding: return tr("向量检索", "Embeddings")
+        case .reranker: return tr("重排序", "Reranking")
         }
     }
 }
 
-public struct LabDraft: Equatable {
+public struct LabDraft: Equatable, Codable {
     public private(set) var backend = LabBackend.demo
     public var models = ["demo:a", "demo:b"]
     public var endpoint = ""
@@ -73,6 +83,7 @@ public struct LabDraft: Equatable {
     public var warmup = 1
     public var timeout = 120
     public var seed = 42
+    public var experiments = LabExperiments()
 
     public init() {}
 
@@ -84,6 +95,10 @@ public struct LabDraft: Equatable {
         suites = suites.filter { value.supports($0) }
         if suites.isEmpty { suites = [.performance] }
         sweep = false
+        experiments.peers = []
+        experiments.autoRuntime = false
+        experiments.draft = ""
+        experiments.kvTypes = []
     }
 
     public mutating func add(_ name: String) {
@@ -97,38 +112,44 @@ public struct LabDraft: Equatable {
               parts.scheme == "http" || parts.scheme == "https",
               let host = parts.host?.lowercased(), parts.port != 0,
               parts.user == nil, parts.password == nil, parts.query == nil, parts.fragment == nil
-        else { return "服务地址须为本机 HTTP(S) 回环地址，不能包含密钥。" }
+        else { return tr("服务地址须为本机 HTTP(S) 回环地址，不能包含密钥。", "Use a local HTTP(S) loopback URL without credentials.") }
         let pieces = host.components(separatedBy: ".")
         let ipv4 = pieces.count == 4 && pieces.first == "127" && pieces.allSatisfy { UInt8($0) != nil }
         if !ipv4 && !["localhost", "[::1]", "::1"].contains(host) {
-            return "只允许本机回环地址。"
+            return tr("只允许本机回环地址。", "Only loopback URLs are allowed.")
         }
         return nil
     }
 
     public var issue: String? {
         if let error = endpointError { return error }
-        if models.isEmpty { return "请先添加一个本地模型。" }
-        if models.count > 64 { return "一次最多选择 64 个模型。" }
+        if let error = experiments.issue(for: self) { return error }
+        if models.isEmpty { return tr("请先添加一个本地模型。", "Add a local model first.") }
+        if models.count > 64 { return tr("一次最多选择 64 个模型。", "Select up to 64 models per run.") }
         if (backend == .mlx || backend == .gguf) && !models.allSatisfy({ $0.hasPrefix("/") }) {
-            return "请使用文件选择器或填写绝对路径。"
+            return tr("请使用文件选择器或填写绝对路径。", "Use the file picker or enter an absolute path.")
         }
-        if suites.isEmpty { return "至少选择一套评测。" }
-        if suites.contains(.custom) && dataset.isEmpty { return "请选择 JSONL 题集。" }
-        if suites.contains(where: { !backend.supports($0) }) { return "当前入口不支持所选评测。" }
-        if !(1024...131072).contains(context) { return "上下文范围为 1024 至 131072。" }
+        if suites.isEmpty { return tr("至少选择一套评测。", "Select at least one suite.") }
+        if suites.contains(.custom) && dataset.isEmpty { return tr("请选择本地题集。", "Select a local dataset.") }
+        if suites.contains(where: { !backend.supports($0) }) { return tr("当前入口不支持所选评测。", "The selected backend does not support this suite.") }
+        if !(1024...131072).contains(context) { return tr("上下文范围为 1024 至 131072。", "Context must be between 1024 and 131072.") }
         if !(1...65536).contains(inputTokens) || !(1...8192).contains(outputTokens) {
-            return "输入须为 1 至 65536，输出须为 1 至 8192。"
+            return tr("输入须为 1 至 65536，输出须为 1 至 8192。", "Input must be 1–65536 and output 1–8192.")
         }
-        if outputTokens >= context || ((suites.contains(.performance) || suites.contains(.stress))
-            && inputTokens + outputTokens > context) {
-            return "请扩大上下文或减少输入与输出。"
+        let windows = experiments.contexts.components(separatedBy: ",").compactMap {
+            Int($0.trimmingCharacters(in: .whitespaces))
         }
-        if suites.contains(.long) && outputTokens > 256 { return "长文评测的输出上限为 256 token。" }
-        if !(1...86400).contains(timeout) { return "超时范围为 1 至 86400 秒。" }
-        if !(1...100).contains(repeats) || !(0...5).contains(warmup) { return "重复或预热次数超出范围。" }
-        if !(1...16).contains(concurrency) { return "并发数范围为 1 至 16。" }
-        if !(0...2_147_483_647).contains(seed) { return "种子范围为 0 至 2147483647。" }
+        let shortest = windows.min() ?? context
+        let prompt = windows.isEmpty ? inputTokens : 32
+        let speedSuite = !suites.isDisjoint(with: [.performance, .stress, .startup, .soak])
+        if outputTokens >= shortest || (speedSuite && prompt + outputTokens > shortest) {
+            return tr("请扩大上下文或减少输入与输出。", "Increase the context or reduce input and output.")
+        }
+        if suites.contains(.long) && outputTokens > 256 { return tr("长文评测的输出上限为 256 token。", "Long-context output is limited to 256 tokens.") }
+        if !(1...86400).contains(timeout) { return tr("超时范围为 1 至 86400 秒。", "Timeout must be 1–86400 seconds.") }
+        if !(1...100).contains(repeats) || !(0...5).contains(warmup) { return tr("重复或预热次数超出范围。", "Repetitions or warmups are outside the allowed range.") }
+        if !(1...16).contains(concurrency) { return tr("并发数范围为 1 至 16。", "Concurrency must be between 1 and 16.") }
+        if !(0...2_147_483_647).contains(seed) { return tr("种子范围为 0 至 2147483647。", "Seed must be between 0 and 2147483647.") }
         return nil
     }
 
@@ -151,11 +172,12 @@ public struct LabDraft: Equatable {
         if timeout != 120 { args += ["--timeout", String(timeout)] }
         if suites.contains(.custom) { args += ["--dataset", dataset] }
         if sweep { args.append("--quant-sweep") }
-        return args
+        return args + experiments.arguments(for: self)
     }
 }
 
 public struct LabHistory: Decodable, Identifiable {
+    public let resumable: Bool?
     public let run, created, backend, status: String
     public let synthetic: Bool
     public let models, suites: [String]
@@ -184,6 +206,7 @@ public struct LabLatency: Decodable {
 public struct LabSample: Decodable {
     public struct Call: Decodable {
         public let generationTps: Double?
+        public let promptTokens, completionTokens, cacheHits: Double?
         public let generationSource: String?
     }
     public let id, status, reason: String?
@@ -192,6 +215,10 @@ public struct LabSample: Decodable {
 }
 
 public struct LabRow: Decodable {
+    public let telemetry: LabTelemetrySummary?
+    public let variant: LabVariant?
+    public let timeline: [LabSoakPoint]?
+    public let workload: String?
     public let model, suite, status: String
     public let passed, judged, count, errors: Int
     public let reason: String?
@@ -213,11 +240,19 @@ public struct LabRow: Decodable {
 }
 
 public struct LabSettings: Decodable {
+    public let kvTypes: String?
+    public let contexts, concurrencies, format: String?
+    public let limit, duration: Int?
+    public let speculative: Bool?
     public let context, inputTokens, outputTokens, seed, concurrency, timeout, warmup: Int?
     public let `repeat`: Int?
 }
 
 public struct LabReport: Decodable {
+    public let device: Device?
+    public let csv: String?
+    public let telemetry: LabTelemetrySummary?
+    public let curves: [LabSweepCurve]?
     public let run, created, backend, status: String
     public let reason, version: String?
     public let settings: LabSettings?

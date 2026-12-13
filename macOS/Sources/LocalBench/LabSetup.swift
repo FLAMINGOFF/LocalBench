@@ -15,6 +15,7 @@ struct LabSetup: View {
                     LabModels()
                     LabSuites()
                     LabOptions()
+                    ExperimentControls()
                 }.padding(22)
             }
             Divider()
@@ -23,15 +24,16 @@ struct LabSetup: View {
                     Label(error, systemImage: "exclamationmark.circle").foregroundStyle(.orange)
                 } else {
                     VStack(alignment: .leading, spacing: 4) {
-                        Text("\(draft.models.count) 个模型 · \(draft.suites.count) 套评测 · 重复 \(draft.repeats) 次")
+                        Text(tr("\(draft.models.count) 个模型 · \(draft.suites.count) 套评测 · 重复 \(draft.repeats) 次", "\(draft.models.count) models · \(draft.suites.count) suites · \(draft.repeats) repeats"))
                             .font(.headline)
-                        Text(draft.sweep ? "执行时查找已有量化版本，实际模型数以结果为准。" : "模型按队列顺序依次执行。")
+                        Text(draft.sweep ? tr("执行时查找已有量化版本，实际模型数以结果为准。", "Existing quantizations will be discovered at launch. See the report for the final model count.") : tr("模型按队列顺序依次执行。", "Models run in queue order."))
                             .font(.caption).foregroundStyle(.secondary)
                     }
                 }
                 Spacer()
+                PresetButton(lab: true)
                 Button { app.startLab() } label: {
-                    Label(draft.backend == .demo ? "运行合成示例" : "开始评测", systemImage: "play.fill")
+                    Label(draft.backend == .demo ? tr("运行合成示例", "Run synthetic demo") : tr("开始评测", "Start benchmark"), systemImage: "play.fill")
                 }
                 .buttonStyle(.borderedProminent).controlSize(.large).disabled(draft.issue != nil)
             }.padding()
@@ -54,20 +56,20 @@ private struct LabModels: View {
     }
 
     var body: some View {
-        Panel("模型队列", icon: "square.stack.3d.up") {
+        Panel(tr("模型队列", "Model queue"), icon: "square.stack.3d.up") {
             HStack {
-                Picker("入口", selection: backend) {
+                Picker(tr("入口", "Backend"), selection: backend) {
                     ForEach(LabBackend.allCases) { source in Text(source.title).tag(source) }
                 }.fixedSize()
                 if app.labDraft.backend.endpoint != nil {
-                    TextField("本机 API 地址", text: $app.labDraft.endpoint)
+                    TextField(tr("本机 API 地址", "Local API URL"), text: $app.labDraft.endpoint)
                         .onChange(of: app.labDraft.endpoint) { _ in app.labDiscovered = [] }
                 } else {
                     Spacer()
                 }
                 if app.labDraft.backend != .demo && app.labDraft.backend != .gguf {
                     Button { app.discoverLabModels() } label: {
-                        Label("发现模型", systemImage: "magnifyingglass")
+                        Label(tr("发现模型", "Find models"), systemImage: "magnifyingglass")
                     }.disabled(app.labDraft.endpointError != nil)
                 }
             }
@@ -77,28 +79,28 @@ private struct LabModels: View {
                     TextField(placeholder, text: $name).onSubmit(add)
                     if app.labDraft.backend == .mlx || app.labDraft.backend == .gguf {
                         Button { browse() } label: {
-                            Label(app.labDraft.backend == .gguf ? "选取文件" : "选取目录", systemImage: "folder")
+                            Label(app.labDraft.backend == .gguf ? tr("选取文件", "Choose file") : tr("选取目录", "Choose folder"), systemImage: "folder")
                         }
                     }
-                    Button("添加", action: add).disabled(name.trimmingCharacters(in: .whitespaces).isEmpty)
+                    Button(tr("添加", "Add"), action: add).disabled(name.trimmingCharacters(in: .whitespaces).isEmpty)
                 }
             }
             if !app.labDiscovered.isEmpty {
                 HStack {
-                    Menu("已发现 \(app.labDiscovered.count) 个模型") {
+                    Menu(tr("已发现 \(app.labDiscovered.count) 个模型", "Found \(app.labDiscovered.count) models")) {
                         ForEach(app.labDiscovered, id: \.self) { model in
                             Button(model) { app.labDraft.add(model) }
                                 .disabled(app.labDraft.models.contains(model))
                         }
                     }.fixedSize()
-                    Button("全部添加") { for model in app.labDiscovered { app.labDraft.add(model) } }
+                    Button(tr("全部添加", "Add all")) { for model in app.labDiscovered { app.labDraft.add(model) } }
                 }
             }
             queue
-            Toggle("自动加入同系列量化版本", isOn: $app.labDraft.sweep)
-                .help("搜索本机已经存在的量化版本，不下载或转换权重。")
+            Toggle(tr("自动加入同系列量化版本", "Include matching quantizations"), isOn: $app.labDraft.sweep)
+                .help(tr("搜索本机已经存在的量化版本，不下载或转换权重。", "Find existing local quantizations without downloading or converting weights."))
             if app.labDraft.sweep {
-                Text("按名称匹配同系列同规模的已有模型。来源和模板可能不同，结果仅供配置选型。")
+                Text(tr("按名称匹配同系列同规模的已有模型。来源和模板可能不同，结果仅供配置选型。", "Match existing models by name and size. Sources and templates may differ. Use results as a guide."))
                     .font(.caption).foregroundStyle(.secondary)
             }
         }
@@ -107,28 +109,28 @@ private struct LabModels: View {
 
     private var placeholder: String {
         switch app.labDraft.backend {
-        case .mlx: return "MLX-LM 模型目录的绝对路径"
-        case .gguf: return "GGUF 文件的绝对路径"
-        case .ollama: return "例如 qwen3:8b"
-        default: return "已安装的模型 ID"
+        case .mlx: return tr("MLX-LM 模型目录的绝对路径", "Absolute MLX-LM model directory")
+        case .gguf: return tr("GGUF 文件的绝对路径", "Absolute GGUF file path")
+        case .ollama: return tr("例如 qwen3:8b", "e.g. qwen3:8b")
+        default: return tr("已安装的模型 ID", "Installed model ID")
         }
     }
 
     @ViewBuilder private var hint: some View {
         if app.labDraft.backend == .demo {
             HStack {
-                Label("合成回放 · 仅用于体验流程，不代表本机性能。", systemImage: "info.circle")
+                Label(tr("合成回放 · 仅用于体验流程，不代表本机性能。", "Synthetic replay · Results do not reflect this Mac."), systemImage: "info.circle")
                     .foregroundStyle(.orange)
                 Spacer()
-                Button("重置示例") { app.labDraft = LabDraft() }
+                Button(tr("重置示例", "Reset demo")) { app.labDraft = LabDraft() }
             }
         } else if app.labDraft.backend.endpoint != nil {
-            Text("只连接本机回环地址。请确认所选服务不会转发题目，并已加载所需模型。")
+            Text(tr("只连接本机回环地址。请确认所选服务不会转发题目，并已加载所需模型。", "Only local loopback services are supported. Ensure the model is loaded and prompts are not forwarded."))
                 .foregroundStyle(.secondary)
         } else if app.labDraft.backend == .gguf {
-            Text("通过本地 llama-server 运行。分片模型请选择第一个分片。").foregroundStyle(.secondary)
+            Text(tr("通过本地 llama-server 运行。分片模型请选择第一个分片。", "Uses local llama-server. Select the first shard for split models.")).foregroundStyle(.secondary)
         } else {
-            Text("每个模型启动前分别检查内存。大上下文建议先用经典测试校准。").foregroundStyle(.secondary)
+            Text(tr("每个模型启动前分别检查内存。大上下文建议先用经典测试校准。", "Memory is checked before each model. Use Classic to calibrate large contexts first.")).foregroundStyle(.secondary)
         }
     }
 
@@ -142,14 +144,15 @@ private struct LabModels: View {
                             .foregroundStyle(.teal).frame(width: 24)
                         Text(models[i]).lineLimit(1).truncationMode(.middle).help(models[i])
                         Spacer()
+                        FavoriteButton(name: models[i])
                         Button { app.labDraft.models.swapAt(i, i - 1) } label: {
-                            Label("上移", systemImage: "chevron.up")
+                            Label(tr("上移", "Move up"), systemImage: "chevron.up")
                         }.disabled(i == 0)
                         Button { app.labDraft.models.swapAt(i, i + 1) } label: {
-                            Label("下移", systemImage: "chevron.down")
+                            Label(tr("下移", "Move down"), systemImage: "chevron.down")
                         }.disabled(i == models.count - 1)
                         Button { app.labDraft.models.remove(at: i) } label: {
-                            Label("从队列移除", systemImage: "minus.circle")
+                            Label(tr("从队列移除", "Remove from queue"), systemImage: "minus.circle")
                         }
                     }
                     .buttonStyle(.borderless).labelStyle(.iconOnly)
@@ -181,7 +184,7 @@ private struct LabSuites: View {
     @EnvironmentObject var app: Workspace
 
     var body: some View {
-        Panel("评测内容", icon: "checklist") {
+        Panel(tr("评测内容", "Suites"), icon: "checklist") {
             LazyVGrid(columns: [GridItem(.adaptive(minimum: 172), spacing: 10)], spacing: 10) {
                 ForEach(LabSuite.allCases) { suite in
                     let supported = app.labDraft.backend.supports(suite)
@@ -197,7 +200,7 @@ private struct LabSuites: View {
                                 Image(systemName: selected ? "checkmark.circle.fill" : "circle")
                                     .foregroundStyle(selected ? Color.teal : Color.secondary)
                             }
-                            Text(supported ? detail(suite) : "此入口不支持")
+                            Text(supported ? detail(suite) : tr("此入口不支持", "Unsupported backend"))
                                 .foregroundStyle(.secondary).font(.caption)
                         }.padding(11)
                             .background(selected ? Color.teal.opacity(0.10) : Color.secondary.opacity(0.055),
@@ -206,11 +209,12 @@ private struct LabSuites: View {
                                 .stroke(selected ? Color.teal.opacity(0.45) : Color.clear))
                             .contentShape(Rectangle())
                     }
-                    .buttonStyle(.plain).disabled(!supported).accessibilityValue(selected ? "已选" : "未选")
+                    .buttonStyle(.plain).disabled(!supported).accessibilityValue(selected ? tr("已选", "Selected") : tr("未选", "Unselected"))
                 }
             }
+            QuestionControls()
             if app.labDraft.suites.contains(.stress) {
-                Stepper("并发请求数　\(app.labDraft.concurrency)　·　仅影响压力测试",
+                Stepper(tr("并发请求数　\(app.labDraft.concurrency)　·　仅影响压力测试", "\(app.labDraft.concurrency) concurrent requests · Stress suite only"),
                         value: $app.labDraft.concurrency, in: 1...16)
             }
             if app.labDraft.suites.contains(.custom) { custom }
@@ -219,33 +223,54 @@ private struct LabSuites: View {
 
     private var custom: some View {
         VStack(alignment: .leading, spacing: 9) {
+            Picker(tr("题库格式", "Dataset format"), selection: $app.labDraft.experiments.format) {
+                ForEach(LabExperiments.formats, id: \.self) { name in Text(name.uppercased()).tag(name) }
+            }.fixedSize()
             HStack {
-                TextField("本地 JSONL 文件", text: $app.labDraft.dataset).textFieldStyle(.roundedBorder)
-                Button("选取题集") {
+                TextField(tr("本地题库文件", "Local dataset"), text: $app.labDraft.dataset).textFieldStyle(.roundedBorder)
+                Button(tr("选取题集", "Choose file")) {
                     let panel = NSOpenPanel()
-                    if let type = UTType(filenameExtension: "jsonl") { panel.allowedContentTypes = [type] }
                     if panel.runModal() == .OK, let url = panel.url { app.labDraft.dataset = url.path }
                 }
             }
-            Text("每行一个 JSON 对象。可选 exact、contains、any_of、json 或 number 评分。")
+            if app.labDraft.experiments.format == "jsonl" {
+                Text(tr("每行一个 JSON 对象。可选 exact、contains、any_of、json 或 number 评分。", "One JSON object per line. Grading options include exact, contains, any_of, json and number."))
                 .font(.caption).foregroundStyle(.secondary)
             Text(verbatim: #"{"id":"one","prompt":"2+2?","expected":"4","rubric":"exact"}"#)
-                .font(.caption.monospaced()).textSelection(.enabled)
+                    .font(.caption.monospaced()).textSelection(.enabled)
+            } else {
+                Text(tr("请使用已获授权并下载到本机的题库。不会自动下载。", "Use authorized datasets saved on this Mac. Files are never downloaded automatically."))
+                    .font(.caption).foregroundStyle(.secondary)
+            }
+            if ["humaneval", "mbpp"].contains(app.labDraft.experiments.format) {
+                TextField(tr("隔离判题镜像（本机 @sha256 摘要）", "Isolated judge image (local @sha256 digest)"), text: $app.labDraft.experiments.judgeImage)
+                    .textFieldStyle(.roundedBorder)
+                Text(tr("仅用本机已有 Docker 镜像。执行生成代码仍有风险。", "Uses a local Docker image only. Executing generated code still carries risks."))
+                    .font(.caption).foregroundStyle(.orange)
+            }
         }
     }
 
     private func detail(_ suite: LabSuite) -> String {
         switch suite {
-        case .performance: return "首段等待与生成速度"
-        case .math: return "数值与计算"
-        case .logic: return "条件与推理"
-        case .code: return "代码阅读，不执行生成代码"
-        case .long: return "多目标与跨段检索"
-        case .vision: return "本地图像问答"
-        case .tools: return "调用名称与参数"
-        case .agent: return "受控工具与多轮对话"
-        case .custom: return "本地 JSONL 文件"
-        case .stress: return "并发响应与总吞吐"
+        case .performance: return tr("首段等待与生成速度", "TTFT and generation speed")
+        case .math: return tr("数值与计算", "Arithmetic")
+        case .logic: return tr("条件与推理", "Deductive reasoning")
+        case .code: return tr("代码阅读，不执行生成代码", "Code reading only")
+        case .long: return tr("多目标与跨段检索", "Multi-needle and multi-hop")
+        case .vision: return tr("本地图像问答", "Local visual questions")
+        case .tools: return tr("调用名称与参数", "Tool names and arguments")
+        case .agent: return tr("受控工具与多轮对话", "Tools and multi-turn tasks")
+        case .custom: return tr("本地基准题库", "Local benchmark file")
+        case .startup: return tr("冷启动与热启动", "Cold and warm starts")
+        case .soak: return tr("速度变化与长时间运行", "Sustained performance")
+        case .memory: return tr("多轮事实回忆", "Multi-turn recall")
+        case .instruction: return tr("约束与指令", "Constraint following")
+        case .structured: return tr("字段与类型", "Fields and types")
+        case .hallucination: return tr("识别缺失信息", "Identify missing facts")
+        case .embedding: return tr("向量相似度", "Vector similarity")
+        case .reranker: return tr("相关文档排序", "Rank relevant documents")
+        case .stress: return tr("并发响应与总吞吐", "Latency and throughput")
         }
     }
 }
@@ -255,21 +280,21 @@ private struct LabOptions: View {
     @EnvironmentObject var app: Workspace
 
     var body: some View {
-        Panel("性能与采样", icon: "slider.horizontal.3") {
+        Panel(tr("性能与采样", "Performance & sampling"), icon: "slider.horizontal.3") {
             HStack(spacing: 32) {
-                Stepper("重复　\(app.labDraft.repeats) 次", value: $app.labDraft.repeats, in: 1...100)
-                Stepper("预热　\(app.labDraft.warmup) 次", value: $app.labDraft.warmup, in: 0...5)
+                Stepper(tr("重复　\(app.labDraft.repeats) 次", "Repeats \(app.labDraft.repeats)"), value: $app.labDraft.repeats, in: 1...100)
+                Stepper(tr("预热　\(app.labDraft.warmup) 次", "Warmups \(app.labDraft.warmup)"), value: $app.labDraft.warmup, in: 0...5)
             }
             HStack(spacing: 16) {
-                input("上下文", value: $app.labDraft.context)
-                input("目标输入 token", value: $app.labDraft.inputTokens)
-                input("输出上限 token", value: $app.labDraft.outputTokens)
-                input("种子", value: $app.labDraft.seed)
-                input("超时（秒）", value: $app.labDraft.timeout)
+                input(tr("上下文", "Context"), value: $app.labDraft.context)
+                input(tr("目标输入 token", "Target input tokens"), value: $app.labDraft.inputTokens)
+                input(tr("输出上限 token", "Max output tokens"), value: $app.labDraft.outputTokens)
+                input(tr("种子", "Seed"), value: $app.labDraft.seed)
+                input(tr("超时（秒）", "Timeout (s)"), value: $app.labDraft.timeout)
             }
-            Text("预热和目标输入仅用于性能与压力测试。实际 token 数以服务返回为准。")
+            Text(tr("预热和目标输入仅用于性能与压力测试。实际 token 数以服务返回为准。", "Warmup and target input apply to inference and stress tests. Actual counts come from the service."))
                 .font(.caption).foregroundStyle(.secondary)
-            Text("多次重复可查看均值与 95% 置信区间。长文检索的输出上限为 256 token。")
+            Text(tr("多次重复可查看均值与 95% 置信区间。长文检索的输出上限为 256 token。", "Repeat runs for means and 95% confidence intervals. Long-context output is limited to 256 tokens."))
                 .font(.caption).foregroundStyle(.secondary)
         }
     }
