@@ -78,7 +78,7 @@ final class Workspace: NSObject, ObservableObject, NSApplicationDelegate {
             if oldValue != draft { invalidate() }
         }
     }
-    @Published var preview: Preview?
+    @Published var preview: PlanPreview?
     @Published var calibrate = false
     @Published var night = false
     @Published var window = NightWindow()
@@ -162,7 +162,7 @@ final class Workspace: NSObject, ObservableObject, NSApplicationDelegate {
             let file = try folder("Plans").appendingPathComponent(UUID().uuidString + ".json")
             let requested = draft
             let args = requested.planArguments(file: file)
-            let response = try await cli.query(Preview.self, at: executable, args: args)
+            let response = try await cli.query(PlanPreview.self, at: executable, args: args)
             guard requested == draft else { return }
             preview = response
             planFile = file

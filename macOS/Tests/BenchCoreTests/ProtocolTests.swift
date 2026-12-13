@@ -43,14 +43,14 @@ final class ProtocolTests: XCTestCase {
     }
 
     func testRiskAndMissingTimeArePreserved() throws {
-        func preview(_ level: String, allowed: Bool = false) throws -> Preview {
+        func preview(_ level: String, allowed: Bool = false) throws -> PlanPreview {
             let json = """
             {"configs":{"A":{"name":"a"}},"preflight":{"A":{
             "8192":{"level":"\(level)","calibration_allowed":\(allowed),
             "margin":-12345678,"reasons":["risk"]}}},
             "workload":{"requests":7,"long_tokens":0,"upper_seconds":null},"seed":7}
             """
-            return try decode(Preview.self, from: Data(json.utf8))
+            return try decode(PlanPreview.self, from: Data(json.utf8))
         }
         let high = try preview("high", allowed: true)
         XCTAssertNil(high.workload.upperSeconds)
@@ -86,7 +86,7 @@ final class ProtocolTests: XCTestCase {
         defer { try? FileManager.default.removeItem(at: folder) }
         let plan = folder.appendingPathComponent("demo plan.json")
         let request = Draft.demo.planArguments(file: plan)
-        let preview = try await cli.query(Preview.self, at: executable, args: request)
+        let preview = try await cli.query(PlanPreview.self, at: executable, args: request)
         XCTAssertEqual(preview.workload.requests, 126)
         XCTAssertTrue(preview.safeToSchedule)
         var events: [Event] = []

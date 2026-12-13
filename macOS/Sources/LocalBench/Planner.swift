@@ -187,7 +187,7 @@ private struct TaskOptions: View {
 @MainActor
 private struct PreviewPanel: View {
     @EnvironmentObject var app: Workspace
-    let plan: Preview
+    let plan: PlanPreview
 
     var body: some View {
         Panel("计划预览 · 种子 \(plan.seed)", icon: "gauge.medium") {

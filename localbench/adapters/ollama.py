@@ -17,6 +17,7 @@ from pathlib import Path
 from .process import DriftError, Managed, digest
 
 LOCAL = "127.0.0.1"
+STARTUP_TIMEOUT = 30
 
 
 def check_tag(name):
@@ -221,11 +222,13 @@ class Ollama(Managed):
         )
         self.reader = threading.Thread(target=self._logs, daemon=True)
         self.reader.start()
-        until = time.monotonic() + 30
+        until = time.monotonic() + STARTUP_TIMEOUT
         while not self.listening.wait(.05):
             self.check()
-            if self.proc.poll() is not None or time.monotonic() >= until:
-                raise RuntimeError("无法确认专用 Ollama 回环监听")
+            if self.proc.poll() is not None:
+                raise RuntimeError(f"专用 Ollama 提前退出 · {self.proc.returncode}")
+            if time.monotonic() >= until:
+                raise RuntimeError(f"无法确认专用 Ollama 回环监听 · 离线日志已核实={self.offline}")
         if not self.offline or self._api("status").get("cloud", {}).get("disabled") is not True:
             raise RuntimeError("无法确认 Ollama 已离线")
         self.version = self._api("version")["version"]

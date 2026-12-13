@@ -60,7 +60,7 @@ public struct Risk: Decodable {
     public let calibrationAllowed: Bool?
 }
 
-public struct Preview: Decodable {
+public struct PlanPreview: Decodable {
     public let configs: [String: Model]
     public let preflight: [String: [String: Risk]]
     public let workload: Workload

@@ -53,7 +53,7 @@
         "tests.test_adapters.TestLocalOllama.test_t03_parent_and_selected_manifest_are_distinct": "passed"
       },
       "sha256": {
-        "tests/test_adapters.py": "be1d40a169abe5ceb6e94f0c32f89b39e976fa22030976533bafdd572e76f79c"
+        "tests/test_adapters.py": "b4dbc1e53b246f7c946d701995debbc2bd661d70ddc497d217fc55dd24567803"
       },
       "actual": {
         "passed": 4,
@@ -71,7 +71,7 @@
         "tests.test_suites.CatalogTests.test_t04_seed_case_and_context_separate_the_prefixes": "passed"
       },
       "sha256": {
-        "tests/test_adapters.py": "be1d40a169abe5ceb6e94f0c32f89b39e976fa22030976533bafdd572e76f79c",
+        "tests/test_adapters.py": "b4dbc1e53b246f7c946d701995debbc2bd661d70ddc497d217fc55dd24567803",
         "tests/test_report.py": "47800b252e4ea5d86cf9aa682897409c7b0a31b927c7e4b6fe2dca46542b3914",
         "tests/test_suites.py": "9ab82ea255ab142682b4db2de695f83562a5c1de6241a79210858f9d907f2249"
       },
@@ -132,7 +132,7 @@
         "tests.test_engine.Execution.test_t07_pressure_release_and_unknown_ownership": "passed"
       },
       "sha256": {
-        "tests/test_adapters.py": "be1d40a169abe5ceb6e94f0c32f89b39e976fa22030976533bafdd572e76f79c",
+        "tests/test_adapters.py": "b4dbc1e53b246f7c946d701995debbc2bd661d70ddc497d217fc55dd24567803",
         "tests/test_capacity.py": "f0b617b7d0a4858d65a4c3ddd9e5b112b0a6b9e33ee8a2a0549568aba50d0d3c",
         "tests/test_engine.py": "f8a8eabe8cafba63f73f99b08eb620befad2ff188260c979c7491f8ea386484e"
       },
@@ -151,7 +151,7 @@
         "tests.test_report.SnapshotTests.test_t08_clock_and_native_counters": "passed"
       },
       "sha256": {
-        "tests/test_adapters.py": "be1d40a169abe5ceb6e94f0c32f89b39e976fa22030976533bafdd572e76f79c",
+        "tests/test_adapters.py": "b4dbc1e53b246f7c946d701995debbc2bd661d70ddc497d217fc55dd24567803",
         "tests/test_report.py": "47800b252e4ea5d86cf9aa682897409c7b0a31b927c7e4b6fe2dca46542b3914"
       },
       "actual": {
@@ -190,7 +190,7 @@
         "tests.test_storage.StorageTests.test_t10_process_death_before_and_after_score_commit": "passed"
       },
       "sha256": {
-        "tests/test_adapters.py": "be1d40a169abe5ceb6e94f0c32f89b39e976fa22030976533bafdd572e76f79c",
+        "tests/test_adapters.py": "b4dbc1e53b246f7c946d701995debbc2bd661d70ddc497d217fc55dd24567803",
         "tests/test_engine.py": "f8a8eabe8cafba63f73f99b08eb620befad2ff188260c979c7491f8ea386484e",
         "tests/test_storage.py": "5e2d370ca9993676f4799b27f00604f00a963e29eeeb982e403abd9036a33eec"
       },

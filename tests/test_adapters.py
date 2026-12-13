@@ -136,9 +136,12 @@ def make_store(path):
 # Stand-in for the private 'ollama serve' binary. Only accepts the minimal
 # sequence required for discovery, support probes, inference, and unloading.
 SERVICE = r'''
-import hashlib, json, os, sys
+import faulthandler, hashlib, json, os, sys
 from pathlib import Path
-from http.server import BaseHTTPRequestHandler, HTTPServer
+trace = Path(__file__).with_suffix(".startup").open("w")
+faulthandler.dump_traceback_later(3, file=trace)
+from http.server import BaseHTTPRequestHandler
+from socketserver import TCPServer
 
 root = Path(os.environ["OLLAMA_MODELS"])
 key = hashlib.sha256(next(root.glob("manifests/*/*/*/*")).read_bytes()).hexdigest()
@@ -182,9 +185,11 @@ class API(BaseHTTPRequestHandler):
 
 host, port = os.environ["OLLAMA_HOST"].split(":")
 assert host == "127.0.0.1"
-httpd = HTTPServer((host, int(port)), API)
+# HTTPServer calls getfqdn on bind. Avoid reverse DNS in an offline test.
+httpd = TCPServer((host, int(port)), API)
 print("Ollama cloud disabled: true", file=sys.stderr, flush=True)
 print(f"Listening on {host}:{port} (version 0.40.0)", file=sys.stderr, flush=True)
+faulthandler.cancel_dump_traceback_later()
 httpd.serve_forever()
 '''
 
@@ -202,9 +207,19 @@ class TestLocalOllama(unittest.TestCase):
         env.start()
         self.addCleanup(env.stop)
         self.install()
+        # Fail fast with a useful step if the fixture itself cannot boot.
+        timeout = patch.object(ollama, "STARTUP_TIMEOUT", 5)
+        timeout.start()
+        self.addCleanup(timeout.stop)
+        self.addCleanup(self.diagnose_fixture)
+
+    def diagnose_fixture(self):
+        trace = self.binary.with_suffix(".startup")
+        if trace.exists() and trace.stat().st_size:
+            self.fail(trace.read_text())
 
     def install(self, offline=True):
-        self.binary.write_text("#!" + sys.executable + "\nOFFLINE=" + str(offline) + "\n" + SERVICE)
+        self.binary.write_text("#!" + sys.executable + " -u\nOFFLINE=" + str(offline) + "\n" + SERVICE)
         self.binary.chmod(0o700)
 
     def test_t03_no_cloud_or_remote(self):
