@@ -24,6 +24,7 @@ trap cleanup EXIT
 prepare_signing
 mkdir -p "$stage" "$mount" ../dist
 ./build-app.sh "$app" 15.0
+xcrun swiftc -O -target arm64-apple-macos15.0 -framework Accelerate -framework Metal -framework MetalPerformanceShaders Tools/CheckupHardware.swift -o "$resources/localbench-hardware"
 xcrun swiftc -parse-as-library -O -target arm64-apple-macos15.0 Packaging/media.swift -o "$app/Contents/MacOS/localbench-media"
 xcrun clang -arch arm64 -mmacosx-version-min=15.0 -Os -Wall -Werror Packaging/launcher.c \
     -o "$app/Contents/MacOS/localbench"
@@ -72,6 +73,7 @@ for binary in "$resources/llama/"*.dylib "$resources/llama/llama-server"; do
 done
 release_sign "$app/Contents/MacOS/localbench"
 release_sign "$app/Contents/MacOS/localbench-media"
+release_sign "$resources/localbench-hardware"
 release_sign "$app"
 notarize_release "$app"
 codesign --verify --deep --strict --verbose "$app"
