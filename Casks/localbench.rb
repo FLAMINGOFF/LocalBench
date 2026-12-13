@@ -8,7 +8,7 @@ cask "localbench" do
   homepage "https://github.com/FLAMINGOFF/LocalBench"
 
   depends_on arch: :arm64
-  depends_on macos: ">= :sequoia"
+  depends_on macos: :sequoia
 
   app "LocalBench.app"
   binary "#{appdir}/LocalBench.app/Contents/MacOS/localbench"
