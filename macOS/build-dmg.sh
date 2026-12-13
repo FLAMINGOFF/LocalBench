@@ -12,18 +12,22 @@ runtime="$resources/runtime"
 python="$runtime/bin/python3.12"
 name=LocalBench-arm64.dmg
 mount="$work/volume"
+source Packaging/release-signing.sh
 cleanup() {
+    finish_signing
     if [[ -d "$mount/LocalBench.app" ]]; then
         hdiutil detach "$mount" || return
     fi
     rm -rf "$work"
 }
 trap cleanup EXIT
+prepare_signing
 mkdir -p "$stage" "$mount" ../dist
 ./build-app.sh "$app" 15.0
 xcrun clang -arch arm64 -mmacosx-version-min=15.0 -Os -Wall -Werror Packaging/launcher.c \
     -o "$app/Contents/MacOS/localbench"
 
+cp ../LICENSE "$resources/LocalBench-LICENSE.txt"
 echo "Fetching the pinned CPython runtime and its third-party notices"
 archive=cpython-3.12.16%2B20261211-aarch64-apple-darwin-pgo%2Blto-full.tar.zst
 sha=f73a5f7fa8539ea11608d28a237081790b43395b6a74b4f293f4fcd9b69a9de7
@@ -60,10 +64,11 @@ mkdir "$resources/llama"
     done
 )
 for binary in "$resources/llama/"*.dylib "$resources/llama/llama-server"; do
-    codesign --force --timestamp=none --sign - "$binary"
+    release_sign "$binary"
 done
-codesign --force --timestamp=none --sign - "$app/Contents/MacOS/localbench"
-codesign --force --timestamp=none --sign - "$app"
+release_sign "$app/Contents/MacOS/localbench"
+release_sign "$app"
+notarize_release "$app"
 codesign --verify --deep --strict --verbose "$app"
 
 # Catch errors in native modules before spending time building the image.
@@ -73,6 +78,7 @@ env -i HOME="$work/preflight" PATH=/usr/bin:/bin HF_HUB_OFFLINE=1 \
     "$python" -I -B Packaging/verify.py "$app" "$work/preflight.json"
 ln -s /Applications "$stage/Applications"
 hdiutil create -volname LocalBench -format ULFO -fs HFS+ -srcfolder "$stage" "$work/$name"
+notarize_release "$work/$name"
 hdiutil verify "$work/$name"
 hdiutil attach -readonly -nobrowse -mountpoint "$mount" "$work/$name"
 [[ $(readlink "$mount/Applications") == /Applications ]]

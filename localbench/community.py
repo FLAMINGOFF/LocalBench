@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from collections import defaultdict
 import fcntl
 import hashlib
 import http.client
@@ -17,6 +18,8 @@ import tempfile
 from pathlib import Path
 from urllib.parse import urlencode
 
+from . import community_proof
+
 _REPO = "FLAMINGOFF/LocalBench"
 _TITLE = "[LocalBench benchmark v{}] "
 _BODY = "<!-- localbench-v{} -->\n```json\n{}\n```"
@@ -30,8 +33,9 @@ _FIELDS = {"v", "version", "model", "chip", "memory_gib", "backend", "cohort", "
            "suite", "status", "synthetic", *_WORKLOAD, *_STATS}
 _MEASURED = ("sample_count", "actual_input_tokens", "actual_output_tokens", "generation_source",
              "quantization", "workload_digest", "length_digest")
-_CAVEAT = ("社区结果为用户自报，未独立核验。仅对同模型标签、量化、后端、工作量和测速口径的"
-           "完整记录按生成速度排名。旧版、估算及缺失证据的记录仅展示。同名模型的权重仍可能不同。")
+_PROOF = ("model_digest", "engine_digest", "evidence_digest", "signature", "joules_per_token", "power_source")
+_CAVEAT = ("社区数据为用户自报。v3 仅对身份和负载匹配的完整成绩排名。签名只证明签名者和内容一致，"
+           "不证明跑分真实。旧版、证据不足或待复核的成绩仅展示。")
 _QUANT = re.compile(r"(?:I?Q(?:[1-9]|1[0-6])(?:_[0-9KMSLXN]{1,3}){0,2}|BF16|FP8|F16|F32|unknown)")
 # Only known family and size/variant tokens can cross the privacy boundary.
 # A basename alone could still identify a user or a proprietary project.
@@ -69,11 +73,13 @@ def _parse(raw):
 
 def _seal(fields):
     keys = ("version", *_WORKLOAD)
-    if fields["v"] == 2:
+    if fields["v"] >= 2:
         keys += ("v", "backend", "model", *_MEASURED)
+    if fields["v"] >= 3:
+        keys += ("model_digest", "engine_digest")
     group = _digest([fields[k] for k in keys])[:16]
     fields = dict(fields, cohort=group)
-    return dict(fields, id=_digest(fields))
+    return dict(fields, id=_digest({k: v for k, v in fields.items() if k != "signature"}))
 
 
 def _integer(value, low, high):
@@ -106,9 +112,9 @@ def _valid_measurements(entry):
 
 
 def _valid(entry):
-    if not isinstance(entry, dict) or not _integer(entry.get("v"), 1, 2):
+    if not isinstance(entry, dict) or not _integer(entry.get("v"), 1, 3):
         return False
-    if entry.keys() != (_FIELDS if entry["v"] == 1 else _FIELDS.union(_MEASURED)):
+    if entry.keys() != (_FIELDS, _FIELDS.union(_MEASURED), _FIELDS.union(_MEASURED, _PROOF))[entry["v"] - 1]:
         return False
     if not (entry["suite"] == "performance"
             and entry["status"] == "complete" and entry["synthetic"] is False
@@ -127,13 +133,25 @@ def _valid(entry):
     if (entry["repeat"] > 10000 or entry["warmup"] > 10000 or entry["concurrency"] > 1024
             or max(entry["input_tokens"], entry["output_tokens"]) > entry["context"]):
         return False
-    if entry["v"] == 2 and not _valid_measurements(entry):
+    if entry["v"] >= 2 and not _valid_measurements(entry):
         return False
     for key in _STATS:
         value = entry[key]
         if value is None and key == "throughput_tps":
             continue
         if type(value) not in (int, float) or not 0 < value <= 1e9 or not math.isfinite(value):
+            return False
+    if entry["v"] == 3:
+        for k in ("model_digest", "engine_digest", "evidence_digest", "power_source"):
+            if entry[k] is not None and not _sha(entry[k]):
+                return False
+        energy = entry["joules_per_token"]
+        if ((energy is None) != (entry["power_source"] is None)
+                or (energy is not None and (type(energy) not in (int, float) or not 0 < energy <= 1e8))):
+            return False
+        if entry["backend"] not in ("gguf", "mlx", "ollama") and (entry["chip"], entry["memory_gib"]) != ("Unknown", 0):
+            return False
+        if community_proof.verify(entry) == "invalid":
             return False
     return (entry["ttft_s"] <= entry["total_s"] and
             entry == _seal({k: v for k, v in entry.items() if k not in ("id", "cohort")}))
@@ -188,13 +206,79 @@ def _observations(row, workload):
                 workload_digest=prompt_digest, length_digest=digest)
 
 
-def comparable(entry):
-    """Only like-for-like backend measurements receive ranks, including on import."""
-    return bool(entry["v"] == 2 and entry["model"] != "other"
+def _identity(row, settings):
+    identity = row.get("identity") or {}
+    model = identity.get("digest")
+    engine, version = identity.get("engine"), identity.get("version")
+    binary = identity.get("binary_digest")
+    if not isinstance(version, str) or version.lower() in ("", "unknown", "none", "-"):
+        version = None
+    if not _sha(binary):
+        binary = None
+    model_hash = engine_hash = None
+    if _sha(model):
+        # Only a domain-separated fingerprint leaves the machine, never metadata or paths.
+        model_hash = _digest(["model-v3", model, *[identity.get(k) for k in (
+            "manifest_digest", "revision", "template", "tokenizer", "quantization_family", "group_size")]])
+    if isinstance(engine, str) and engine.lower() not in ("", "unknown", "-") and (version or binary):
+        sampling = [float(settings.get("temperature", 0)), float(settings.get("top_p", 1)),
+                    settings.get("top_k", 0), settings.get("think", False)]
+        engine_hash = _digest(["engine-v3", engine, version, binary, identity.get("mlx_version"),
+                               identity.get("cache_policy"), (row.get("variant") or {}).get("batch"), sampling])
+    return model_hash, engine_hash
+
+
+def _evidence(row, stats):
+    calls = [s["calls"][0] for s in row.get("samples", [])]
+    if not calls:
+        return None
+    series = []
+    for name in ("generation_tps", "total_s", "ttft_s"):
+        values = [c.get(name) for c in calls]
+        if not all(type(v) in (int, float) and 0 < v <= 1e9 for v in values):
+            return None
+        if round(statistics.fmean(values), 6) != stats[name]:
+            raise ValueError("逐轮数据与报告均值不一致")
+        series.append(values)
+    return _digest(series)
+
+
+def _energy(row):
+    telemetry = row.get("telemetry") or {}
+    power = (telemetry.get("sources") or {}).get("power_w")
+    energy = telemetry.get("joules_per_token")
+    if (isinstance(power, str) and power and ", " not in power and power != "sidecar power_w"
+            and telemetry.get("energy_coverage_pct", 0) >= 99.999999
+            and type(energy) in (int, float) and 0 < energy <= 1e8):
+        return energy, _digest(power)
+    return None, None
+
+
+def _flags(entry):
+    """Conservative triage for measurements needing human review."""
+    if entry["v"] != 3:
+        return []
+    flags = []
+    if entry["generation_tps"] > 100000 or entry["total_s"] < 0.0001:
+        flags.append("extreme_rate")
+    tokens = entry["actual_output_tokens"]
+    if tokens and tokens >= 16 and entry["generation_tps"] * entry["total_s"] < (tokens - 1) * 0.1:
+        flags.append("timing_mismatch")
+    return flags
+
+
+def comparable(entry, *, local=False):
+    """Only identified, unflagged v3 observations inform cross-run comparisons."""
+    return bool(entry["v"] == 3 and (local or entry["model"] != "other")
+                and entry["model_digest"] and entry["engine_digest"] and entry["evidence_digest"]
+                and entry["quantization"] != "unknown" and entry["chip"].startswith("Apple M")
+                and entry["memory_gib"] and entry["backend"] in ("mlx", "gguf", "ollama")
                 and entry["generation_source"] in ("native", "server")
                 and entry["length_digest"] and entry["workload_digest"]
                 and entry["actual_input_tokens"] + entry["actual_output_tokens"] <= entry["context"]
-                and entry["actual_output_tokens"] <= entry["output_tokens"])
+                and entry["actual_output_tokens"] <= entry["output_tokens"]
+                and not _flags(entry) and not entry.get("flags")
+                and community_proof.verify(entry) not in ("invalid", "unavailable"))
 
 
 def measurement(report, row, *, publishing=False):
@@ -237,10 +321,15 @@ def measurement(report, row, *, publishing=False):
     # A managed GGUF worker reserves all configured slots even for serial work.
     if backend != "gguf":
         workload["concurrency"] = 1
+    observations = _observations(r, workload)
+    model_hash, engine_hash = _identity(r, report["settings"])
+    energy, power = _energy(r)
     entry = _seal(dict(
-        v=2, version=report["version"], suite="performance", status="complete", synthetic=False,
+        model_digest=model_hash, engine_digest=engine_hash, evidence_digest=_evidence(r, stats),
+        signature=None, joules_per_token=energy, power_source=power,
+        v=3, version=report["version"], suite="performance", status="complete", synthetic=False,
         model=_label(variant.get("model", r.get("model"))), backend=backend, chip=chip, memory_gib=memory,
-        **workload, **stats, **_observations(r, workload),
+        **workload, **stats, **observations,
     ))
     if not _valid(entry):
         raise ValueError("报告缺少可核验的性能参数")
@@ -262,10 +351,15 @@ def _write(path, obj):
             Path(f.name).unlink(missing_ok=True)
 
 
-def export(report: dict, path: Path, *, row: int = 0) -> dict:
+def export(report: dict, path: Path, *, row: int = 0, sign_key: Path | None = None) -> dict:
     """Build a local file and a draft link. Opening the link is a separate action."""
     entry = measurement(report, row, publishing=True)
     path = Path(path).expanduser().absolute()
+    if sign_key is not None:
+        key = Path(sign_key).expanduser()
+        if path.resolve() == key.resolve() or (path.exists() and path.samefile(key)):
+            raise ValueError("成绩文件与签名私钥必须分开保存")
+        entry["signature"] = community_proof.sign(key, entry["id"])
     _write(path, entry)
     query = urlencode({"title": _TITLE.format(entry["v"]) + entry["id"][:12],
                        "body": _BODY.format(entry["v"], _json(entry))})
@@ -338,9 +432,9 @@ def _github():
             if not isinstance(issue, dict) or "pull_request" in issue:
                 continue
             title, body, num = issue.get("title"), issue.get("body"), issue.get("number")
-            if not isinstance(title, str) or not title.startswith((_TITLE.format(1), _TITLE.format(2))):
+            version = next((v for v in (1, 2, 3) if isinstance(title, str) and title.startswith(_TITLE.format(v))), None)
+            if version is None:
                 continue
-            version = 1 if title.startswith(_TITLE.format(1)) else 2
             if (not isinstance(body, str) or len(body) > 2048 or not _integer(num, 1, 2**31)
                     or issue.get("state") != "open"):
                 rejected += 1
@@ -354,7 +448,12 @@ def _github():
             if not _valid(entry) or version != entry["v"] or title != _TITLE.format(version) + entry["id"][:12]:
                 rejected += 1
                 continue
-            found.setdefault(entry["id"], dict(entry=entry, issue=num))
+            created = issue.get("created_at")
+            published = created if _published(created) else None
+            item = dict(entry=entry, issue=num, published=published)
+            previous = found.get(entry["id"])
+            if previous is None or _trust(entry) > _trust(previous["entry"]):
+                found[entry["id"]] = item
         if len(items) < _PAGE_SIZE:
             break
     return list(found.values()), rejected
@@ -369,22 +468,51 @@ def _imports(source):
     for item in data:
         # A saved board can be shared offline. Its rank and origin are untrusted.
         if isinstance(item, dict):
-            item = {k: v for k, v in item.items() if k not in ("rank", "issue", "source")}
+            item = {k: v for k, v in item.items() if k not in ("rank", "issue", "source", "published", "flags", "review")}
         yield item
 
 
+def _published(value):
+    return isinstance(value, str) and bool(re.fullmatch(r"[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}Z", value))
+
+
+def _trust(entry):
+    return {"signed": 2, "trusted": 3, "unavailable": 1}.get(community_proof.verify(entry), 0)
+
+
 def _rank(cache):
-    combined = {e["id"]: dict(e, source="local", issue=None) for e in cache["local"]}
+    combined = {e["id"]: dict(e, source="local", issue=None, published=None) for e in cache["local"]}
     for row in cache["github"]:
         entry = row["entry"]
-        combined[entry["id"]] = dict(entry, source="github", issue=row["issue"])
+        previous = combined.get(entry["id"])
+        if previous is None or _trust(entry) >= _trust(previous):
+            combined[entry["id"]] = dict(entry, source="github", issue=row["issue"], published=row.get("published"))
     entries = sorted(combined.values(), key=lambda e: (e["cohort"], -e["generation_tps"], e["id"]))
-    for i, entry in enumerate(entries):
-        if i == 0 or entries[i-1]["cohort"] != entry["cohort"]:
-            base = i
-        if i == base or entries[i-1]["generation_tps"] != entry["generation_tps"]:
-            rank = i - base + 1
-        entry["rank"] = rank if comparable(entry) else None
+    groups = defaultdict(list)
+    for entry in entries:
+        entry.update(flags=_flags(entry), review=community_proof.verify(entry), rank=None)
+        if comparable(entry):
+            groups[entry["cohort"], entry["chip"], entry["memory_gib"]].append(entry)
+    # A large difference between chips is expected. Only screen repeated measurements
+    # of the same chip, RAM and cohort. Never promote a flagged result as a winner.
+    for rows in groups.values():
+        if len(rows) >= 5:
+            middle = statistics.median(e["generation_tps"] for e in rows)
+            for e in rows:
+                if not middle / 5 <= e["generation_tps"] <= middle * 5:
+                    e["flags"].append("cohort_outlier")
+    counts, ranks, previous = defaultdict(int), {}, {}
+    for entry in entries:
+        if entry["flags"]:
+            entry["review"] = "flagged"
+        if not comparable(entry):
+            continue
+        cohort = entry["cohort"]
+        counts[cohort] += 1
+        if previous.get(cohort) != entry["generation_tps"]:
+            ranks[cohort] = counts[cohort]
+        entry["rank"] = ranks[cohort]
+        previous[cohort] = entry["generation_tps"]
     return entries
 
 
@@ -401,14 +529,16 @@ def board(home: Path, *, source: Path | None = None, sync: bool = False) -> dict
         if not (isinstance(cache, dict) and cache.keys() == {"local", "github"}
                 and isinstance(cache["local"], list) and all(_valid(e) for e in cache["local"])
                 and isinstance(cache["github"], list)
-                and all(isinstance(r, dict) and r.keys() == {"entry", "issue"} and _valid(r["entry"])
+                and all(isinstance(r, dict) and r.keys() in ({"entry", "issue"}, {"entry", "issue", "published"})
+                        and (r.get("published") is None or _published(r["published"])) and _valid(r["entry"])
                         and _integer(r["issue"], 1, 2**31) for r in cache["github"])):
             raise ValueError("本地社区缓存校验失败")
-        known = {e["id"] for e in _rank(cache)}
+        known = {e["id"] for e in cache["local"]} | {r["entry"]["id"] for r in cache["github"]}
         local = {e["id"]: e for e in cache["local"]}
         for entry in incoming:
             if _valid(entry):
-                local[entry["id"]] = entry
+                if entry["id"] not in local or _trust(entry) > _trust(local[entry["id"]]):
+                    local[entry["id"]] = entry
             else:
                 rejected += 1
         cache["local"] = list(local.values())

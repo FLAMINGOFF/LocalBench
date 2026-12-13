@@ -1,0 +1,50 @@
+name: Refresh public score data
+on:
+  workflow_dispatch:
+  issues:
+    types: [opened, edited, reopened, closed, deleted, transferred]
+permissions:
+  contents: write
+  issues: read
+concurrency:
+  group: public-board
+  cancel-in-progress: false
+jobs:
+  publish:
+    if: github.repository == 'FLAMINGOFF/LocalBench' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.13'
+      - run: python -m pip install .
+      - name: Validate the public issue schema and signatures
+        env:
+          LOCALBENCH_COMMUNITY_TOKEN: ${{ github.token }}
+          LOCALBENCH_TRUSTED_KEYS: ${{ vars.LOCALBENCH_TRUSTED_KEYS }}
+        run: python scripts/build_site.py --sync --out "$RUNNER_TEMP/board"
+      - name: Publish only the public JSON snapshots
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          gh auth setup-git
+          cd "$RUNNER_TEMP/board"
+          git init -b board-data
+          git remote add origin "https://github.com/$GITHUB_REPOSITORY.git"
+          if git ls-remote --exit-code origin refs/heads/board-data; then
+            git fetch origin refs/heads/board-data
+            git update-ref refs/heads/board-data FETCH_HEAD
+            git read-tree HEAD
+          fi
+          git add -- api/v1/*.json
+          git config user.name FLAMINGOFF
+          git config user.email 117170753+FLAMINGOFF@users.noreply.github.com
+          if ! git diff --cached --quiet; then
+            git commit -m "Refresh validated public LocalBench results"
+            git push origin HEAD:board-data
+          fi

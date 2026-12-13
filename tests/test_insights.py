@@ -139,3 +139,65 @@ class InsightsTests(unittest.TestCase):
         pack.write_text(json.dumps({"v": 1, "records": [item]}))
         with patch.dict(insights.os.environ, LOCALBENCH_REVIEWED_SHA256=hashlib.sha256(pack.read_bytes()).hexdigest()):
             self.assertEqual(self.overview()["records"][0]["source"], "self_reported")
+
+    def test_private_names_keep_local_trends_without_public_disclosure(self):
+        reports = [run(1), run(2), run(3)]
+        for r in reports:
+            r["rows"][0]["model"] = "/Users/private-account/Qwen3-30B-A3B-Instruct-2507-Q4_K_M.gguf"
+            r["backend"] = "gguf"
+        reports[-1]["rows"][0]["identity"]["digest"] = "d" * 64
+        result = self.overview(*reports)
+        self.assertNotIn("private-", str(result))
+        self.assertEqual(len(result["trends"]), 1)
+        self.assertEqual(len(result["trends"][0]["points"]), 2)
+        self.assertEqual(len([r for r in result["recommendations"] if r["source"] == "local"]), 2)
+        self.assertEqual(community.export(reports[0], self.home / "private.json")["entry"]["model"], "other")
+
+    def test_use_cases_context_budget_and_evidence(self):
+        early = run(1)
+        row = early["rows"][0]
+        early["rows"].append(dict(row, suite="code", judged=8, passed=7))
+        coded = insights.overview(self.home, [early], device=self.device, need="coding")
+        observed = coded["recommendations"][0]
+        self.assertEqual(observed["evidence_count"], 8)
+        self.assertIn("7/8", observed["reason"])
+        self.assertEqual(coded["recommendations"][1]["model"], "32B")
+        self.assertEqual(len(coded["needs"]), 8)
+        for need in coded["needs"]:
+            result = insights.overview(self.home, [early], device=self.device, need=need, context=131072)
+            self.assertTrue(all(r["source"] == "estimate" for r in result["recommendations"]))
+            big = next(r for r in result["recommendations"] if r["model"] == "32B")
+            self.assertEqual(big["fit"], "blocked")
+        self.assertEqual(insights.assess_fit(weights=8 << 30, context=2048, device=self.device)["fit"], "unknown")
+        self.assertEqual(insights.assess_fit(weights=8 << 30, context=8192, device=self.device,
+                                             kv_bytes_per_token=1 << 18, slots=2)["required_gib"], 12)
+        for kwargs in ({"upgrade_cost": float("nan")}, {"need": "x"}, {"context": 0}):
+            with self.assertRaises(ValueError):
+                insights.overview(self.home, [], device=self.device, **kwargs)
+
+    def test_upgrade_requires_a_matching_pair_and_same_energy_meter(self):
+        left, right = run(1, 40), run(2, 60, chip="Apple M5 Max")
+        right["device"]["physical"] = 96 << 30
+        for r, energy in [(left, .5), (right, .4)]:
+            r["rows"][0]["telemetry"] = dict(joules_per_token=energy, energy_coverage_pct=100,
+                                               sources={"power_w": "macmon system_power"})
+
+        def compare():
+            return insights.overview(self.home, [left, right], device=self.device, upgrade_cost=1200)["upgrades"]
+
+        upgrade, = compare()
+        self.assertEqual((upgrade["speed_pct"], upgrade["efficiency_pct"], upgrade["memory_gib_delta"],
+                          upgrade["cost_per_tps"]), (50, 25, 32, 60))
+        right["rows"][0]["telemetry"]["sources"]["power_w"] = "chip"
+        self.assertIsNone(compare()[0]["efficiency_pct"])
+        right["rows"][0]["identity"]["version"] = "0.34"
+        self.assertEqual(compare(), [])
+        right["rows"][0]["identity"]["version"] = left["rows"][0]["identity"]["version"]
+        right["settings"]["context"] = 4096
+        self.assertEqual(compare(), [])
+
+    def test_localized_advice(self):
+        for language, text, local in (("ja", "長文検索", "ローカル履歴"), ("ko", "긴 문서 검색", "로컬 기록")):
+            result = insights.overview(self.home, [run()], device=self.device, language=language, need="long")
+            self.assertIn(local, result["recommendations"][0]["reason"])
+            self.assertIn(text, result["recommendations"][1]["reason"])

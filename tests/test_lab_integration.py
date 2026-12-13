@@ -120,7 +120,7 @@ class LabIntegration(unittest.TestCase):
         payload = json.loads(entry.read_text())
         self.assertEqual(payload, draft["entry"])
         self.assertEqual((payload["model"], payload["concurrency"], payload["repeat"]), ("qwen3:8b", 1, 2))
-        self.assertEqual((payload["v"], payload["sample_count"], payload["generation_source"]), (2, 2, "server"))
+        self.assertEqual((payload["v"], payload["sample_count"], payload["generation_source"]), (3, 2, "server"))
         self.assertEqual((payload["actual_input_tokens"], payload["actual_output_tokens"]), (64, 8))
         self.assertEqual(payload["generation_tps"], 35.5)
         self.assertNotIn(run, entry.read_text())
@@ -129,7 +129,8 @@ class LabIntegration(unittest.TestCase):
         first, = self.cli("community", "list", "--import", entry)
         second, = self.cli("community", "list", "--import", entry)
         self.assertEqual((first["imported"], second["imported"]), (1, 0))
-        self.assertEqual(first["entries"], [dict(payload, source="local", issue=None, rank=1)])
+        self.assertEqual(first["entries"], [dict(payload, source="local", issue=None, rank=None,
+                                                 published=None, review="unsigned", flags=[])])
         self.assertEqual(second["entries"], first["entries"])
         overview, = self.cli("insights", "--language", "en")
         self.assertEqual([r["source"] for r in overview["records"]], ["local", "self_reported"])

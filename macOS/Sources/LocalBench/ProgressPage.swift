@@ -60,6 +60,7 @@ struct ProgressPage: View {
                     }
                 }
                 if app.running {
+                    SleepToggle()
                     HStack {
                         Button(tr("暂停并保存", "Pause and save")) { app.signal(stop: false) }
                         Button(tr("停止测试", "Stop test"), role: .destructive) { app.signal(stop: true) }

@@ -11,14 +11,14 @@ extension Workspace {
         }
     }
 
-    func prepareCommunityShare(row: Int, completion: @escaping (CommunityExport) -> Void) {
-        guard !labImported, let report = labReport, report.communityRows.contains(row) else { return }
+    func prepareCommunityShare(row: Int, signingKey: URL? = nil, completion: @escaping (CommunityExport) -> Void) {
+        guard !labImported, !labCombined, let report = labReport, report.communityRows.contains(row) else { return }
         let panel = NSSavePanel()
         panel.allowedContentTypes = [.json]
         panel.nameFieldStringValue = "LocalBench-benchmark.json"
         panel.prompt = tr("保存并预览", "Save and preview")
         guard panel.runModal() == .OK, let file = panel.url,
-              let args = report.communityExport(row: row, to: file) else { return }
+              let args = report.communityExport(row: row, to: file, signingKey: signingKey) else { return }
         perform { [self] in
             let result = try await cli.query(CommunityExport.self, at: executable, args: args)
             completion(result)
@@ -35,6 +35,7 @@ struct LabCommunity: View {
     @State private var selection = 0
     @State private var review: CommunityExport?
     @State private var syncPrompt = false
+    @State private var signingKey: URL?
     @State private var feedback: String?
 
     var body: some View {
@@ -77,7 +78,8 @@ struct LabCommunity: View {
             }
             if case .local = request { return }
             search = ""
-            feedback = tr("本次导入 \(result.imported) 条，跳过 \(result.rejected) 条", "Imported \(result.imported), skipped \(result.rejected)")
+            feedback = String(format: tr("本次导入 %ld 条，跳过 %ld 条", "Imported %ld, skipped %ld"),
+                              result.imported, result.rejected)
         }
     }
 
@@ -89,9 +91,26 @@ struct LabCommunity: View {
         load(.load(file))
     }
 
+    private var signing: some View {
+        HStack {
+            Button(tr("选择 Ed25519 私钥…", "Choose Ed25519 key…")) {
+                let panel = NSOpenPanel()
+                panel.allowsMultipleSelection = false
+                panel.message = tr("选择仅自己可读的 PEM 私钥。签名只在本机完成。", "Choose a private PEM file readable only by you. Signing runs locally.")
+                if panel.runModal() == .OK { signingKey = panel.url }
+            }
+            if let signingKey {
+                Text(verbatim: signingKey.lastPathComponent).lineLimit(1)
+                Button(tr("取消签名", "Remove key")) { self.signingKey = nil }
+            } else {
+                Text(tr("默认不签名。签名时会附上可关联多次提交的公钥。", "Signing is optional. The public key can link multiple submissions."))
+            }
+        }.font(.caption).foregroundStyle(.secondary)
+    }
+
     private var sharing: some View {
         Panel(tr("分享本机成绩", "Share a local result"), icon: "square.and.arrow.up") {
-            if !app.labImported, let report = app.labReport,
+            if !app.labImported, !app.labCombined, let report = app.labReport,
                let first = report.communityRows.first {
                 let index = report.communityRows.contains(selection) ? selection : first
                 HStack(spacing: 12) {
@@ -103,10 +122,14 @@ struct LabCommunity: View {
                     .labelsHidden()
                     Text(labDate(report.created)).font(.caption).foregroundStyle(.secondary)
                     Button(tr("保存并预览…", "Save and preview…")) {
-                        app.prepareCommunityShare(row: index) { review = $0 }
+                        app.prepareCommunityShare(row: index, signingKey: signingKey) {
+                            review = $0
+                            signingKey = nil
+                        }
                     }
                     .buttonStyle(.borderedProminent)
                 }
+                signing
                 Text(tr("先将一条成绩保存为本地 JSON，再决定是否将内容带到 GitHub。", "Save a JSON file on this Mac, then decide whether to share it with GitHub."))
                     .font(.callout).foregroundStyle(.secondary)
             } else {
@@ -141,7 +164,7 @@ struct LabCommunity: View {
                     results(board)
                 }
                 Divider()
-                Text(tr(board.caveat, "Self-reported results. Compare only within a group. Legacy or unmatched workloads are unranked.")).font(.caption).foregroundStyle(.secondary)
+                Text(tr(board.caveat, "Self-reported results. A signature authenticates content. Measurements still need review. Legacy, flagged and unmatched entries are unranked.")).font(.caption).foregroundStyle(.secondary)
             } else if !app.busy {
                 Button(tr("重新读取本地榜单", "Reload local leaderboard")) { load(.local) }
             }
@@ -183,6 +206,10 @@ struct LabCommunity: View {
         let parameters = group.quantization.map { $0 + " · " } ?? ""
         return VStack(alignment: .leading, spacing: 4) {
             Text(verbatim: group.cohortLabel)
+            if let model = group.modelDigest, let engine = group.engineDigest {
+                Text(tr("模型", "Model") + " " + String(model.prefix(12)) + " · " + tr("引擎", "Engine") + " " + String(engine.prefix(12)))
+                    .textSelection(.enabled)
+            }
             if let observed = group.observed {
                 Text(verbatim: parameters + observed)
             }
@@ -192,8 +219,8 @@ struct LabCommunity: View {
     @ViewBuilder
     private func rankedRows(_ entries: [CommunityEntry]) -> some View {
         let count = entries.count
-        let subtitle = tr("按同组平均生成速度排名 · \(count) 条记录 · 搜索保留原排名",
-                          "Ranked by average generation speed within this group · \(count) results · Search preserves ranks")
+        let subtitle = String(format: tr("按同组平均生成速度排名 · %ld 条记录 · 搜索保留原排名",
+                                         "Ranked by average generation speed within this group · %ld results · Search preserves ranks"), count)
         Text(verbatim: subtitle).font(.caption).foregroundStyle(.secondary)
         if entries.isEmpty {
             Button(tr("没有匹配项，清除搜索条件", "No matches. Clear search")) { search = "" }.buttonStyle(.link)
@@ -211,6 +238,15 @@ struct LabCommunity: View {
 @MainActor
 private struct CommunityResultRow: View {
     let entry: CommunityEntry
+
+    private func flagLabel(_ code: String) -> String {
+        switch code {
+        case "timing_mismatch": return tr("计时不一致", "Inconsistent timing")
+        case "cohort_outlier": return tr("组内离群值", "Group outlier")
+        case "extreme_rate": return tr("异常速度", "Extreme speed")
+        default: return code
+        }
+    }
 
     var body: some View {
         HStack(spacing: 14) {
@@ -230,6 +266,11 @@ private struct CommunityResultRow: View {
                 }
                 Text("\(labBackend(entry.backend)) · v\(entry.version)")
                     .font(.caption).foregroundStyle(.secondary)
+                Text(entry.reviewLabel)
+                    .font(.caption).foregroundStyle(entry.review == "flagged" ? Color.orange : Color.secondary)
+                if let flags = entry.flags, !flags.isEmpty {
+                    Text(verbatim: flags.map(flagLabel).joined(separator: ", ")).font(.caption).foregroundStyle(.orange)
+                }
                 if let observed = entry.observed {
                     Text(observed).font(.caption).foregroundStyle(.secondary)
                 }
@@ -238,7 +279,8 @@ private struct CommunityResultRow: View {
                 Text(String(format: "%.2f token/s", entry.generationTps))
                     .font(.system(.title3, design: .rounded).weight(.semibold))
                     .foregroundStyle(.teal)
-                Text(tr("首段 \(seconds(entry.ttftS)) · 整题 \(seconds(entry.totalS))", "TTFT \(seconds(entry.ttftS)) · Total \(seconds(entry.totalS))"))
+                Text(String(format: tr("首段 %@ · 整题 %@", "TTFT %@ · Total %@"),
+                            seconds(entry.ttftS), seconds(entry.totalS)))
                     .font(.caption).foregroundStyle(.secondary)
             }.monospacedDigit().fixedSize()
             Group {

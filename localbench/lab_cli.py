@@ -18,13 +18,25 @@ def register(command):
     run = command("lab", "性能、专项评测、批测、量化对比与并发压力")
     models = command("lab-models", "列出本机实验室模型")
     command("lab-discover", "探测默认回环服务和本机模型，不携带 API 密钥")
-    command("insights", "根据本机容量和实测历史推荐模型，查看硬件库").add_argument(
-        "--language", choices=("en", "zh"), default="zh")
+    hints = command("insights", "根据本机容量和实测历史推荐模型，查看硬件库")
+    hints.add_argument("--need", choices=("chat", "writing", "coding", "reasoning", "long", "vision", "rag", "agent"), default="chat")
+    hints.add_argument("--context", type=int, default=8192)
+    hints.add_argument("--upgrade-cost", type=float)
+    hints.add_argument(
+        "--language", choices=("en", "zh", "ja", "ko"), default="zh")
     command("telemetry", "读取设备可用的实时计数器")
     resume = command("lab-resume", "跳过已完成的测试行，重试未完成的行")
     resume.add_argument("run_id")
     resume.add_argument("--out", type=Path)
-    for parser in (run, models):
+    resume.add_argument("--retry-rows", help="仅重试指定的未完成行，序号从 0 开始，逗号分隔")
+    info = command("lab-info", "查看本地模型信息")
+    info.add_argument("--model", required=True)
+    command("diagnostics", "生成不含路径、提示词和网络地址的诊断信息").add_argument("--out", required=True, type=Path)
+    manage = command("lab-manage", "批量归档、恢复或永久删除指定实验室运行")
+    manage.add_argument("action", choices=("archive", "restore", "delete"))
+    manage.add_argument("runs", nargs="+")
+    command("lab-compare", "对比多个本地历史运行").add_argument("runs", nargs="+")
+    for parser in (run, models, info):
         parser.add_argument("--backend", required=True, choices=lab_models.BACKENDS)
         parser.add_argument("--url", help="仅限本机 HTTP 兼容服务")
     run.add_argument("--model", action="append", required=True, help="可重复指定，依次运行")
@@ -42,23 +54,35 @@ def register(command):
     run.add_argument("--limit", type=int, help="每套件题量，省略为快速测试，0 为完整题库")
     run.add_argument("--format", choices=tasks.FORMATS, help="本地题库的格式")
     run.add_argument("--judge-image", help="HumanEval / MBPP 判题用已安装的 Docker 镜像摘要")
+    run.add_argument("--batches", help="批大小，逗号分隔")
+    run.add_argument("--temperature", type=float, default=0.)
+    run.add_argument("--top-p", type=float, default=1.)
+    run.add_argument("--top-k", type=int, default=0)
+    run.add_argument("--think", action="store_true")
+    run.add_argument("--preview", action="store_true", help="实时显示模型回复，可能包含敏感信息")
+    run.add_argument("--task-language", choices=("all","en","zh"), default="all")
+    run.add_argument("--difficulty", choices=("all","easy","medium","hard"), default="all")
+    run.add_argument("--judge-model", help="本机裁判模型 ID")
+    run.add_argument("--judge-url", help="本机裁判服务的回环地址")
     for name, default in dict(repeat=3, seed=42, input_tokens=512, output_tokens=128,
                               context=8192, concurrency=4, warmup=1, timeout=120, duration=60).items():
         lo, hi = lab.LIMITS[name]
         run.add_argument("--" + name.replace("_", "-"), type=int, default=default,
                          help=f"{lo}–{hi}，默认 {default}" + ("，仅压力测试" if name == "concurrency" else ""))
-    command("lab-history", "查看实验室历史")
+    command("lab-history", "查看实验室历史").add_argument("--all", action="store_true")
     show = command("lab-show", "读取或导出实验室报告")
     show.add_argument("run_id")
     show.add_argument("--out", type=Path)
     for parser in (run, resume, show):
-        parser.add_argument("--language", choices=("en", "zh"), default="zh", help="HTML 报告语言")
+        parser.add_argument("--language", choices=("en", "zh", "ja", "ko"), default="zh", help="HTML 报告语言")
+    command("lab-preview", "在加载权重前查看预计评测工作量", like=run)
     board = command("community", "查看或导出自愿分享的社区性能成绩")
     board.add_argument("action", choices=("list", "export"))
     board.add_argument("run_id", nargs="?")
     board.add_argument("--row", type=int, help="报告行号，从 0 开始")
     board.add_argument("--out", type=Path)
     board.add_argument("--import", dest="source", type=Path)
+    board.add_argument("--sign-key", type=Path, help="本机 Ed25519 私钥，仅用于主动签名导出")
     board.add_argument("--sync", action="store_true", help="主动读取公开的 GitHub 成绩")
 
 
@@ -148,6 +172,9 @@ def _run(args, home, db):
                 raise ValueError("没有找到该版本的恢复记录")
             frozen = json.loads(data[0])
             plan_args = argparse.Namespace(**frozen["args"])
+            plan_args.retry_rows = args.retry_rows
+            # A new foreground process requires fresh consent to show raw text.
+            plan_args.preview = False
         else:
             args.suite = args.suite or ["performance"]
             plan_args = args
@@ -173,7 +200,15 @@ def _run(args, home, db):
 
 def dispatch(args, home):
     home.mkdir(mode=0o700, parents=True, exist_ok=True)
-    if args.command == "lab-models":
+    from . import lab_tools
+    if args.command == "diagnostics":
+        path = args.out.expanduser().absolute()
+        save(path, encode(lab_tools.diagnostics(home)))
+        result = dict(path=str(path))
+    elif args.command == "lab-info":
+        with exclusive(home):
+            result = lab_tools.model_info(args)
+    elif args.command == "lab-models":
         result = lab_models.discover(args.backend, args.url)
     elif args.command == "telemetry":
         from . import telemetry
@@ -182,25 +217,39 @@ def dispatch(args, home):
         with exclusive(home):
             result = lab_plan.discovery()
     elif args.command == "community" and args.action == "list":
-        if args.run_id or args.out or args.row is not None:
+        if args.run_id or args.out or args.row is not None or args.sign_key:
             raise ValueError("community list 只接受 --import 和 --sync")
         result = community.board(home, source=args.source, sync=args.sync)
     else:
         with closing(sqlite3.connect(home / "lab.sqlite3")) as db:
             db.execute("CREATE TABLE IF NOT EXISTS sessions (id TEXT PRIMARY KEY, created TEXT, meta TEXT, data TEXT)")
             db.execute("CREATE TABLE IF NOT EXISTS checkpoints (id TEXT PRIMARY KEY, plan TEXT)")
-            if args.command == "insights":
+            db.execute("CREATE TABLE IF NOT EXISTS archived (id TEXT PRIMARY KEY)")
+            if args.command == "lab-manage":
+                with exclusive(home):
+                    result = lab_tools.manage(args, db)
+            elif args.command == "lab-preview":
+                args.suite = args.suite or ["performance"]
+                with exclusive(home):
+                    result = lab_tools.preview(args, db)
+            elif args.command == "lab-compare":
+                result = lab_tools.compare(args.runs, lambda run: _load(db, run))
+            elif args.command == "insights":
                 records = db.execute("SELECT data FROM sessions ORDER BY created DESC")
-                result = insights.overview(home, (json.loads(r[0]) for r in records), language=args.language)
+                result = insights.overview(home, (json.loads(r[0]) for r in records), language=args.language,
+                                           need=args.need, context=args.context, upgrade_cost=args.upgrade_cost)
             elif args.command == "lab-history":
-                rows = db.execute("SELECT meta,id IN (SELECT id FROM checkpoints) FROM sessions ORDER BY created DESC")
-                result = [dict(json.loads(row[0]), resumable=bool(row[1])) for row in rows]
+                rows = db.execute("""SELECT meta, id IN (SELECT id FROM checkpoints), id IN (SELECT id FROM archived)
+                                     FROM sessions WHERE ? OR id NOT IN (SELECT id FROM archived)
+                                     ORDER BY created DESC""", (args.all,))
+                result = [dict(json.loads(row[0]), resumable=bool(row[1]), archived=bool(row[2])) for row in rows]
             elif args.command == "lab-show":
                 result = _export(_load(db, args.run_id), args.out, args.language)
             elif args.command == "community":
                 if not args.run_id or not args.out or args.sync or args.source:
                     raise ValueError("community export RUN_ID [--row N] --out FILE")
-                result = community.export(_load(db, args.run_id), args.out.expanduser(), row=args.row or 0)
+                result = community.export(_load(db, args.run_id), args.out.expanduser(), row=args.row or 0,
+                                          sign_key=args.sign_key)
             else:
                 return _run(args, home, db)
     print(encode(result, args.json))

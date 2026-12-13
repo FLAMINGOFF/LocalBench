@@ -77,9 +77,9 @@ def _call(result, size):
     }
 
 
-def _cosine_scores(client, queries, documents, targets, calls):
+def _cosine_scores(client, queries, documents, targets, calls, batch_size):
     vectors = []
-    batch = len(queries)
+    batch = batch_size or len(queries)
     texts = [*queries, *documents]
     if client is None:
         # The demo sends nothing and assigns explicit basis vectors. Exercise
@@ -100,18 +100,18 @@ def _cosine_scores(client, queries, documents, targets, calls):
     if any(len(vector) != dimensions for vector in vectors):
         raise RuntimeError("Embedding dimension changed between batches")
     scores = [
-        [math.fsum(a * b for a, b in zip(q, d, strict=True)) for d in vectors[batch:]]
-        for q in vectors[:batch]
+        [math.fsum(a * b for a, b in zip(q, d, strict=True)) for d in vectors[len(queries):]]
+        for q in vectors[:len(queries)]
     ]
     return scores, dimensions
 
 
-def evaluate(suite, client, *, seed=42):
+def evaluate(suite, client, *, seed=42, batch_size=None):
     """Grade a fixed workload. Transport or schema failures are benchmark errors."""
     queries, documents, targets = _workload(suite, seed)
     calls = []
     if suite == "embedding":
-        scores, dimensions = _cosine_scores(client, queries, documents, targets, calls)
+        scores, dimensions = _cosine_scores(client, queries, documents, targets, calls, batch_size)
     else:
         dimensions = None
         scores = []

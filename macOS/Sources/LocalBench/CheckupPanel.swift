@@ -1,0 +1,224 @@
+import BenchCore
+import SwiftUI
+
+private func checkLabel(_ key: String) -> String {
+    switch key {
+    case "inventory": return tr("核对本机模型", "Checking local artifacts")
+    case "preflight": return tr("容量预检与加载", "Checking memory and loading")
+    case "inference": return tr("推理性能", "Inference")
+    case "quality": return tr("回答质量", "Answer quality")
+    case "long_context": return tr("长上下文", "Long context")
+    case "efficiency": return tr("能源效率", "Energy efficiency")
+    case "stability": return tr("短时稳定性", "Short-run stability")
+    case "agent": return tr("智能体与工具", "Agent & tools")
+    case "generation_tps": return tr("生成速度", "Generation speed")
+    case "ttft_s": return tr("首段时间", "Time to first token")
+    case "model": return tr("模型试载", "Model probe")
+    case "completed": return tr("体检已完成", "Checkup complete")
+    case "verified": return tr("已通过", "Passed")
+    case "unverified", "context_unverified": return tr("缺少验证数据", "Unverified")
+    case "memory_unverified", "context_memory_unverified", "memory":
+        return tr("内存压力、交换增长或采样不全", "Memory pressure, swap growth or missing samples")
+    case "wrong_answer", "context_wrong_answer": return tr("检索未全对", "Retrieval errors")
+    case "context_blocked", "blocked": return tr("预检或运行未通过", "Preflight or run failed")
+    case "incomplete", "context_incomplete": return tr("未完成", "Incomplete")
+    case "stopped": return tr("已停止", "Stopped")
+    case "release_unverified", "context_release_unverified": return tr("释放未确认", "Release unconfirmed")
+    case "thermal": return tr("温控限速", "Thermal pressure")
+    case "no_models": return tr("未发现可用本地模型", "No supported local model found")
+    default: return key
+    }
+}
+
+@MainActor
+struct CheckupPanel: View {
+    @EnvironmentObject var app: Workspace
+    @State private var backend = "auto"
+    @State private var path = ""
+    @State private var ceiling = 32768
+    @State private var scan = true
+    @State private var phase: String?
+    @State private var report: CheckupReport?
+    @State private var history: [CheckupRecord] = []
+
+    var body: some View {
+        Panel(tr("本机能力与容量", "On-device capability and capacity"), icon: "gauge.with.dots.needle.67percent") {
+            HStack {
+                Button(tr("一键 AI 体检", "Run AI checkup"), action: run)
+                    .buttonStyle(.borderedProminent).controlSize(.large)
+                    .disabled(app.busy || (backend != "auto" && path.isEmpty))
+                if let phase {
+                    ProgressView().controlSize(.small)
+                    Text(phase).lineLimit(2)
+                    Spacer()
+                    Button(tr("停止", "Stop"), role: .destructive) { app.signal(stop: true) }
+                }
+            }
+            Text(tr("默认从可识别的最小本地模型开始。逐档预检，单个加载，自动释放。请保持前台运行。不会下载模型。",
+                    "Starts with the smallest recognized local model. Each step checks memory, runs alone and unloads. Keep the app open. No downloads."))
+                .font(.callout).foregroundStyle(.secondary)
+            DisclosureGroup(tr("参考模型与探测范围", "Reference model and probe limits")) {
+                HStack {
+                    Picker(tr("后端", "Backend"), selection: $backend) {
+                        Text(tr("自动", "Automatic")).tag("auto")
+                        Text("GGUF").tag("gguf")
+                        Text("MLX").tag("mlx")
+                        Text("Ollama").tag("ollama")
+                    }.fixedSize()
+                    if backend != "auto" {
+                        TextField(tr("文件路径、目录或标签", "File path, directory or tag"), text: $path)
+                            .textFieldStyle(.roundedBorder)
+                    }
+                }
+                HStack {
+                    Picker(tr("窗口上限", "Context ceiling"), selection: $ceiling) {
+                        ForEach([8192, 16384, 32768, 65536, 131072], id: \.self) { n in
+                            Text("\(n / 1024)K").tag(n)
+                        }
+                    }.fixedSize()
+                    Toggle(tr("依次试载其他本地模型", "Probe other local models in order"), isOn: $scan)
+                }
+                Text(tr("基准固定为 8K。较高档必须先通过长度、检索、内存和释放检查。额外试载可能需要较长时间。",
+                        "The benchmark is fixed at 8K. Each higher tier requires length, retrieval, memory and cleanup checks. Additional probes can take time."))
+                    .font(.caption).foregroundStyle(.secondary)
+            }.disabled(app.busy)
+        }
+        if let report { CheckupResults(data: report) }
+        Panel(tr("体检记录", "Checkup history"), icon: "clock.arrow.circlepath") {
+            Button(tr("读取历史", "Load history")) { app.perform { try await readHistory() } }
+            ForEach(history) { item in
+                HStack {
+                    Text(labDate(item.created))
+                    Text(item.model ?? item.chip).lineLimit(1)
+                    Spacer()
+                    Text(item.grade ?? checkLabel(item.status))
+                    Button(tr("查看", "View")) { app.perform { try await read(item.run) } }
+                }
+            }
+        }.disabled(app.busy)
+    }
+
+    private func readHistory() async throws {
+        history = try await app.cli.query([CheckupRecord].self, at: app.executable, args: ["checkup-history"])
+    }
+
+    private func read(_ id: String) async throws {
+        report = try await app.cli.query(CheckupReport.self, at: app.executable, args: ["checkup-show", id])
+    }
+
+    private func run() {
+        var args = ["checkup", "--events", "--context", String(ceiling)]
+        if ceiling > 8192 { args.append("--probe-context") }
+        if scan { args.append("--probe-models") }
+        if backend != "auto" { args += ["--backend", backend, "--model", path] }
+        app.perform {
+            var runID: String?
+            phase = checkLabel("inventory")
+            report = nil
+            app.running = true
+            defer { phase = nil; app.running = false }
+            try await app.cli.invoke(app.executable, args: args) { event in
+                if let id = event.run { runID = id }
+                if let name = event.phase {
+                    var title = checkLabel(name)
+                    if let n = event.context { title += " · \(n / 1024)K" }
+                    if let i = event.completed, let n = event.total { title += " · \(i)/\(n)" }
+                    if let model = event.model { title += " · " + model }
+                    phase = title
+                }
+            }
+            guard let id = runID else { throw CLIError(tr("体检未返回编号", "Missing checkup ID")) }
+            try await read(id)
+            try await readHistory()
+        }
+    }
+}
+
+@MainActor
+private struct CheckupResults: View {
+    let data: CheckupReport
+
+    var body: some View {
+        Panel(checkLabel(data.status), icon: "checklist") {
+            Text([data.chip, data.model, data.identity.quantization].compactMap { $0 }.joined(separator: " · "))
+                .font(.headline).textSelection(.enabled)
+            if data.status == "no_models" {
+                Text(tr("在参考模型中选择已安装的 Ollama 标签、MLX 目录或 GGUF 文件，并检查运行时。",
+                        "Select an installed Ollama tag, MLX directory or GGUF file and check its runtime."))
+            } else {
+                overview
+                details
+            }
+        }
+        if data.status == "completed" {
+            Panel(tr("协议评分 · 100 分", "Protocol scores · out of 100"), icon: "chart.bar.xaxis") {
+                ForEach(data.scores) { score in
+                    HStack {
+                        Text(checkLabel(score.axis)).frame(width: 154, alignment: .leading)
+                        Text("\(score.weight)%").foregroundStyle(.secondary).frame(width: 38)
+                        if let value = score.value {
+                            ProgressView(value: value, total: 100)
+                            Text(String(format: "%.1f", value)).monospacedDigit().frame(width: 54)
+                        } else {
+                            Spacer()
+                            Text(tr("缺少证据", "Insufficient evidence")).foregroundStyle(.secondary)
+                        }
+                    }
+                }
+                if data.overall == nil {
+                    Text(tr("六项证据齐全后才计算总分。能效需要连续功耗数据，工具项需要支持函数调用的受管后端。",
+                            "Overall score requires all six dimensions. Energy needs continuous power data. Tools require function calling."))
+                        .font(.caption).foregroundStyle(.secondary)
+                }
+                if let previous = data.previous {
+                    Text(tr("对照上次同配置体检", "Previous matching checkup") + " · " + String(previous.prefix(12)))
+                    if data.regressions.isEmpty { Text(tr("可比指标无回退警报", "No alerts for comparable metrics")) }
+                    ForEach(data.regressions) { alert in
+                        Text(checkLabel(alert.metric) + String(format: "  %.2f → %.2f  (%+.1f%@)",
+                             alert.before, alert.after, alert.change, alert.unit))
+                            .foregroundStyle(.orange).monospacedDigit()
+                    }
+                }
+            }
+        }
+    }
+
+    private var overview: some View {
+        HStack {
+            Metric(tr("能力等级", "Grade"), data.grade ?? "—", data.overall.map { String(format: "%.1f / 100", $0) })
+            Metric(tr("生成速度", "Generation"), data.generationTps.map(rate) ?? "—")
+            Metric(tr("已通过窗口", "Verified window"), data.verifiedContext.map { "\($0 / 1024)K" } ?? "—")
+            Metric(tr("最大已载权重", "Largest tested"), gib(data.largestModel.map { $0.weights / 1073741824 }))
+        }
+    }
+
+    @ViewBuilder private var details: some View {
+        if let largest = data.largestModel {
+            Text(tr("已试载", "Load tested") + " · " + largest.model + " · " + (largest.quantization ?? "—"))
+        }
+        if data.status == "completed", let n = data.verifiedContext {
+            Text(tr("实测起点", "Measured starting point") + " · " + (data.model ?? "—") + " · "
+                 + (data.identity.quantization ?? "—") + " · \(n / 1024)K")
+        }
+        if !data.bottlenecks.isEmpty {
+            Text(tr("需关注", "Review") + " · " + data.bottlenecks.map(checkLabel).joined(separator: " · "))
+        }
+        if let failure = data.failure {
+            Text(tr("已中止后续探测", "Further probes halted") + " · " + failure).foregroundStyle(.orange)
+        }
+        Text(tr("仅表示本轮测试通过的最高档。短时稳定性不代表长时间负载。评分同时受模型和硬件影响。",
+                "Limits cover tested tiers only. Short runs cannot establish long-term stability. Scores reflect both model and hardware."))
+            .font(.caption).foregroundStyle(.secondary)
+        DisclosureGroup(tr("查看探测与指纹", "Probe results and fingerprints")) {
+            ForEach(data.contexts) { item in Text("\(item.context / 1024)K · " + checkLabel(item.status)) }
+            ForEach(data.models) { item in
+                Text(item.model + " · " + gib(item.weights / 1073741824) + " · " + checkLabel(item.status))
+            }
+            if let j = data.telemetry.joulesPerToken {
+                Text(String(format: "%.3f J/token", j) + " · " + (data.telemetry.sources?["power_w"] ?? "—"))
+            }
+            Text("SHA-256 · " + (data.identity.digest ?? "—")).font(.caption).textSelection(.enabled)
+            Text("LocalBench · " + data.fingerprint).font(.caption).textSelection(.enabled)
+        }
+    }
+}

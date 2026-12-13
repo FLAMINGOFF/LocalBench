@@ -109,6 +109,9 @@ public struct PlanPreview: Decodable {
 
 public struct Event: Decodable {
     public let sample: LabTelemetrySample?
+    public let caseId, preview: String?
+    public let round, caseIndex, caseTotal, requests, cases: Int?
+    public let elapsedS, durationS: Double?
     public let model, suite: String?
     public let run, event, config, phase, status, reason: String?
     public let `case`: String?

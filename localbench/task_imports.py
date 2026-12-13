@@ -10,6 +10,7 @@ from fractions import Fraction
 from pathlib import Path
 
 from .suites import equal_result
+from .task_formats import convert
 
 FORMATS = (
     "jsonl",
@@ -25,6 +26,9 @@ FORMATS = (
     "bfcl",
     "mmbench",
     "ocrbench",
+    "gpqa-diamond", "bbh", "arc", "hellaswag", "aime", "imo", "olympiadbench",
+    "evalplus", "livecodebench", "swe-bench-verified", "ifeval", "longbench-v2",
+    "infinitebench", "mmmu", "mathvista", "docvqa", "mteb", "beir", "truthfulqa", "halueval",
 )
 _MIB = 1 << 20
 
@@ -62,6 +66,8 @@ def _rows(file, ext):
             # Some BFCL releases use .json for newline-delimited records.
             file.seek(0)
         else:
+            if isinstance(obj,dict) and isinstance(obj.get("examples"),list):
+                obj=obj["examples"]
             if isinstance(obj, dict) and isinstance(obj.get("data"), list):
                 obj = obj["data"]
             yield from obj if isinstance(obj, list) else [obj]
@@ -317,7 +323,7 @@ def _convert(row, fmt):
         return dict(prompt=prompt + "\nOnly the final answer.", expected=_list(row["answers"]), rubric="qa")
     if fmt == "ruler":
         return dict(prompt=_text(row["input"]), expected=_list(row["outputs"]), rubric="ruler")
-    raise ValueError("unknown dataset format")
+    return convert(row,fmt)
 
 
 def load(dataset, fmt, image, png_check, jpeg_check):
@@ -341,6 +347,17 @@ def load(dataset, fmt, image, png_check, jpeg_check):
                 case = _convert(row, fmt)
                 if fmt in ("ocrbench", "mmbench"):
                     case["images"] = [_visual(row, root, image, png_check, jpeg_check)]
+                if fmt in ("mmmu","mathvista","docvqa"):
+                    cells = [row[k] for k in ("image","image_path",*[f"image_{n}" for n in range(1,8)]) if row.get(k)]
+                    if not cells or len(cells)>7:
+                        raise ValueError
+                    case["images"]=[_visual({"image":v},root,image,png_check,jpeg_check) for v in cells]
+                if row.get("language") in ("en","zh"):
+                    case["language"]=row["language"]
+                if row.get("difficulty") in ("easy","medium","hard"):
+                    case["difficulty"]=row["difficulty"]
+                if fmt in ("gpqa-diamond","aime","imo","olympiadbench","swe-bench-verified"):
+                    case.setdefault("difficulty","hard")
                 # No imported field doubles as a storage key or a filesystem path.
                 case.update(id=f"{fmt}-{index:06}", format=fmt)
                 yield case
@@ -354,6 +371,7 @@ def load(dataset, fmt, image, png_check, jpeg_check):
         KeyError,
         AttributeError,
         OverflowError,
+        SyntaxError,
         RecursionError,
         csv.Error,
     ):
@@ -378,7 +396,7 @@ def _rational(value):
 
 def matches(kind, value, expected):
     if kind == "math_answer":
-        a, b = _latex(value), _latex(expected)
+        a, b = _latex(value), _latex(str(expected))
         if a == b:
             return True
         try:

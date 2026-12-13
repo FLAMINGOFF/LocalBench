@@ -12,10 +12,12 @@ from pathlib import Path
 from . import adapters, capacity, metrics
 
 
-def preflight(config: dict, context: int) -> tuple[dict, dict, dict]:
+def preflight(config: dict, context: int, *, verified_context=0) -> tuple[dict, dict, dict]:
     """Allow safe first-tier foreground calibration, never automatic promotion."""
     base = capacity.baseline()
     policy = capacity.default_policy(base.get("physical"))
+    if verified_context:
+        policy["calibrated_context"] = verified_context
     verdict = capacity.preflight(config, context, base, policy)
     if verdict["level"] != "ok" and not verdict["calibration_allowed"]:
         reasons = list(verdict["reasons"])
@@ -61,7 +63,7 @@ def _gguf_kv(metadata, concurrency):
                 batch=concurrency, bytes=2, verified=False)
 
 
-def gguf_preflight(path, context, *, concurrency=1, weights=None, metadata=None):
+def gguf_preflight(path, context, *, concurrency=1, weights=None, metadata=None, verified_context=0):
     """Check all split weights and all slots before a managed GGUF launch."""
     if type(concurrency) is not int or concurrency < 1:
         raise ValueError("并发数必须是正整数")
@@ -73,7 +75,8 @@ def gguf_preflight(path, context, *, concurrency=1, weights=None, metadata=None)
     if concurrency > 1 and kv["layout"] == "unknown":
         raise RuntimeError("缺少可核对的 GGUF 缓存维度，请先使用单并发")
     maximum = metadata.get(f"{metadata.get('general.architecture')}.context_length")
-    return preflight(dict(weights=weights or size, kv=kv, max_context=maximum), context)
+    return preflight(dict(weights=weights or size, kv=kv, max_context=maximum), context,
+                     verified_context=verified_context)
 
 
 class Client:
@@ -99,6 +102,10 @@ class Client:
                              context=context, concurrency=1,
                              managed=True, foreground_only=True)
         self._worker = self._monitor = None
+        self.verified_context = 0
+        self.expected_digest = None
+        self.sampling = {}
+        self.on_text = None
         self._started = False
         self._busy = threading.Lock()
         self._state = threading.Lock()
@@ -113,7 +120,9 @@ class Client:
         config = adapters.inspect_model(self.model)
         if config.get("backend") != self.backend or config.get("managed") is not True:
             raise ValueError("模型入口与本机受管后端不符")
-        self._base, policy, verdict = preflight(config, self.context)
+        if self.expected_digest is not None and config.get("digest") != self.expected_digest:
+            raise RuntimeError("模型指纹已变化，请重新开始容量测试")
+        self._base, policy, verdict = preflight(config, self.context, verified_context=self.verified_context)
         self._check()
         fields = ("format", "digest", "manifest_digest", "version", "engine", "mlx_version",
                   "weights", "quantization", "quantization_family", "bits", "group_size",
@@ -124,6 +133,9 @@ class Client:
             match = re.fullmatch(r"I?Q([1-8])(?:_[A-Z0-9_]+)?", quantization.upper())
             if match:
                 self.identity.update(bits=int(match[1]), bits_source="quantization_level")
+        experts, active = config.get("experts"), config.get("experts_per_token")
+        if type(experts) is int and type(active) is int and 0 < active <= experts:
+            self.identity.update(experts=experts, experts_per_token=active, expert_source="config.json")
         self.identity.update(policy=policy, preflight=verdict, memory=self._memory)
         try:
             # The managed process guard holds the ownership token. Never
@@ -218,6 +230,8 @@ class Client:
         if not isinstance(text, str):
             raise ValueError("分词仅支持文本")
         with self._operation():
+            if self.backend == "mlx" and self.sampling.get("think"):
+                return self._worker.count(text, think=True)
             return self._worker.count(text)
 
     def chat(self, messages, *, max_tokens=128, seed=42, tools=None):
@@ -231,17 +245,22 @@ class Client:
             raise ValueError("输出长度或随机种子无效")
         options = dict(context=self.context, seed=seed, timeout=self.timeout, max_tokens=max_tokens,
                        temperature=0.0, top_k=0, top_p=1.0, prefill_step_size=2048, think=False)
-        first = end = counters = None
+        options.update(self.sampling)
+        first = boundary = end = counters = None
         parts = []
         with self._operation():
             start = time.monotonic_ns()
             for event in self._worker.generate(messages[0]["content"], options):
                 now = time.monotonic_ns()
+                if boundary is None and event["type"] in ("text", "thinking"):
+                    boundary = now
                 if event["type"] == "text":
                     text = event["text"]
                     if first is None and text.strip():
                         first = now
                     parts.append(text)
+                    if self.on_text:
+                        self.on_text(text)
                 elif event["type"] == "stream_end":
                     end = now
                 elif event["type"] == "done":
@@ -258,6 +277,7 @@ class Client:
         measured = metrics.measure(dict(start_ns=start, first_ns=first, end_ns=end,
                                         normal=True, counters=counters))
         return dict(
+            _start=start / 1e9, _boundary=boundary / 1e9 if boundary else None, _end=end / 1e9,
             text="".join(parts), tool_calls=[], streamed=True, finish_reason=counters.get("done_reason"),
             prompt_tokens=counters.get("prompt_eval_count"), completion_tokens=counters.get("eval_count"),
             reasoning_tokens=counters.get("thinking_tokens"), cache_hits=counters.get("cache_hits"),

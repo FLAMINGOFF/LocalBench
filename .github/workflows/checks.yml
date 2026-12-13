@@ -63,4 +63,4 @@ jobs:
         run: python -m unittest -v tests.test_engine tests.test_suites tests.test_report
       - name: Test Lab, loopback services and community exports
         if: always()
-        run: python -m unittest -v tests.test_lab tests.test_lab_integration tests.test_lab_local tests.test_endpoints tests.test_tasks tests.test_community tests.test_lab_report tests.test_matrix tests.test_telemetry tests.test_experiments tests.test_insights tests.test_task_banks
+        run: python -m unittest -v tests.test_lab tests.test_lab_integration tests.test_lab_local tests.test_endpoints tests.test_tasks tests.test_community tests.test_lab_report tests.test_matrix tests.test_telemetry tests.test_experiments tests.test_insights tests.test_task_banks tests.test_lab_performance tests.test_task_quality tests.test_checkup

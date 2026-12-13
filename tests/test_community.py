@@ -26,7 +26,7 @@ def fixture(tps=45.0, **settings):
         run="private-run", created="private-time", settings=workload,
         device=dict(chip="Apple M5 Ultra", physical=512 << 30, uuid="private-id"),
         rows=[dict(suite="performance", status="complete", model="/Users/private-account/Qwen3-32B-4bit",
-                   errors=0, count=count, identity=dict(digest="private-digest", key="private-auth", bits=4),
+                   errors=0, count=count, identity=dict(digest="a" * 64, engine="mlx", version="0.32.2", key="private-auth", bits=4),
                    samples=samples,
                    prompt="private-prompt", raw="private-reply", metrics=stats)],
     )
@@ -250,3 +250,79 @@ class CommunityTests(unittest.TestCase):
             response.getheader.return_value = "0"
             with self.assertRaisesRegex(RuntimeError, "读取次数"):
                 community.board(self.home, sync=True)
+
+    def test_v3_hashes_keep_distinct_runtimes_and_weights_apart(self):
+        report = fixture()
+        row = report["rows"][0]
+        hashes = set()
+        for key, value in (("engine", "mlx"), ("digest", "b" * 64), ("version", "0.33"),
+                           ("binary_digest", "c" * 64), ("template", "a private template")):
+            row["identity"][key] = value
+            entry = community.measurement(report, 0)
+            self.assertTrue(community.comparable(entry))
+            self.assertNotIn("private", str(entry))
+            hashes.add(entry["cohort"])
+        self.assertEqual(len(hashes), 5)
+        for key in ("bits", "digest", "engine"):
+            value = row["identity"].pop(key)
+            self.assertFalse(community.comparable(community.measurement(report, 0)))
+            row["identity"][key] = value
+        report["settings"]["think"] = True
+        self.assertNotIn(community.measurement(report, 0)["cohort"], hashes)
+        row["samples"][0]["calls"][0]["ttft_s"] = .7
+        with self.assertRaises(ValueError):
+            community.measurement(report, 0)
+
+    def test_legacy_v2_and_outliers_never_take_rank(self):
+        entries = [community.measurement(fixture(tps), 0) for tps in (40, 41, 42, 43, 950, 1e6)]
+        legacy = {k: v for k, v in entries[0].items() if k not in {*community._PROOF, "id", "cohort"}}
+        legacy = community._seal(dict(legacy, v=2))
+        self.file.write_text(json.dumps([*entries, legacy]))
+        result = community.board(self.home, source=self.file)
+        self.assertEqual(result["imported"], 7)
+        self.assertEqual(sorted(e["rank"] for e in result["entries"] if e["rank"]), [1, 2, 3, 4])
+        self.assertEqual({e["review"] for e in result["entries"] if e["rank"] is None}, {"legacy", "flagged"})
+        self.assertEqual({f for e in result["entries"] for f in e["flags"]}, {"cohort_outlier", "extreme_rate"})
+
+    @unittest.skipIf(community.community_proof.Ed25519PublicKey is None, "cryptography required for signing")
+    def test_ed25519_tampering_and_explicit_trust(self):
+        from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
+        from cryptography.hazmat.primitives.serialization import Encoding, NoEncryption, PrivateFormat
+        key = Ed25519PrivateKey.generate()
+        private = self.home / "private.pem"
+        private.write_bytes(key.private_bytes(Encoding.PEM, PrivateFormat.PKCS8, NoEncryption()))
+        private.chmod(0o644)
+        with self.assertRaises(ValueError):
+            community.export(fixture(), self.file, sign_key=private)
+        private.chmod(0o600)
+        with self.assertRaises(ValueError):
+            community.export(fixture(), private, sign_key=private)
+        signed = community.export(fixture(), self.file, sign_key=private)["entry"]
+        self.assertNotIn("PRIVATE", self.file.read_text())
+        self.assertNotIn("private", self.file.read_text())
+        original = community.board(self.home, source=self.file)["entries"][0]
+        self.assertEqual(original["review"], "signed")
+        pin = community.hashlib.sha256(key.public_key().public_bytes_raw()).hexdigest()
+        with patch.dict(community.os.environ, LOCALBENCH_TRUSTED_KEYS=pin):
+            self.assertEqual(community.board(self.home)["entries"][0]["review"], "trusted")
+        with patch.object(community.community_proof, "Ed25519PublicKey", None):
+            unavailable, = community.board(self.home)["entries"]
+            self.assertEqual((unavailable["review"], unavailable["rank"]), ("unavailable", None))
+        changed = {k: v for k, v in signed.items() if k not in ("id", "cohort")}
+        changed = community._seal(dict(changed, generation_tps=48))
+        unsigned = community.measurement(fixture(), 0)
+        malicious = dict(signed, signature=dict(signed["signature"], extra="private"))
+        self.file.write_text(json.dumps([unsigned, changed, malicious]))
+        result = community.board(self.home, source=self.file)
+        self.assertEqual((result["imported"], result["rejected"]), (0, 2))
+        self.assertEqual(result["entries"], [original])
+
+    @patch.object(community, "_page")
+    def test_public_timestamp_from_github_only(self, page):
+        submission = issue(community.export(fixture(), self.file))
+        page.return_value = [dict(submission, created_at="2026-12-12T11:23:45Z")]
+        result = community.board(self.home, sync=True)
+        self.assertEqual(result["entries"][0]["published"], "2026-12-12T11:23:45Z")
+        self.file.write_text(json.dumps(result))
+        entry, = community.board(self.home / "peer", source=self.file)["entries"]
+        self.assertIsNone(entry["published"])

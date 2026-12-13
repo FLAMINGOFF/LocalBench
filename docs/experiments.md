@@ -4,6 +4,27 @@
 
 ## English
 
+### Compare prefill, decoding and parallel work
+
+```sh
+localbench lab --backend gguf --model /models/target.gguf \
+  --suite prefill --suite decode --input-tokens 1024 --output-tokens 256 \
+  --batches 1,2,4 --temperature 0.3 --top-p 0.9 --top-k 40
+localbench lab --backend openai --model local-chat --suite mixed --concurrencies 1,2,4
+localbench lab --backend ollama-api --model model-a --model model-b --suite resident
+localbench lab --backend gguf --model /models/target.gguf --suite soak --duration 28800 --repeat 1
+localbench lab-resume RUN_ID --retry-rows 1,3
+```
+
+* **Prefill** requests one generated token. Compare backend input rates when reported, and first-text latency separately. **Decode** limits the input target to 128 tokens to emphasize generation. The output cap remains configurable. Early stops and missing server counters remain visible. **Startup** fits one prompt to the loaded tokenizer when available and replays it twice. Prompt fitting is outside both latency measurements. Explicit truncation or inconsistent input counts invalidate the result.
+* **Batches** of 1–16 are real input arrays for embedding services. For performance, prefill and decode they are groups of simultaneous independent requests submitted to the service or managed GGUF process. The server controls internal scheduling. A batch setting cannot establish GPU batch size. Use `--concurrencies` for stress and mixed workloads. Mixed users arrive 25 ms apart and rotate through short chat, summarization, coding and creative writing. Each has a separate input and output budget.
+* **Resident** submits one request per explicitly selected model, with two to eight models on existing local services. Use preloaded models. The host pressure guard stops local dispatch and closes client sockets on pressure. Shared services still control their own queues, memory and unloading. For Ollama the live listing must include every requested model before dispatch. The report checks again afterwards. Services without live residency evidence get unverified results even when replies succeed.
+* **Endurance** runs until the current request finishes after the deadline, cancellation or a failure. Use 28800 seconds for eight hours or 86400 for 24 hours and set `--repeat 1`. Long runs use a deterministic uniform reservoir of at most 8192 successful requests across repeats per row. The windows retain exact request totals and completion token sums where known. When `sampled` is true, latency and throughput statistics describe the retained sample. A trend can have causes other than thermal throttling.
+* **Sampling** defaults to temperature 0, top-p 1 and top-k 0. `--think` requests reasoning support. External services can ignore unsupported fields. Verify the model's capabilities before comparing. The `reasoning_fraction` and `visible_tps` metrics require a reported reasoning count. They use the reasoning share of completions and non-reasoning tokens per whole request second. For supported MoE files, `active_expert_fraction` is the configured routed experts per token divided by the total routed experts. It does not measure routing distribution.
+* **Progress** uses `--json` for machine-readable case numbers, stage and elapsed-time updates. `--preview` opts into transient response fragments, capped at 4096 characters per stream of a repetition. Output can contain private text. Raw preview events stay out of the report and resume checkpoint. A resumed run requires a matching version, device and dataset. `--retry-rows` selects zero-based incomplete report rows. Omitting it retries all incomplete or missing work.
+
+See [telemetry](telemetry.md) for power, latency percentiles, observed GGUF cache occupancy and memory trends.
+
 ### Measure cache precision and a draft model
 
 Use an installed target GGUF and a compatible, usually smaller draft GGUF. Both paths should point to the first shard of a local model. The commands use the managed llama-server interface tested with b13171.
@@ -44,6 +65,19 @@ Each repetition uses three English and three Chinese questions and twelve passag
 Recall@1 is the fraction of questions with the correct passage ranked first. MRR is the mean reciprocal rank. Ties receive the worst tied rank. Five first-place answers out of six pass this small diagnostic. Use it as a quick check of the particular bilingual workload. Batch latency includes the local HTTP round trip. `items_s` counts texts for embeddings and query–passage pairs for reranking. The report saves measurements and ranks, omitting vectors and response bodies. An existing API controls its own logging and network access.
 
 ## 简体中文
+
+### 比较预填充、解码和并行负载
+
+上方命令依次演示分阶段测试、混合用户、多模型驻留、八小时持续测试及按行重试。请替换模型名、文件路径与运行 ID。
+
+* **预填充**只请求生成一个 token。请分别查看后端输入速度和首段正文等待时间。**解码**将输入目标限制在 128 个 token 以内，输出上限可调。后端可能提前停止或缺少计数。**启动**会尽可能使用已载入的分词器拟合输入，再用相同文本冷、热各测一次。拟合过程单独排除。发现输入截断或两次输入计数不一致时，结果无效。
+* **批大小**范围为 1–16。向量模型接收实际文本数组。性能、预填充和解码套件向本机服务或受管 GGUF 同时提交一组独立请求。内部调度由服务控制，不能据此推断 GPU 的批大小。压力和混合负载用 `--concurrencies` 扫描并发数。混合用户间隔 25 毫秒发起请求，轮换短对话、摘要、编程和创作，输入与输出预算随任务变化。
+* **多模型驻留**需要显式选择 2–8 个已在本机服务中载入的模型，每个模型并行接收一条请求。发现内存压力时，客户端停止调度并断开连接。共享服务自行控制队列、内存及卸载。Ollama 会在请求前后检查驻留清单，缺少模型时不发起测试。其他服务若不能证明模型驻留，即使成功回复也保留未核实状态。
+* **持续测试**运行到时限后的当前请求结束，遇取消或错误则提前停止。8 小时填写 28800 秒，24 小时填写 86400 秒，建议设 `--repeat 1`。每行在各轮中合计最多保留 8192 个成功请求，采用固定种子的均匀蓄水池抽样。窗口保留请求总数及已知的完整生成 token 计数。`sampled` 为真时，延迟与速度统计来自保留样本。速度下降本身无法确定温度原因。
+* **采样**默认温度 0、top-p 1、top-k 0。`--think` 请求开启推理。外部服务可能忽略不支持的参数。仅在后端报告推理 token 数时计算推理占比 `reasoning_fraction`，以及非推理 token 数除以请求总秒数所得的 `visible_tps`。支持的 MoE 模型按配置计算每个 token 选用的路由专家数占总路由专家数的比例 `active_expert_fraction`。该指标无法反映实际路由分布。
+* **进度与重试**可用 `--json` 获取题号、阶段与已用时间。`--preview` 会实时显示可能包含隐私的回复片段，每轮每个预览流最多 4096 个字符。预览正文不写入报告和恢复记录。恢复时核对版本、设备及数据集。`--retry-rows` 可选择未完成的报告行，序号从 0 开始。省略时重试全部未完成和缺失的测试。
+
+分阶段功耗、首段正文等待百分位、GGUF 缓存占用与内存趋势见[遥测说明](telemetry.md)。
 
 ### 测试缓存精度与草稿模型
 

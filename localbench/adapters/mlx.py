@@ -168,6 +168,8 @@ def inspect_mlx(root):
     return dict(
         name=str(root), backend="mlx", managed=True, engine="mlx", version=version,
         mlx_version=_version("mlx"), architecture=arch, format="safetensors",
+        experts=text.get("num_experts", text.get("n_routed_experts", text.get("num_local_experts"))),
+        experts_per_token=text.get("num_experts_per_tok"),
         digest=digest(files), files=files, stat={k: _identity(root / k) for k in files},
         shards={k: files[k] for k in shards}, quantization_digest=digest(metadata_quant),
         revision=root.name if root.parent.name == "snapshots" else model.get("_commit_hash"),
@@ -247,8 +249,8 @@ class MLX(Managed):
         return dict(**data, engine="mlx", resident_before=False,
                     startup_ns=time.monotonic_ns() - started)
 
-    def count(self, text):
-        self._send(command="count", text=text)
+    def count(self, text, *, think=False):
+        self._send(command="count", text=text, options={"think": think})
         return self._read()["count"]
 
     def generate(self, prompt, options):

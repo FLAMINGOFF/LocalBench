@@ -65,7 +65,7 @@ extension Workspace {
     }
 
     var appVersion: String {
-        Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? device?.version ?? "0.4.0"
+        Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? device?.version ?? "0.5.0"
     }
 
     func checkVersion() {
@@ -173,6 +173,7 @@ struct StatusPanel: View {
             } else {
                 Text(app.busy ? tr("正在处理…", "Working…") : tr("空闲", "Idle")).foregroundStyle(.secondary)
             }
+            if let deadline = app.sleepDeadline { SleepCountdown(deadline: deadline) }
             Divider()
             Button(tr("显示主窗口", "Show main window")) {
                 openWindow(id: "main")

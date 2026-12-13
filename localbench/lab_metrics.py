@@ -25,17 +25,53 @@ def describe(values):
 
 
 def measurements(call):
-    fields = ("ttft_s", "generation_tps", "total_s", "prompt_tokens", "completion_tokens",
+    fields = ("kv_tokens", "kv_occupancy_pct", "kv_growth_tokens", "prefill_power_w", "decode_power_w",
+              "reasoning_fraction", "visible_tps", "ttft_s", "generation_tps", "total_s", "prompt_tokens", "completion_tokens",
               "prompt_tps", "input_tps", "peak_memory", "reasoning_tokens", "cache_hits",
               "draft_tokens", "accepted_tokens", "draft_acceptance", "items", "items_s", "mrr",
               "recall_at_1", "load_s", "cold_s", "warm_s", "cold_ttft_s", "warm_ttft_s")
-    return {key: call[key] for key in fields if type(call.get(key)) in (int, float)
+    result = {key: call[key] for key in fields if type(call.get(key)) in (int, float)
             and math.isfinite(call[key]) and call[key] >= 0}
+    tokens, thought = result.get("completion_tokens"), result.get("reasoning_tokens")
+    if tokens and thought is not None and thought <= tokens:
+        result["reasoning_fraction"] = thought / tokens
+        if result.get("total_s"):
+            result["visible_tps"] = (tokens - thought) / result["total_s"]
+    return result
+
+
+def _breakdown(samples):
+    result = {}
+    for key in ("language", "difficulty"):
+        groups = defaultdict(list)
+        for sample in samples:
+            label = sample.get("details", {}).get(key)
+            if label and sample["status"] in ("pass", "fail"):
+                groups[label].append(sample["status"] == "pass")
+        if groups:
+            result[key] = {label: dict(judged=len(values), passed=sum(values), accuracy=fmean(values))
+                           for label, values in groups.items()}
+    return result
+
+
+def _ranks(values):
+    ordered = sorted(range(len(values)), key=values.__getitem__)
+    ranks = [0] * len(values)
+    i = 0
+    while i < len(values):
+        j = i + 1
+        while j < len(values) and values[ordered[i]] == values[ordered[j]]:
+            j += 1
+        for index in ordered[i:j]:
+            ranks[index] = (i + j + 1) / 2
+        i = j
+    return ranks
 
 
 def summarize(row):
     samples = row["samples"]
-    times = []
+    times, firsts = [], []
+    pairs = defaultdict(list)
     groups = defaultdict(lambda: defaultdict(list))
     for entry in samples:
         repeat = entry["repeat"]
@@ -47,7 +83,13 @@ def summarize(row):
                 groups["hallucination_rate"][repeat].append(int(entry["details"]["hallucinated"]))
         if status == "error":
             continue
-        if "items_s" in entry.get("details", {}):
+        details = entry.get("details", {})
+        for metric in ("judge_score", "ndcg_at_10", "recall_at_10"):
+            if type(details.get(metric)) in (int, float) and math.isfinite(details[metric]):
+                groups[metric][repeat].append(details[metric])
+        if all(type(details.get(k)) in (int, float) for k in ("expected_similarity", "predicted_similarity")):
+            pairs[repeat].append((details["expected_similarity"], details["predicted_similarity"]))
+        if "items_s" in details:
             groups["items_s"][repeat].append(entry["details"]["items_s"])
         for measurement in entry["calls"]:
             for name, value in measurement.items():
@@ -55,13 +97,33 @@ def summarize(row):
                     continue
                 if type(value) in (float, int):
                     groups[name][repeat].append(value)
+            if "ttft_s" in measurement:
+                firsts.append(measurement["ttft_s"])
             if "total_s" in measurement:
                 times.append(measurement["total_s"])
     for wave in row.get("waves", []):
         for key in ("throughput_tps", "requests_s", "wall_s"):
             if wave.get(key) is not None:
                 groups[key][wave["repeat"]].append(wave[key])
+    if pairs:
+        from statistics import correlation
+        for repeat, values in pairs.items():
+            expected, observed = zip(*values)
+            if len(set(expected)) > 1 and len(set(observed)) > 1:
+                groups["spearman"][repeat].append(correlation(_ranks(expected), _ranks(observed)))
     row["metrics"] = {k: describe([fmean(v) for v in rounds.values()]) for k, rounds in groups.items()}
+    if firsts:
+        firsts.sort()
+        row["ttft_s"] = dict(n=len(firsts), p50=median(firsts))
+        for pct in (90, 95, 99):
+            row["ttft_s"][f"p{pct}"] = firsts[math.ceil(len(firsts) * pct / 100) - 1]
+    if breakdown := _breakdown(samples):
+        row["breakdown"] = breakdown
+    identity = row.get("identity", {})
+    if identity.get("experts") and identity.get("experts_per_token"):
+        row["metrics"]["active_expert_fraction"] = describe([identity["experts_per_token"] / identity["experts"]])
+    for key, val in row.get("telemetry", {}).get("trend", {}).items():
+        row["metrics"][key] = describe([val])
     if times:
         times.sort()
         row["latency_s"] = dict(n=len(times), p50=median(times), p95=times[math.ceil(len(times) * .95) - 1])
@@ -103,12 +165,12 @@ def compare(rows, row):
 
     def matches(r):
         return (r.get("workload") and r["workload"] == row.get("workload")
-                and all(r.get("variant", {}).get(k) == variant.get(k) for k in ("context", "concurrency")))
+                and all(r.get("variant", {}).get(k) == variant.get(k) for k in ("context", "concurrency", "batch")))
 
     base = next((r for r in eligible if matches(r)), eligible[0])
     same = bool(matches(base))
     deltas = {}
-    if same and row["suite"] in ("performance", "stress", "startup"):
+    if same and row["suite"] in ("performance", "stress", "startup", "prefill", "decode", "mixed", "resident"):
         def observed(record):
             return [(c.get("prompt_tokens"), c.get("completion_tokens"), c.get("cache_hits"))
                     for s in record["samples"] for c in s["calls"]]
@@ -151,29 +213,36 @@ def curves(report):
     settings = report["settings"]
     results = []
     axes = {"context": "context", "concurrency": "concurrency", "kv": "kv_type",
-            "runtime": "backend", "speculative": "draft"}
+            "runtime": "backend", "speculative": "draft", "batch": "batch"}
     for kind, field in axes.items():
         groups = defaultdict(list)
         for row in report["rows"]:
             v, suite = row["variant"], row["suite"]
-            if kind == "concurrency" and suite != "stress":
+            if kind == "concurrency" and suite not in ("stress", "mixed"):
                 continue
             if kind == "runtime" and not settings.get("cross_runtime"):
                 continue
             if kind == "runtime" and suite in ("soak", "long"):
                 # Different generated document budgets are not necessarily the same input.
                 continue
-            dimensions = ("backend", "model", "context", "concurrency", "kv_type", "draft")
-            key = tuple(v[k] for k in dimensions if k != field and not (kind == "runtime" and k == "model"))
+            if kind == "batch" and suite not in ("performance", "prefill", "decode", "embedding"):
+                continue
+            dimensions = ("backend", "model", "context", "concurrency", "kv_type", "draft", "batch")
+            key = tuple(v.get(k) for k in dimensions if k != field and not (kind == "runtime" and k == "model"))
             groups[suite, key].append(row)
         for (suite, _), rows in groups.items():
-            if len({r["variant"][field] for r in rows}) < 2:
+            if len({r["variant"].get(field) for r in rows}) < 2:
                 continue
-            if kind in ("context", "concurrency"):
+            if kind in ("context", "concurrency", "batch"):
                 rows.sort(key=lambda r: r["variant"][field])
-            metric = {"stress": "throughput_tps", "startup": "cold_s", "embedding": "items_s",
+            metric = {"prefill": "input_tps", "decode": "generation_tps", "mixed": "throughput_tps",
+                      "resident": "throughput_tps", "stress": "throughput_tps", "startup": "cold_s", "embedding": "items_s",
                       "reranker": "items_s", "performance": "generation_tps",
                       "soak": "generation_tps"}.get(suite, "accuracy")
+            if kind == "batch" and suite in ("performance", "decode"):
+                metric = "throughput_tps"
+            if metric == "input_tps" and not any(metric in r["metrics"] for r in rows):
+                metric = "ttft_s"
             if metric == "generation_tps" and not any(metric in r["metrics"] for r in rows):
                 metric = "total_s"
             points = []
@@ -198,7 +267,7 @@ def curves(report):
                     peak = max(p["y"] for p in valid)
                     knee = next(p["x"] for p in valid if p["y"] >= .9 * peak)
             variant = rows[0]["variant"]
-            tags = [str(variant[k]) for k in dimensions if k != field and variant[k] is not None
+            tags = [str(variant[k]) for k in dimensions if k != field and variant.get(k) is not None
                     and not (kind == "runtime" and k == "model")]
             results.append(dict(kind=kind, model=" · ".join(tags), suite=suite, points=points,
                                 metric=metric, knee=knee))

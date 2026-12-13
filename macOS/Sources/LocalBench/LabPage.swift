@@ -60,66 +60,6 @@ private struct LabEmptyState: View {
 }
 
 @MainActor
-private struct LabHistoryPage: View {
-    @EnvironmentObject var app: Workspace
-    @State private var search = ""
-    @State private var hideDemo = false
-
-    private var matches: [LabHistory] {
-        app.labHistory.filter { item in
-            let values = [item.run, labBackend(item.backend)] + item.models + item.suites.map(labTitle)
-            return !(hideDemo && item.synthetic)
-                && (search.isEmpty || values.joined(separator: " ").localizedCaseInsensitiveContains(search))
-        }
-    }
-
-    var body: some View {
-        VStack(spacing: 12) {
-            HStack {
-                TextField(tr("搜索模型、入口、评测或运行编号", "Search by model, backend, suite or run ID"), text: $search).textFieldStyle(.roundedBorder)
-                Toggle(tr("隐藏合成数据", "Hide synthetic data"), isOn: $hideDemo)
-                Button(tr("打开 JSON", "Open JSON")) { app.loadLabReport() }
-                Button { app.refreshLabHistory() } label: {
-                    Label(tr("刷新", "Refresh"), systemImage: "arrow.clockwise").labelStyle(.iconOnly)
-                }
-            }
-            if app.labHistory.isEmpty {
-                LabEmptyState(title: tr("尚无本地记录", "No local runs yet"), hint: tr("实验室与经典测试的历史分别保存。", "Lab and Classic histories are stored separately."))
-            } else if matches.isEmpty {
-                Text(tr("没有符合筛选条件的运行。", "No runs match these filters.")).foregroundStyle(.secondary)
-                Spacer()
-            } else {
-                ScrollView {
-                    LazyVStack(spacing: 10) {
-                        ForEach(matches) { item in
-                            Button { app.showLabReport(item.run) } label: {
-                                HStack(spacing: 14) {
-                                    VStack(alignment: .leading, spacing: 7) {
-                                        Text(item.models.joined(separator: "　·　"))
-                                            .font(.headline).lineLimit(2).truncationMode(.middle)
-                                        Text(item.suites.map(labTitle).joined(separator: "、"))
-                                            .foregroundStyle(.secondary).lineLimit(2)
-                                        Text(labBackend(item.backend) + "　" + labDate(item.created))
-                                            .font(.caption).foregroundStyle(item.synthetic ? Color.orange : Color.secondary)
-                                    }
-                                    Spacer()
-                                    Text(label(item.status))
-                                    Image(systemName: "chevron.right").foregroundStyle(.secondary)
-                                }
-                                .padding(16).background(Color(nsColor: .controlBackgroundColor),
-                                                        in: RoundedRectangle(cornerRadius: 12))
-                                .contentShape(Rectangle())
-                            }.buttonStyle(.plain).help(item.run)
-                        }
-                    }
-                }
-            }
-        }
-        .padding(22).disabled(app.busy)
-    }
-}
-
-@MainActor
 private struct LabRunning: View {
     @EnvironmentObject var app: Workspace
 
@@ -146,17 +86,26 @@ private struct LabRunning: View {
                             Metric(tr("已用时间", "Elapsed"), duration(frame.date.timeIntervalSince(live.started)))
                         }
                     }
+                    LabRoundProgress(live: live)
                     if !live.reason.isEmpty { Text(live.reason).textSelection(.enabled) }
                     Text(live.run).font(.caption.monospaced()).foregroundStyle(.secondary).textSelection(.enabled)
+                    SleepToggle()
                     Button(live.stopping ? tr("正在停止…", "Stopping…") : tr("停止评测", "Stop test"), role: .destructive) {
                         app.stopLab()
                     }.disabled(live.stopping)
+                }
+                if !live.visibleOutput.isEmpty {
+                    Panel(tr("最近输出", "Latest output"), icon: "text.quote") {
+                        Text(verbatim: String(live.visibleOutput.suffix(600)))
+                            .font(.callout.monospaced()).lineLimit(8).truncationMode(.head)
+                            .textSelection(.enabled).frame(maxWidth: .infinity, alignment: .leading)
+                    }
                 }
                 LabTelemetryView()
                 if !live.resuming {
                     Panel(tr("执行计划", "Run plan"), icon: "list.number") {
                         Text(app.labDraft.models.joined(separator: "  →  ")).textSelection(.enabled)
-                        Text(tr("各模型依次执行。只有并发压力评测会同时发送多个请求。", "Models run one at a time. Only the stress suite sends multiple requests at once."))
+                        Text(tr("运行顺序以已展开的模型队列与测试组合为准。", "The expanded model queue and test combinations determine the run order."))
                             .foregroundStyle(.secondary)
                     }
                 }

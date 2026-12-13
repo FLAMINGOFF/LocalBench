@@ -28,8 +28,61 @@ struct LabProgress {
     var total = 0
     var started = Date()
     var stopping = false
+    var phase = ""
+    var round: Int?
+    var caseId: String?
+    var caseIndex: Int?
+    var graded: Int?
+    var caseTotal: Int?
+    var elapsed: Double?
+    var targetDuration: Double?
+    var requests: Int?
+    var visibleOutput = ""
+    var predictedSeconds: Double?
+
+    var fraction: Double? {
+        if let elapsed, let targetDuration, targetDuration > 0 {
+            return min(1, max(0, elapsed / targetDuration))
+        }
+        if let caseIndex, let caseTotal, caseTotal > 0 {
+            return min(1, max(0, Double(graded ?? caseIndex) / Double(caseTotal)))
+        }
+        return nil
+    }
+
+    private mutating func resetDetail() {
+        round = nil
+        caseId = nil
+        caseIndex = nil
+        graded = nil
+        caseTotal = nil
+        elapsed = nil
+        targetDuration = nil
+        requests = nil
+        visibleOutput = ""
+        phase = ""
+    }
 
     mutating func receive(_ event: Event) {
+        let changedModel = event.model.map { $0 != model } ?? false
+        let changedSuite = event.suite.map { $0 != suite } ?? false
+        let changedRound = event.round.map { $0 != round } ?? false
+        if changedModel || changedSuite || changedRound {
+            resetDetail()
+            if changedModel || changedSuite { telemetry = [] }
+        }
+        if let id = event.caseId, id != caseId { visibleOutput = ""; caseId = id }
+        if let value = event.phase { phase = value }
+        if let value = event.round { round = value }
+        if let value = event.caseIndex ?? event.cases { caseIndex = value }
+        if let value = event.cases { graded = value }
+        if let value = event.caseTotal { caseTotal = value }
+        if let value = event.elapsedS { elapsed = value }
+        if let value = event.durationS { targetDuration = value }
+        if let value = event.requests { requests = value }
+        if let fragment = event.preview {
+            visibleOutput = String((visibleOutput + fragment).suffix(4096))
+        }
         if let sample = event.sample {
             telemetry.append(sample)
             if telemetry.count > 240 { telemetry.removeFirst(telemetry.count - 240) }
@@ -60,7 +113,56 @@ extension Workspace {
     }
 
     func readLabHistory() async throws {
-        labHistory = try await cli.query([LabHistory].self, at: executable, args: ["lab-history"])
+        labHistory = try await cli.query([LabHistory].self, at: executable, args: ["lab-history", "--all"])
+    }
+
+    func previewLabPlan() {
+        guard labDraft.issue == nil else { return }
+        let requested = labDraft
+        labPlan = nil
+        perform { [self] in
+            let plan = try await cli.query(LabPlan.self, at: executable, args: requested.previewArguments + ["--language", language])
+            if requested == labDraft { labPlan = plan }
+        }
+    }
+
+    func readModelDetails(_ model: String) {
+        let args = labDraft.modelDetails(for: model)
+        perform { [self] in
+            labModelInfo = try await cli.query(LabModelInfo.self, at: executable, args: args)
+        }
+    }
+
+    func manageLab(_ action: LabHistoryAction, runs: [String]) {
+        guard (1...500).contains(runs.count) else {
+            notice = tr("一次可管理 1 至 500 条记录。", "Manage 1 to 500 runs at a time.")
+            return
+        }
+        perform { [self] in
+            _ = try await cli.query(LabHistoryChange.self, at: executable, args: action.arguments(runs))
+            if action == .delete && (labCombined || (!labImported && runs.contains(labReport?.run ?? ""))) {
+                labReport = nil
+                labCombined = false
+            }
+            try await readLabHistory()
+            await fetchInsights()
+        }
+    }
+
+    func compareLab(_ ids: [String]) {
+        guard (2...16).contains(ids.count) else { return }
+        perform { [self] in
+            let result = try await cli.query(LabReport.self, at: executable, args: ["lab-compare"] + ids)
+            labReport = result
+            labImported = false
+            labCombined = true
+            labTab = .results
+        }
+    }
+
+    func retryRows(_ rows: Set<Int>) {
+        guard !labImported, !labCombined, let args = labReport?.retryArguments(rows: rows) else { return }
+        executeLab(args)
     }
 
     func startLab() {
@@ -74,7 +176,9 @@ extension Workspace {
 
     private func executeLab(_ request: [String]) {
         perform { [self] in
+            cancelSleep()
             labLive = LabProgress()
+            if request.first == "lab" { labLive.predictedSeconds = labPlan?.estimatedSeconds }
             labLive.resuming = request.first == "lab-resume"
             running = true
             do {
@@ -86,7 +190,8 @@ extension Workspace {
             }
             running = false
             if quitting { return }
-            notifyCompletion(status: labLive.status)
+            labLive.visibleOutput = ""
+            handleCompletion(status: labLive.status)
             await fetchInsights()
             try await readLabHistory()
             if !labLive.run.isEmpty, labHistory.contains(where: { $0.run == labLive.run }) {
@@ -109,6 +214,7 @@ extension Workspace {
 
     private func readLabReport(_ id: String) async throws {
         labReport = try await cli.query(LabReport.self, at: executable, args: ["lab-show", id])
+        labCombined = false
         labImported = false
         labTab = .results
     }
@@ -125,13 +231,14 @@ extension Workspace {
             } catch is DecodingError {
                 throw CLIError(tr("无法读取此文件。请选择评测实验室导出的完整 JSON 报告。", "Could not read this file. Select a full JSON report exported from the Lab."))
             }
+            labCombined = false
             labImported = true
             labTab = .results
         }
     }
 
     func exportLabReport(open: Bool = false) {
-        guard !labImported, let report = labReport else { return }
+        guard !labImported, !labCombined, let report = labReport else { return }
         var destination: URL?
         if !open {
             let panel = NSOpenPanel()
@@ -161,6 +268,7 @@ extension Workspace {
 
 func labTitle(_ id: String) -> String { LabSuite(rawValue: id)?.title ?? id }
 func labBackend(_ id: String) -> String {
+    if id == "mixed" { return tr("多种入口", "Multiple backends") }
     if id == "any" { return tr("不限入口", "Any backend") }
     return LabBackend(rawValue: id)?.title ?? id
 }

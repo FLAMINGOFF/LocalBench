@@ -21,6 +21,16 @@ localbench lab --backend mlx --model /absolute/path/to/model \
 | Power | Where present, `AppleSmartBattery` system load in mW is converted to W. Other sources can describe the chip or CPU + GPU + ANE. Compare the same power domain. The reading includes background work. |
 | Memory bandwidth | Decimal GB/s from the named meter or from the time difference of cumulative DRAM read and write byte counters. Available memory, model size and token rate do not measure traffic. |
 
+### Request phases and long runs
+
+The row's `ttft_s` object gives the sample count, median and nearest-rank P90, P95 and P99 across requests with an observed first text. `latency_s` measures the whole request. The first text can arrive later than the first reasoning token.
+
+For a single active speed-test request, the first streamed response token, including a reported reasoning fragment, separates the prefill and decode windows. They include transport and scheduling overhead. `prefill_power_w` and `decode_power_w` require at least two distinct readings from a consistent source inside the relevant window. Missing or non-streaming boundaries leave these fields unavailable. Compare only matching sensor domains. These are host measurements during request phases, not isolated GPU kernel measurements.
+
+For an idle, exclusive managed GGUF slot, `kv_tokens` is the logical token count the server retained after a successful request. `kv_occupancy_pct` divides this by the live slot capacity. `kv_growth_tokens` subtracts reported prompt tokens where consistent. The final sampled token may not be cached. These metrics do not indicate allocated bytes or physical free memory.
+
+Under `telemetry.trend`, `swap_growth_bytes` measures the peak increase above the first sample. At least five memory samples spanning 30 seconds are needed for a linear slope in bytes per second and a difference between the last and first fifths' medians. This host-wide trend may reflect caches or other apps. It cannot diagnose a leak by itself. Long endurance runs space telemetry readings farther apart to retain about 4096 observations per row. Memory protection continues independently.
+
 ### Optional local meters
 
 LocalBench never runs a privilege prompt, installs a meter or contacts a telemetry service. To try the macOS `powermetrics` utility with the **existing** permissions of the CLI process, set `LOCALBENCH_POWERMETRICS=1`. It requests a 100 ms CPU, GPU and thermal sample per tick. Permission checks, OS versions and hardware can leave fields unavailable. This adds overhead. Do not run LocalBench as root to obtain counters.
@@ -97,3 +107,14 @@ macmon 可提供整机或芯片功耗、温度及 GPU 活跃时间。需要带�
 ### 能耗与覆盖率
 
 程序按单调时钟对相邻的有效功耗读数做梯形积分。外部时间戳重复、读数缺失或间隔超过采样周期两倍时，该段不计入覆盖率。此前完整覆盖时，最后不足一个周期的尾段按末次功耗估算。功耗来源变化时不合并积分。`energy_j` 只包含 `energy_coverage_pct` 对应时段的能耗。计算 `joules_per_token` 需要完整覆盖、至少两次不同时间的有效功耗读数和已知的正数输出 token 总量。短测可能没有该值。结果包含窗口内的提示处理和后台活动，未扣除空闲功耗，不能单独归因于解码。
+
+
+### 请求阶段和长时间测试
+
+每行的 `ttft_s` 包含可测首段正文等待的请求数、中位数及按最近秩计算的 P90、P95 和 P99。`latency_s` 统计请求总耗时。首段正文可能晚于首个推理 token。
+
+单请求测速用首个流式回复片段划分预填充和解码阶段，包括后端单独返回的推理片段。阶段耗时包含传输及调度。每阶段至少取得两次同一来源的独立功耗读数，才计算 `prefill_power_w` 或 `decode_power_w`。无流式边界时保留未知。请仅比较相同传感器口径。阶段功耗包含整机其他活动，不能隔离 GPU 算子的功耗。
+
+受管 GGUF 独占单槽空闲后，`kv_tokens` 记录服务实际保留的逻辑 token 数。`kv_occupancy_pct` 以当前槽容量为分母。`kv_growth_tokens` 在计数一致时扣除后端报告的输入数量。末次采样的 token 可能没有写入缓存。以上指标无法确定实际分配字节或物理可用内存。
+
+在 `telemetry.trend` 中，`swap_growth_bytes` 是交换空间相对首个样本的峰值增量。至少五个内存样本且跨度达到 30 秒后，才计算每秒字节数的线性斜率以及末尾和开头各五分之一样本的中位数差值。整机趋势受缓存和其他应用影响，无法单独诊断泄漏。长时间测试会增大遥测间隔，每行保留约 4096 个观测点。独立的内存保护继续运行。

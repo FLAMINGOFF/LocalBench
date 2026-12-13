@@ -63,7 +63,7 @@ public enum LabSignal: String, CaseIterable {
 
 public struct LabVariant: Decodable {
     public let backend, model, kvType, draft: String?
-    public let context, concurrency: Int?
+    public let context, concurrency, batch: Int?
 }
 
 public struct LabSoakPoint: Decodable {
@@ -82,6 +82,7 @@ public struct LabSweepCurve: Decodable {
 
     public var title: String {
         switch kind {
+        case "batch": return tr("批量大小", "Batch size")
         case "context": return tr("上下文", "Context")
         case "concurrency": return tr("并发", "Concurrency")
         case "kv": return tr("KV 缓存", "KV cache")
@@ -136,6 +137,7 @@ public struct LabRadar {
                       $0.workload == digest && $0.metrics[metric]?.n == n &&
                       $0.variant?.context == base.variant?.context &&
                       $0.variant?.concurrency == base.variant?.concurrency &&
+                      $0.variant?.batch == base.variant?.batch &&
                       (metric != "generation_tps" || $0.generationSources == base.generationSources)
                   }) else { return }
             if ["performance", "stress"].contains(suite) && !Self.comparableTokens(common) { return }

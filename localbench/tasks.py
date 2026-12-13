@@ -20,14 +20,15 @@ from decimal import Decimal, InvalidOperation
 from itertools import islice
 from pathlib import Path
 
-from . import task_banks, task_imports
+from . import task_banks, task_imports, task_quality
 from .suites import equal_result
 from .task_banks import BANK_SIZES
 from .task_imports import FORMATS
 
 SUITES = ("math", "logic", "code", "long", "vision", "tools", "agent", "custom",
-          "hallucination", "instruction", "structured", "memory")
+          "hallucination", "instruction", "structured", "memory") + task_banks.EXTRA
 _DEFAULTS = dict(zip(SUITES, (8,8,8,4,4,4,3,None,8,8,8,6)))
+_DEFAULTS.update(dict.fromkeys(task_banks.EXTRA,6))
 VERSION = "1"
 _MIB = 1024 * 1024
 _MAX_IMAGE = 4 * _MIB
@@ -153,7 +154,7 @@ def _custom(dataset):
     root = path.parent.resolve()
     data = _read(path, 4 * _MIB)
     cases, seen, image_bytes = [], set(), 0
-    allowed = {"id", "prompt", "expected", "answer", "rubric", "tolerance", "image", "images"}
+    allowed = {"id", "prompt", "expected", "answer", "rubric", "tolerance", "image", "images", "language", "difficulty", "audio", "frames"}
     for line, raw in enumerate(data.splitlines(), 1):
         if not raw.strip():
             continue
@@ -177,7 +178,8 @@ def _custom(dataset):
             tolerance = row.get("tolerance", 0)
             if kind == "contains" and isinstance(expected, str):
                 expected = [expected]
-            if (kind not in ("exact", "contains", "any_of", "json", "number")
+            if (kind not in ("exact", "contains", "any_of", "json", "number", "local_judge")
+                    or kind == "local_judge" and not (isinstance(expected, str) and expected.strip())
                     or (kind == "exact" and not (isinstance(expected, str) and expected.strip()))
                     or (kind in ("contains", "any_of") and not _strings(expected))
                     or (kind == "number" and not (_number(expected) and _number(tolerance) and tolerance >= 0))
@@ -188,6 +190,46 @@ def _custom(dataset):
             if kind == "any_of":
                 expected = [value.strip() for value in expected]
             case = dict(id=key, prompt=prompt, expected=expected, rubric=kind, tolerance=tolerance)
+            for attr, choices in (("language",("en","zh")),("difficulty",("easy","medium","hard"))):
+                if attr in row:
+                    if row[attr] not in choices:
+                        raise ValueError
+                    case[attr]=row[attr]
+            if sum(key in row for key in ("audio","frames","image","images"))>1:
+                raise ValueError
+            if "audio" in row:
+                import io, wave
+                name=row["audio"]
+                if (not isinstance(name,str) or not name.lower().endswith(".wav")
+                        or ".." in Path(name).parts or Path(name).is_absolute() or ":" in name or "\\" in name):
+                    raise ValueError
+                wav=root
+                for part in Path(name).parts:
+                    wav/=part
+                    if wav.is_symlink():
+                        raise ValueError
+                if not wav.resolve().is_relative_to(root):
+                    raise ValueError
+                raw_audio=_read(wav,_MAX_IMAGE)
+                try:
+                    with wave.open(io.BytesIO(raw_audio),"rb") as sound:
+                        if not 0 < sound.getnframes() <= 60*sound.getframerate():
+                            raise ValueError
+                        if sound.getnchannels() not in (1,2) or sound.getsampwidth()!=2:
+                            raise ValueError
+                        if len(sound.readframes(sound.getnframes())) != sound.getnframes()*2*sound.getnchannels():
+                            raise ValueError
+                except (EOFError, wave.Error):
+                    raise ValueError from None
+                image_bytes+=len(raw_audio)
+                if image_bytes>16*_MIB:
+                    raise ValueError
+                case["audio"]=base64.b64encode(raw_audio).decode("ascii")
+            if "frames" in row:
+                if not isinstance(row["frames"],list) or len(row["frames"])<2:
+                    raise ValueError
+                row["images"]=row["frames"]
+                case["frame_count"]=len(row["images"])
             if "images" in row or "image" in row:
                 paths = row.get("images", [row.get("image")])
                 if not _strings(paths) or len(paths) > 4:
@@ -461,6 +503,10 @@ def _simulated(rng, agent):
 
 
 def _bank(suite, rng, context, count):
+    if suite in task_banks.EXTRA:
+        from . import task_lab
+        yield from task_lab.generate(suite,rng,_png)
+        return
     if suite == "long":
         yield from _long(rng, context, count)
         return
@@ -471,8 +517,48 @@ def _bank(suite, rng, context, count):
     yield from task_banks.generated(suite, rng, _png, _function)
 
 
-def iter_cases(suite, *, seed=42, context=8192, dataset=None, count=None, limit=None, format=None):
+def _metadata(case,suite,number):
+    # Difficulty is a structural planning label, not an empirical model score.
+    language = "zh" if re.search(r"[\u3400-\u9fff]",case["prompt"]) else "en"
+    case.setdefault("language",language)
+    if "difficulty" not in case:
+        if suite == "long":
+            level = ("easy","medium","hard","hard","medium","medium","hard","hard")[(number-1)%8]
+        elif suite in ("agent","memory"):
+            level = "hard" if len(case.get("steps",[]))>2 or case.get("turns") else "medium"
+        elif suite in ("code","logic","math"):
+            level = "hard" if any(k in case["prompt"] for k in ("closure","divmod","number of","sum(","recursive","coefficient","unordered","cycle","shortest","consecutive","lies")) else "medium" if len(case["prompt"])>75 else "easy"
+        elif suite == "custom":
+            level = "unknown"
+        else:
+            level = "hard" if len(case["prompt"])>180 else "medium" if len(case["prompt"])>100 else "easy"
+        case["difficulty"] = level
+
+
+def count_cases(suite, *, seed=42,context=8192,limit=None,language="all",difficulty="all"):
+    if suite not in BANK_SIZES:
+        raise ValueError("expected a built-in suite")
+    size = _DEFAULTS[suite] if limit is None else min(limit or BANK_SIZES[suite], BANK_SIZES[suite])
+    if language == difficulty == "all":
+        return size
+    if suite == "long":
+        if language == "zh":
+            return 0
+        return min(size, sum(1 for i in range(BANK_SIZES[suite]) if difficulty in (
+            "all", ("easy","medium","hard","hard","medium","medium","hard","hard")[i%8])))
+    return sum(1 for _ in iter_cases(suite,seed=seed,context=context,limit=limit,language=language,difficulty=difficulty))
+
+
+def case_count(suite, *, limit=None, task_language="all", difficulty="all", seed=42, context=8192):
+    return count_cases(suite, limit=limit, language=task_language, difficulty=difficulty, seed=seed, context=context)
+
+
+def iter_cases(suite, *, seed=42, context=8192, dataset=None, count=None, limit=None, format=None,
+               language="all", difficulty="all"):
+
     """Yield stable prefixes, keeping only a single long document and row digests."""
+    if language not in ("all","zh","en") or difficulty not in ("all","easy","medium","hard"):
+        raise ValueError("unknown language or difficulty")
     if suite not in SUITES or (limit is not None and (type(limit) is not int or limit < 0)):
         raise ValueError("unknown suite or invalid case limit")
     if suite == "custom":
@@ -480,7 +566,8 @@ def iter_cases(suite, *, seed=42, context=8192, dataset=None, count=None, limit=
         if fmt not in FORMATS:
             raise ValueError("unknown dataset format")
         cases = _custom(dataset) if fmt == "jsonl" else task_imports.load(dataset, fmt, _image, _png_check, _jpeg_check)
-        yield_from = islice(cases, limit or None)
+        yield_from = cases
+        size = limit or None
     else:
         rng = random.Random(f"LocalBench-{VERSION}/{suite}/{seed}")
         size = _DEFAULTS[suite] if limit is None else min(limit or BANK_SIZES[suite], BANK_SIZES[suite])
@@ -491,8 +578,12 @@ def iter_cases(suite, *, seed=42, context=8192, dataset=None, count=None, limit=
                 if ident not in seen:
                     seen.add(ident)
                     yield case
-        yield_from = islice(unique(), size)
+        yield_from = islice(unique(), BANK_SIZES[suite])
+    chosen = 0
     for i, case in enumerate(yield_from, 1):
+        _metadata(case,suite,i)
+        if language not in ("all",case["language"]) or difficulty not in ("all",case["difficulty"]):
+            continue
         case.setdefault("id", f"{suite}-{i:02}")
         case.update(suite=suite, version=VERSION)
         if "tools" in case:
@@ -501,22 +592,27 @@ def iter_cases(suite, *, seed=42, context=8192, dataset=None, count=None, limit=
             case["steps"] = copy.deepcopy(case["steps"])
         case["digest"] = hashlib.sha256(_json(case).encode()).hexdigest()
         yield case
+        chosen += 1
+        if chosen == size:
+            break
 
 
-def build(suite, *, seed=42, context=8192, dataset=None, count=None, limit=None, format=None):
+def build(suite, *, seed=42, context=8192, dataset=None, count=None, limit=None, format=None, language="all",difficulty="all"):
     """Materialize a small sample or a full bank. Use iter_cases for large inputs."""
     return list(iter_cases(suite, seed=seed, context=context, dataset=dataset, count=count,
-                           limit=limit, format=format))
+                           limit=limit, format=format, language=language,difficulty=difficulty))
 
 
 class Dataset:
     """Freeze a selected prefix by digest, then verify each row before dispatch."""
 
-    def __init__(self, dataset, format=None, limit=None):
-        self._options = dict(dataset=dataset, format=format, limit=limit)
+    def __init__(self, dataset, format=None, limit=None, language="all", difficulty="all"):
+        self._options = dict(dataset=dataset, format=format, limit=limit,language=language,difficulty=difficulty)
         self.has_images = False
+        self.has_audio = False
         digests = []
         for row in iter_cases("custom", **self._options):
+            self.has_audio |= bool(row.get("audio"))
             self.has_images |= bool(row.get("images"))
             digests.append(row["digest"])
         self.digests = tuple(digests)
@@ -604,10 +700,14 @@ def _evaluate(case, chat, max_tokens, seed, synthetic):
     if case.get("images"):
         content = [{"type": "text", "text": content}] + [
             {"type": "image_url", "image_url": {"url": image}} for image in case["images"]]
+    if case.get("audio"):
+        content=[dict(type="text",text=content),dict(type="input_audio",input_audio=dict(format="wav",data=case["audio"]))]
     messages = [{"role": "user", "content": content}]
+    if case["rubric"] in ("ranking","sts"):
+        return task_quality.vector(case,chat,synthetic)
     calls, used = [], set()
     steps = case.get("steps", [])
-    details = dict(rubric=case["rubric"], required_tools=len(steps), matched_tools=0)
+    details = dict(rubric=case["rubric"], required_tools=len(steps), matched_tools=0, language=case["language"],difficulty=case["difficulty"])
 
     def result(ok, reason, *, unknown=False):
         return dict(passed=ok and not unknown, reason=reason, calls=calls, details=details,
@@ -634,6 +734,8 @@ def _evaluate(case, chat, max_tokens, seed, synthetic):
         if case["rubric"] == "bfcl":
             ok = task_imports.match_calls(case, reply.get("tool_calls") or [], _parse)
             return result(ok, "ok" if ok else "wrong_tool_calls")
+        if case["rubric"] == "local_judge":
+            return result(False, "local_judge_required", unknown=True)
         if case["rubric"] == "python_tests":
             return result(False, "code_judge_required", unknown=True)
         if turn < len(steps):
@@ -654,6 +756,10 @@ def _evaluate(case, chat, max_tokens, seed, synthetic):
 
         if reply.get("tool_calls"):
             return result(False, "unexpected_tool_call")
+        if case["rubric"] in ("anls","patch","ifeval","rag"):
+            ok,reason,meta=task_quality.special(case,reply.get("text") or "",_parse)
+            details.update(meta)
+            return result(bool(ok),reason,unknown=ok is None)
         ok, reason = _score(case, reply.get("text"))
         if case["suite"] == "hallucination":
             value = (reply.get("text") or "").strip()
@@ -681,9 +787,12 @@ def _evaluate(case, chat, max_tokens, seed, synthetic):
         return result(ok, reason)
 
 
-def evaluate(case, chat, *, max_tokens=128, seed=42):
+def evaluate(case, chat, *, max_tokens=128, seed=42, judge_chat=None):
     """Score one case. Return raw responses in memory, never persist them here."""
-    return _evaluate(case, chat, max_tokens, seed, synthetic=False)
+    if "probe" in case:
+        return task_quality.pair(case,chat,max_tokens,seed,False,_evaluate)
+    result=_evaluate(case, chat, max_tokens, seed, synthetic=False)
+    return task_quality.review(case,result,judge_chat,seed,_parse)
 
 
 def demo(case):
@@ -699,9 +808,9 @@ def demo(case):
     elif kind != "call":
         if kind in ("contains", "ruler"):
             text = " ".join(expected)
-        elif kind in ("any_of", "ocr", "qa"):
+        elif kind in ("any_of", "ocr", "qa", "anls"):
             text = expected[0]
-        elif kind == "json":
+        elif kind in ("json","rag"):
             text = _json(expected)
         else:
             text = str(expected)
@@ -713,17 +822,23 @@ def demo(case):
                     prompt_tokens=None, completion_tokens=None, generation_tps=None,
                     finish_reason="tool_calls" if calls else "stop")
 
+    if "probe" in case:
+        replies.append((str(case["probe"]["expected"]),[]))
+        return task_quality.pair(case,simulate,128,42,True,_evaluate)
     return _evaluate(case, simulate, 128, 42, synthetic=True)
 
 
 def judge_code(case, text, image, register):
     """Second phase for supported HumanEval/MBPP tests, after releasing all models."""
     from . import judge
-    if case.get("rubric") != "python_tests" or case.get("format") not in ("humaneval", "mbpp"):
+    if case.get("rubric") != "python_tests" or case.get("format") not in ("humaneval", "mbpp", "evalplus", "livecodebench"):
         raise ValueError("expected a HumanEval or MBPP case")
-    outcome = judge.grade_assertions(case["entry"], case["tests"], case["format"] == "humaneval",
-                                     text, image, register)
+    if "inputs" in case:
+        outcome = judge.grade_examples(case,text,image,register)
+    else:
+        outcome = judge.grade_assertions(case["entry"], case["tests"], case["format"]=="humaneval" or case.get("human", False),
+                                         text,image,register)
     status = "unverified" if outcome["status"] == "incomplete" else outcome["status"]
     return dict(status=status, passed=status == "pass", reason=outcome["reason"],
-                details=dict(rubric="python_tests", tests=outcome.get("tests"), failed=outcome.get("cases", [])),
+                details=dict(rubric="python_tests", tests=outcome.get("tests"), failed=outcome.get("cases", []),language=case["language"],difficulty=case["difficulty"]),
                 released=outcome["released"])

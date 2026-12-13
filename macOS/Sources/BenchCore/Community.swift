@@ -29,9 +29,14 @@ public extension LabReport {
         }
     }
 
-    func communityExport(row: Int, to url: URL) -> [String]? {
+    func communityExport(row: Int, to url: URL, signingKey: URL? = nil) -> [String]? {
         guard communityRows.contains(row), url.isFileURL else { return nil }
-        return ["community", "export", run, "--row", String(row), "--out", url.path]
+        var arguments = ["community", "export", run, "--row", String(row), "--out", url.path]
+        if let key = signingKey {
+            guard key.isFileURL, key.standardizedFileURL != url.standardizedFileURL else { return nil }
+            arguments += ["--sign-key", key.path]
+        }
+        return arguments
     }
 }
 
@@ -48,10 +53,29 @@ public struct CommunityEntry: Decodable, Identifiable, Equatable {
     public let actualInputTokens, actualOutputTokens: Double?
     public let generationSource, quantization, workloadDigest, lengthDigest: String?
     public let rank, issue: Int?
-    public let source: String?
+    public struct Signature: Decodable, Equatable {
+        public let key, sig: String
+    }
+    public let signature: Signature?
+    public let source, published, review, modelDigest, engineDigest, evidenceDigest, powerSource: String?
+    public let joulesPerToken: Double?
+    public let flags: [String]?
+
+    public var reviewLabel: String {
+        switch review {
+        case "trusted": return tr("已信任签名者", "Trusted signer")
+        case "signed": return tr("签名有效，未信任", "Signed, untrusted key")
+        case "legacy": return tr("旧版，仅展示", "Legacy, display only")
+        case "flagged": return tr("异常待复核", "Flagged for review")
+        case "unavailable": return tr("无法验证签名", "Verification unavailable")
+        default: return tr("未签名自报", "Unsigned self-report")
+        }
+    }
 
     public var cohortLabel: String {
-        tr("\(context) 上下文 · \(inputTokens) 入 / \(outputTokens) 出 · \(concurrency) 并发 · \(warmup) 预热 · \(self.repeat) 次 · 种子 \(seed) · v\(version)", "\(context) context · \(inputTokens) in / \(outputTokens) out · \(concurrency) concurrent · \(warmup) warmups · \(self.repeat) repeats · seed \(seed) · v\(version)")
+        let format = tr("%ld 上下文 · %ld 入 / %ld 出 · %ld 并发 · %ld 预热 · %ld 次 · 种子 %ld · v%@",
+                        "%ld context · %ld in / %ld out · %ld concurrent · %ld warmups · %ld repeats · seed %ld · v%@")
+        return String(format: format, context, inputTokens, outputTokens, concurrency, warmup, self.repeat, seed, version)
     }
 
     public var observed: String? {
@@ -113,7 +137,7 @@ public struct CommunityExport: Decodable, Identifiable {
 
         let start = "<!-- localbench-v\(entry.v) -->\n```json\n"
         let end = "\n```"
-        guard body.hasPrefix(start), body.hasSuffix(end), [1, 2].contains(entry.v),
+        guard body.hasPrefix(start), body.hasSuffix(end), [1, 2, 3].contains(entry.v),
               entry.suite == "performance", entry.status == "complete", !entry.synthetic
         else { return nil }
         let json = Data(body.dropFirst(start.count).dropLast(end.count).utf8)
@@ -122,15 +146,24 @@ public struct CommunityExport: Decodable, Identifiable {
             "context", "input_tokens", "output_tokens", "warmup", "concurrency", "repeat",
             "ttft_s", "generation_tps", "total_s", "throughput_tps", "seed", "suite", "status", "synthetic"
         ]
-        if entry.v == 2 {
+        if entry.v >= 2 {
             fields.formUnion(["sample_count", "actual_input_tokens", "actual_output_tokens",
                               "generation_source", "quantization", "workload_digest", "length_digest"])
+        }
+        if entry.v == 3 {
+            fields.formUnion(["model_digest", "engine_digest", "evidence_digest", "power_source",
+                              "joules_per_token", "signature"])
         }
         guard let object = try? JSONSerialization.jsonObject(with: json) as? [String: Any],
               Set(object.keys) == fields,
               let submitted = try? decode(CommunityEntry.self, from: json), submitted == entry
         else { return nil }
 
+        if let proof = object["signature"] as? [String: Any] {
+            guard Set(proof.keys) == Set(["key", "sig"]), let signature = entry.signature,
+                  Data(base64Encoded: signature.key)?.count == 32,
+                  Data(base64Encoded: signature.sig)?.count == 64 else { return nil }
+        }
         destination.queryItems = [URLQueryItem(name: "title", value: title), URLQueryItem(name: "body", value: body)]
         destination.percentEncodedQuery = destination.percentEncodedQuery?.replacingOccurrences(of: "+", with: "%2B")
         guard let checked = destination.url else { return nil }

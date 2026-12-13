@@ -10,6 +10,10 @@ BANK_SIZES.update(
 )
 
 
+EXTRA = ("bilingual", "contamination", "consistency", "engineering", "document", "table", "chart", "rag", "audio", "video")
+BANK_SIZES.update(dict.fromkeys(EXTRA,108))
+
+
 def case(prompt, expected, rubric="exact", **kwargs):
     return dict(prompt=prompt, expected=expected, rubric=rubric, **kwargs)
 

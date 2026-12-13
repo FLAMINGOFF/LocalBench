@@ -21,6 +21,7 @@ struct LocalBenchApp: App {
         }
         .defaultSize(width: 1160, height: 820)
         .windowResizability(.contentMinSize)
+        .commands { BenchCommands(app: workspace) }
 
         MenuBarExtra(isInserted: $menuExtra) {
             StatusPanel().environmentObject(workspace)
@@ -47,7 +48,7 @@ struct Dashboard: View {
             VStack(spacing: 0) {
                 List {
                     route(.home, tr("首页", "Home"), "house")
-                    route(.hardware, tr("芯片与趋势", "Chips & trends"), "cpu")
+                    route(.hardware, tr("AI 体检与芯片", "Checkup & chips"), "cpu")
                     Button {
                         app.page = .lab
                         if app.labTab != .community { app.refreshLabHistory() }
@@ -104,9 +105,16 @@ struct Dashboard: View {
                 .listStyle(.sidebar)
                 Divider()
                 HStack {
-                    Button(app.language == "zh" ? "EN" : "中文") {
-                        app.language = app.language == "zh" ? "en" : "zh"
-                    }
+                    Menu {
+                        Picker(tr("语言", "Language"), selection: $app.language) {
+                            Text("简体中文").tag("zh")
+                            Text("English").tag("en")
+                            Text("日本語").tag("ja")
+                            Text("한국어").tag("ko")
+                        }
+                    } label: {
+                        Label(tr("语言", "Language"), systemImage: "globe").labelStyle(.iconOnly)
+                    }.fixedSize()
                     Menu {
                         Button(tr("选择命令行程序…", "Choose CLI…")) { app.chooseExecutable() }
                         if app.selection.source == .selected {
@@ -125,6 +133,7 @@ struct Dashboard: View {
             .navigationSplitViewColumnWidth(min: 210, ideal: 240, max: 300)
         } detail: {
             VStack(spacing: 0) {
+                if let deadline = app.sleepDeadline { SleepCountdown(deadline: deadline) }
                 if let notice = app.notice {
                     HStack {
                         Image(systemName: "exclamationmark.triangle.fill").foregroundStyle(.orange)

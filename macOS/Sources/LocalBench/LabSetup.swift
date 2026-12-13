@@ -15,10 +15,13 @@ struct LabSetup: View {
                     LabModels()
                     LabSuites()
                     LabOptions()
+                    LabTuningPanel()
                     ExperimentControls()
+                    SleepToggle()
                 }.padding(22)
             }
             Divider()
+            if let plan = app.labPlan { LabPlanSummary(plan: plan) }
             HStack(spacing: 14) {
                 if let error = draft.issue {
                     Label(error, systemImage: "exclamationmark.circle").foregroundStyle(.orange)
@@ -32,12 +35,16 @@ struct LabSetup: View {
                 }
                 Spacer()
                 PresetButton(lab: true)
+                Button(tr("预览工作量", "Preview workload")) { app.previewLabPlan() }
+                    .disabled(draft.issue != nil)
                 Button { app.startLab() } label: {
                     Label(draft.backend == .demo ? tr("运行合成示例", "Run synthetic demo") : tr("开始评测", "Start benchmark"), systemImage: "play.fill")
                 }
                 .buttonStyle(.borderedProminent).controlSize(.large).disabled(draft.issue != nil)
+                .keyboardShortcut(.return, modifiers: .command)
             }.padding()
         }.disabled(app.busy)
+        .sheet(item: $app.labModelInfo) { info in LabModelDetails(info: info) }
     }
 }
 
@@ -142,8 +149,14 @@ private struct LabModels: View {
                     HStack {
                         Text("\(i + 1)").font(.caption.monospacedDigit().bold())
                             .foregroundStyle(.teal).frame(width: 24)
+                        Image(systemName: "line.3.horizontal").foregroundStyle(.secondary)
+                            .draggable(models[i])
+                            .help(tr("拖动到其他模型上方排序", "Drag before another model to reorder"))
                         Text(models[i]).lineLimit(1).truncationMode(.middle).help(models[i])
                         Spacer()
+                        Button { app.readModelDetails(models[i]) } label: {
+                            Label(tr("模型详情", "Model details"), systemImage: "info.circle")
+                        }.disabled(app.labDraft.endpointError != nil)
                         FavoriteButton(name: models[i])
                         Button { app.labDraft.models.swapAt(i, i - 1) } label: {
                             Label(tr("上移", "Move up"), systemImage: "chevron.up")
@@ -154,6 +167,11 @@ private struct LabModels: View {
                         Button { app.labDraft.models.remove(at: i) } label: {
                             Label(tr("从队列移除", "Remove from queue"), systemImage: "minus.circle")
                         }
+                    }
+                    .dropDestination(for: String.self) { names, _ in
+                        guard let name = names.first, models.contains(name) else { return false }
+                        app.labDraft.move(name, before: models[i])
+                        return true
                     }
                     .buttonStyle(.borderless).labelStyle(.iconOnly)
                     .padding(8).background(.teal.opacity(0.065), in: RoundedRectangle(cornerRadius: 7))
@@ -213,8 +231,8 @@ private struct LabSuites: View {
                 }
             }
             QuestionControls()
-            if app.labDraft.suites.contains(.stress) {
-                Stepper(tr("并发请求数　\(app.labDraft.concurrency)　·　仅影响压力测试", "\(app.labDraft.concurrency) concurrent requests · Stress suite only"),
+            if app.labDraft.concurrent {
+                Stepper(tr("并发请求数　\(app.labDraft.concurrency)　·　用于压力与混合负载测试", "\(app.labDraft.concurrency) concurrent requests · Stress and mixed load"),
                         value: $app.labDraft.concurrency, in: 1...16)
             }
             if app.labDraft.suites.contains(.custom) { custom }
@@ -242,7 +260,7 @@ private struct LabSuites: View {
                 Text(tr("请使用已获授权并下载到本机的题库。不会自动下载。", "Use authorized datasets saved on this Mac. Files are never downloaded automatically."))
                     .font(.caption).foregroundStyle(.secondary)
             }
-            if ["humaneval", "mbpp"].contains(app.labDraft.experiments.format) {
+            if LabExperiments.sandboxFormats.contains(app.labDraft.experiments.format) {
                 TextField(tr("隔离判题镜像（本机 @sha256 摘要）", "Isolated judge image (local @sha256 digest)"), text: $app.labDraft.experiments.judgeImage)
                     .textFieldStyle(.roundedBorder)
                 Text(tr("仅用本机已有 Docker 镜像。执行生成代码仍有风险。", "Uses a local Docker image only. Executing generated code still carries risks."))
@@ -253,6 +271,20 @@ private struct LabSuites: View {
 
     private func detail(_ suite: LabSuite) -> String {
         switch suite {
+        case .prefill: return tr("长输入与首段延迟", "Long input and first response")
+        case .decode: return tr("连续生成速度", "Sustained token generation")
+        case .mixed: return tr("长短请求交替", "Mixed request lengths")
+        case .resident: return tr("至少两个服务模型", "Two or more served models")
+        case .bilingual: return tr("跨语言理解", "Cross-language comprehension")
+        case .contamination: return tr("题目记忆线索", "Signs of memorization")
+        case .consistency: return tr("变体间的一致性", "Agreement across variants")
+        case .engineering: return tr("软件工程判断", "Software engineering")
+        case .document: return tr("从资料中提取信息", "Document extraction")
+        case .table: return tr("读表与计算", "Tabular reasoning")
+        case .chart: return tr("视觉图表问答", "Visual chart questions")
+        case .rag: return tr("基于提供的证据回答", "Grounded answers")
+        case .audio: return tr("音频问答", "Audio questions")
+        case .video: return tr("视频问答", "Video questions")
         case .performance: return tr("首段等待与生成速度", "TTFT and generation speed")
         case .math: return tr("数值与计算", "Arithmetic")
         case .logic: return tr("条件与推理", "Deductive reasoning")

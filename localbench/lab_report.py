@@ -9,6 +9,20 @@ from itertools import groupby
 _ENGLISH = ContextVar("lab_report_english", default=False)
 
 _SUITES = {
+    "prefill": ("提示预填充", "Prefill"),
+    "decode": ("解码速度", "Decoding"),
+    "mixed": ("混合负载", "Mixed load"),
+    "resident": ("多模型驻留", "Model residency"),
+    "bilingual": ("双语理解", "Bilingual tasks"),
+    "contamination": ("污染探针", "Contamination probe"),
+    "consistency": ("一致性", "Consistency"),
+    "engineering": ("工程修复", "Engineering"),
+    "document": ("文档理解", "Documents"),
+    "table": ("表格理解", "Tables"),
+    "chart": ("图表理解", "Charts"),
+    "rag": ("检索增强生成", "Retrieval-augmented generation"),
+    "audio": ("音频理解", "Audio"),
+    "video": ("视频理解", "Video"),
     "performance": ("推理性能", "Performance"),
     "math": ("数学", "Math"),
     "logic": ("逻辑推理", "Reasoning"),
@@ -40,7 +54,24 @@ _STATES = {
     "unverified": ("未验证", "Unverified"),
     "ok": ("正常完成", "OK"),
 }
+_ADDITIONAL = {
+    "prefill_power_w": ("预填充功耗 · W", "Prefill power · W"),
+    "decode_power_w": ("解码功耗 · W", "Decode power · W"),
+    "kv_tokens": ("KV 缓存 token", "KV tokens"),
+    "kv_occupancy_pct": ("KV 占用 · %", "KV occupancy · %"),
+    "kv_growth_tokens": ("KV 增量 · token", "KV growth · tokens"),
+    "reasoning_fraction": ("思考 token 占比", "Reasoning share"),
+    "visible_tps": ("可见输出 · token/s", "Visible output · token/s"),
+    "active_expert_fraction": ("激活专家占比", "Active experts"),
+    "swap_growth_bytes": ("交换增长 · 字节", "Swap growth · bytes"),
+    "memory_slope_bytes_s": ("内存趋势 · 字节/秒", "Memory slope · bytes/s"),
+    "judge_score": ("本地评审分", "Local judge score"),
+    "spearman": ("Spearman 相关系数", "Spearman correlation"),
+    "recall_at_10": ("Recall@10", "Recall@10"),
+    "ndcg_at_10": ("nDCG@10", "nDCG@10"),
+}
 _METRICS = {
+    **_ADDITIONAL,
     "input_tps": ("输入 · token/s", "Input · token/s"),
     "prompt_tps": ("MLX 提示 · token/s", "MLX prompt · token/s"),
     "cache_hits": ("命中 token", "Cached tokens"),
@@ -67,6 +98,9 @@ _METRICS = {
     "bandwidth_pct": ("带宽占用 · %", "Bandwidth used · %"),
 }
 _RATIOS = {
+    "active_expert_fraction",
+    "reasoning_fraction",
+    "recall_at_10",
     "accuracy",
     "recall_at_1",
     "draft_acceptance",
@@ -74,6 +108,7 @@ _RATIOS = {
     "hallucination_rate",
 }
 _AXES = {
+    "batch": ("批大小", "Batch size"),
     "context": ("上下文", "Context"),
     "concurrency": ("并发", "Concurrency"),
     "kv": ("KV 缓存", "KV cache"),
@@ -172,7 +207,7 @@ def _delta(row, complete, key):
         or row["workload"] != base.get("workload")
         or any(
             (row.get("variant") or {}).get(k) != (base.get("variant") or {}).get(k)
-            for k in ("context", "concurrency")
+            for k in ("context", "concurrency", "batch")
         )
     ):
         return f'<span class="warn">{_t("任务不一致或未核实", "Different or unverified task")}</span>'
@@ -201,11 +236,22 @@ def _model(row):
 
 
 def _timings(rows, complete, suite):
-    main = {"stress": "throughput_tps", "startup": "cold_s"}.get(
-        suite, "generation_tps"
+    parallel = suite in ("stress", "mixed", "resident")
+    main = (
+        "throughput_tps"
+        if parallel
+        else "cold_s"
+        if suite == "startup"
+        else "generation_tps"
     )
+    if suite == "prefill":
+        main = (
+            "input_tps"
+            if any("input_tps" in row["metrics"] for row in rows)
+            else "ttft_s"
+        )
     header = [_t("模型", "Model"), _label(main), _t("相对基准", "Difference")]
-    if suite == "stress":
+    if parallel:
         header.extend(
             [
                 _t("请求 / 秒", "Requests/s"),
@@ -217,6 +263,12 @@ def _timings(rows, complete, suite):
             "总吞吐按每批成功请求的输出 token 总数除以该批墙钟耗时。P50 和 P95 使用有计时的成功请求。",
             "Throughput divides successful output tokens by elapsed time per batch. P50 and P95 cover timed successful requests.",
         )
+        if suite == "resident":
+            header.append(_t("未验证", "Unverified"))
+            note += _t(
+                " 未验证的请求无法证明模型同时驻留。",
+                " Unverified requests do not establish simultaneous residency.",
+            )
     elif suite == "startup":
         keys = ["warm_s", "load_s", "cold_ttft_s", "warm_ttft_s"]
         header.extend(map(_label, keys))
@@ -225,9 +277,10 @@ def _timings(rows, complete, suite):
             "Cold time includes loading and the first request. Warm time covers the next request.",
         )
     else:
+        secondary = "input_tps" if main == "ttft_s" else "ttft_s"
         header.extend(
             [
-                _label("ttft_s"),
+                _label(secondary),
                 _label("total_s"),
                 _t("输入 / 输出 token", "Tokens in / out"),
             ]
@@ -246,7 +299,7 @@ def _timings(rows, complete, suite):
     body = []
     for row in rows:
         cells = [_model(row), _stat(row, main), _delta(row, complete, main)]
-        if suite == "stress":
+        if parallel:
             latency = row.get("latency_s", {})
             cells.extend(
                 [
@@ -256,6 +309,8 @@ def _timings(rows, complete, suite):
                     + f"<small>n={_text(latency.get('n'))}</small>",
                 ]
             )
+            if suite == "resident":
+                cells.append(_text(row.get("unverified")))
         elif suite == "startup":
             cells.extend(_stat(row, k) for k in keys)
         else:
@@ -264,7 +319,7 @@ def _timings(rows, complete, suite):
                 for k in ("prompt_tokens", "completion_tokens")
             ]
             cells.extend(
-                [_stat(row, "ttft_s"), _stat(row, "total_s"), " / ".join(counts)]
+                [_stat(row, secondary), _stat(row, "total_s"), " / ".join(counts)]
             )
             if suite == "soak":
                 cells.append(_stat(row, "decline_pct"))
@@ -281,6 +336,8 @@ def _quality(rows, complete, suite):
     extra = (
         ["items_s", "recall_at_1", "mrr"] if suite in ("embedding", "reranker") else []
     )
+    if any("judge_score" in row["metrics"] for row in rows):
+        extra.append("judge_score")
     if suite == "hallucination":
         extra.append("hallucination_rate")
     header = [
@@ -562,6 +619,94 @@ def _curves(curves):
     return "".join(result) + "</section>"
 
 
+def _diagnostics(row):
+    tables = []
+    if stats := row.get("ttft_s"):
+        keys = ("p50", "p90", "p95", "p99")
+        tables.append(
+            _table(
+                [_t("首段正文 · 秒", "First text · s"), *map(str.upper, keys)],
+                [
+                    [
+                        "n=" + _text(stats.get("n")),
+                        *(_num(stats.get(k), 3) for k in keys),
+                    ]
+                ],
+            )
+        )
+    for key, name in (
+        ("language", _t("语言", "Language")),
+        ("difficulty", _t("难度", "Difficulty")),
+    ):
+        values = (row.get("breakdown") or {}).get(key)
+        if values:
+            tables.append(
+                _table(
+                    [
+                        name,
+                        _t("通过 / 已判", "Pass / graded"),
+                        _t("通过率", "Pass rate"),
+                    ],
+                    [
+                        [
+                            _text(label),
+                            f"{_text(m['passed'])} / {_text(m['judged'])}",
+                            _num(m["accuracy"], 1, percent=True),
+                        ]
+                        for label, m in sorted(values.items())
+                    ],
+                )
+            )
+    keys = {
+        "consistent": _t("回答一致", "Identical answers"),
+        "contamination_signal": _t("污染信号", "Contamination signal"),
+        "judge_score": _t("评审分", "Judge score"),
+        "judge_status": _t("评审结果", "Judge verdict"),
+        "k": "k",
+        "recall_at_k": "Recall@k",
+        "mrr": "MRR",
+        "ndcg": "nDCG",
+        "answer_passed": _t("回答通过", "Answer passed"),
+        "citations_passed": _t("引文通过", "Citations passed"),
+    }
+    samples = row.get("samples", [])
+    selected = [
+        key for key in keys if any(key in s.get("details", {}) for s in samples)
+    ]
+    if selected:
+
+        def display(value):
+            if type(value) is bool:
+                return _t("是", "Yes") if value else _t("否", "No")
+            return _num(value, 3) if type(value) is float else _text(value)
+
+        tables.append(
+            _table(
+                [_t("题号", "Case"), _t("轮次", "Round"), *(keys[k] for k in selected)],
+                [
+                    [
+                        _text(s.get("id")),
+                        _text(s.get("repeat")),
+                        *(display(s.get("details", {}).get(k)) for k in selected),
+                    ]
+                    for s in samples
+                ],
+            )
+        )
+        if "contamination_signal" in selected:
+            tables.append(
+                "<p>"
+                + _t(
+                    "探针信号仅供复核，无法证明训练数据来源。",
+                    "Probe signals require review and cannot establish the training source.",
+                )
+                + "</p>"
+            )
+    if not tables:
+        return ""
+    return f"<details><summary>{_text(row['model'])} · {_t('分项统计', 'Detailed statistics')}</summary>{''.join(tables)}</details>"
+
+
 def _evidence(rows):
     """Keep raw text and local paths out of the view, even when present in JSON."""
     result = []
@@ -575,6 +720,7 @@ def _evidence(rows):
             (_t("缓存策略", "Cache policy"), identity.get("cache_policy")),
             (_t("分组大小", "Group size"), identity.get("group_size")),
             (_t("上下文", "Context"), variant.get("context")),
+            (_t("批大小", "Batch size"), variant.get("batch")),
             (_t("并发", "Concurrency"), variant.get("concurrency")),
             (_t("KV 缓存", "KV cache"), variant.get("kv_type")),
             (
@@ -630,8 +776,10 @@ def _evidence(rows):
             "draft_acceptance",
             "error_rate",
             "bandwidth_pct",
+            "throughput_tps",
+            *_ADDITIONAL,
         ]
-        if row["suite"] == "stress":
+        if row["suite"] in ("stress", "mixed", "resident"):
             extra.extend(["generation_tps", "ttft_s"])
         observed = [
             [_label(key), _stat(row, key)] for key in extra if key in row["metrics"]
@@ -647,6 +795,7 @@ def _evidence(rows):
                 )
                 + table
             )
+        result.append(_diagnostics(row))
         result.append(_monitor(row))
         result.append(
             f"<details><summary>{_text(row['model'])} · {_t('运行依据', 'Run evidence')}</summary>"
@@ -661,7 +810,16 @@ def _section(suite, rows, index):
         body = _t(
             "<p>本轮未收到该套件的结果。</p>", "<p>No results for this suite.</p>"
         )
-    elif suite in ("performance", "stress", "startup", "soak"):
+    elif suite in (
+        "performance",
+        "stress",
+        "startup",
+        "soak",
+        "mixed",
+        "resident",
+        "prefill",
+        "decode",
+    ):
         body = _timings(rows, complete, suite)
     else:
         body = _quality(rows, complete, suite)

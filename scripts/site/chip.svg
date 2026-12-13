@@ -1,0 +1,40 @@
+<svg class="silicon" viewBox="0 0 560 356" xmlns="http://www.w3.org/2000/svg" aria-hidden="true">
+<defs>
+ <linearGradient id="edge"><stop stop-color="#1b534c"/><stop offset=".48" stop-color="#22534b"/><stop offset=".5" stop-color="#133b36"/><stop offset="1" stop-color="#092d29"/></linearGradient>
+ <linearGradient id="slab" x2="1" y2="1"><stop stop-color="#417267"/><stop offset="1" stop-color="#102f2b"/></linearGradient>
+ <linearGradient id="glass" x1="0" x2="1" y1="0" y2="1"><stop stop-color="#f5fff2"/><stop offset=".45" stop-color="#c3f3cc"/><stop offset="1" stop-color="#67e99b"/></linearGradient>
+ <linearGradient id="core" x2="1" y2="1"><stop stop-color="#14342f"/><stop offset=".7" stop-color="#2a6255"/><stop offset="1" stop-color="#08322a"/></linearGradient>
+ <linearGradient id="rim"><stop stop-color="#9aedb6"/><stop offset=".49" stop-color="#54d899"/><stop offset=".52" stop-color="#2cb581"/><stop offset="1" stop-color="#53d78b"/></linearGradient>
+ <pattern id="contacts" width="7" height="7" patternUnits="userSpaceOnUse"><rect width="3" height="3" rx="1" fill="#9ad3b4"/></pattern>
+ <pattern id="rails" width="28" height="17" patternUnits="userSpaceOnUse"><path d="M0 0v8h8v9M14 0v17M22 0v8h6" fill="none" stroke="#007d5a" stroke-width=".65"/><circle cx="8" cy="8" r="1.5" fill="#007d5a"/></pattern>
+ <filter id="cast" x="-50%" y="-50%" width="200%" height="200%"><feGaussianBlur stdDeviation="15"/></filter>
+ <path id="plate" d="M102 155q-14-8 0-16L264 48q16-9 32 0l162 91q14 8 0 16l-162 91q-16 9-32 0Z"/>
+ <path id="lip" d="M95 147v14q0 5 7 9l162 91q16 9 32 0l162-91q7-4 7-9v-14L280 249Z"/>
+ <g id="circuits" stroke="#50a781" fill="none" stroke-width="1.2" opacity=".54">
+  <path d="M281 192l-150 85H79l-38 22m244-136L128 252H50M295 144 100 33H46m209 110L143 80H74L30 55M279 220 135 139H20m271 92-128-72H86m188 84L161 180H36m258 84-116-66H8"/>
+  <g fill="#f7fff7"><circle cx="41" cy="299" r="4"/><circle cx="50" cy="252" r="4"/><circle cx="46" cy="33" r="3"/><circle cx="30" cy="55" r="4"/><circle cx="20" cy="139" r="3"/><circle cx="86" cy="159" r="4"/><circle cx="36" cy="180" r="3"/><circle cx="8" cy="198" r="3"/></g>
+ </g>
+</defs>
+<use href="#circuits"/><use href="#circuits" transform="translate(560 15) scale(-1 1)"/>
+<use href="#plate" transform="translate(10 82)" fill="#184b40" opacity=".22" filter="url(#cast)"/>
+<g transform="translate(0 65)">
+ <use href="#lip" fill="url(#edge)"/><use href="#plate" fill="url(#slab)" stroke="#57907e"/>
+ <use href="#plate" fill="url(#contacts)" opacity=".8"/>
+</g>
+<g transform="translate(0 36)">
+ <use href="#lip" fill="url(#edge)"/><use href="#plate" fill="#417268" stroke="#81b49d"/>
+ <use href="#plate" fill="url(#contacts)"/>
+</g>
+<use href="#lip" fill="url(#rim)"/><use href="#plate" fill="url(#glass)" stroke="white" stroke-width="2.5"/>
+<g transform="matrix(.92 .52 -.92 .52 280 147)">
+ <rect x="-90" y="-90" width="180" height="180" rx="9" fill="url(#rails)" opacity=".46" stroke="#4fb683"/>
+ <rect x="-77" y="-77" width="154" height="154" rx="11" fill="#bdf0cc" stroke="#67c38d" stroke-width="2"/>
+ <rect x="-72" y="-72" width="144" height="144" rx="9" fill="url(#core)" stroke="#ecfff2" stroke-width="2"/>
+ <rect x="-66" y="-66" width="132" height="132" rx="6" stroke="#599285" fill="none"/>
+</g>
+<g transform="translate(280 147) skewY(-26) scale(.95 .77)" fill="#acffbc">
+ <rect x="-44" y="-13" width="21" height="44" rx="4"/>
+ <rect x="-11" y="-33" width="21" height="64" rx="4"/>
+ <rect x="22" y="-53" width="21" height="84" rx="4"/>
+</g>
+</svg>

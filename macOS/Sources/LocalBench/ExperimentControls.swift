@@ -63,7 +63,7 @@ struct ExperimentControls: View {
             HStack {
                 Text(tr("上下文长度", "Context lengths"))
                 TextField("2048,4096,8192", text: $app.labDraft.experiments.contexts)
-                if app.labDraft.suites.contains(.stress) {
+                if app.labDraft.concurrent {
                     Text(tr("并发数", "Concurrency"))
                     TextField("1,2,4,8", text: $app.labDraft.experiments.concurrencies)
                 }

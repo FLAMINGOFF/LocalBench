@@ -8,6 +8,7 @@ import threading
 import time
 import uuid
 from concurrent.futures import ThreadPoolExecutor
+from contextlib import ExitStack
 from datetime import datetime, timezone
 from pathlib import Path
 
@@ -26,13 +27,14 @@ def _reason(exc):
     return " ".join(str(exc).split())[:240] or type(exc).__name__
 
 
-def _prompt(target, seed, count):
+def _prompt(target, seed, count, instruction=None):
     """Fit an input (including chat template) when the runtime provides a tokenizer."""
     rng = random.Random(seed)
     words = rng.choices("red blue green sea sky oak leaf sand wind snow moon rain".split(), k=target)
     task = "Write a long story using these words. Continue until the limit."
     if target < 32:
         task = "Continue" if target < 8 else "Write a long story."
+    task = instruction or task
     size = max(0, target - (16 if target >= 32 else 5))
     best = None
     low, high = 0, target
@@ -69,7 +71,7 @@ def _demo(model, settings, number):
     first = settings["input_tokens"] / (rate * 24)
     return dict(ttft_s=first, generation_tps=rate, prompt_tokens=settings["input_tokens"],
                 completion_tokens=settings["output_tokens"], total_s=first + settings["output_tokens"] / rate,
-                generation_source="synthetic", finish_reason="length")
+                generation_source="synthetic", input_tps=rate * 24, finish_reason="length")
 
 
 def _sample(call):
@@ -80,35 +82,65 @@ def _sample(call):
     return result
 
 
-def _wave(client, model, settings, repeat, width, cancelled):
-    """Prepare prompts first. Begin all requests at one barrier and time the entire wave."""
-    target = settings["input_tokens"]
-    if client and settings.get("contexts") and client.backend in SERVICES and client.backend != "llama.cpp":
-        # Fit conservatively when the service cannot count the chat template.
-        target = max(1, int(target * .9))
-    prompts = [_prompt(target, f"{settings['seed']}/{repeat}/{i}",
-                       client.count if client else None) for i in range(width)]
+def _checked(call, expected=None):
+    if not call.get("text") and not call.get("completion_tokens"):
+        raise RuntimeError("未收到生成内容")
+    if call.get("truncated") is True or (
+            expected and call.get("prompt_tokens") is not None and call["prompt_tokens"] < expected):
+        raise RuntimeError("输入已截断或后端输入计数与模板不符")
+    return call
+
+
+_MIXED = (
+    ("chat", 0.25, 0.25, "Suggest a short name for this collection."),
+    ("summary", 1, 0.35, "Summarize the recurring themes in these words."),
+    ("code", 0.5, 0.7, "Write Python code to count the frequency of these words."),
+    ("creative", 0.65, 1, "Write a story using these words. Continue until the limit."),
+)
+
+
+def _wave(client, model, settings, repeat, width, cancelled, *, residents=None):
+    """Fit inputs before starting the clock. Mixed users have deterministic arrival offsets."""
+    mixed = settings.get("suite") == "mixed"
+    prompts = []
+    for i in range(width):
+        peer, name = residents[i] if residents else (client, model)
+        options = settings.copy()
+        task = profile = None
+        if mixed:
+            profile, ratio, output, task = _MIXED[(i + repeat - 1) % len(_MIXED)]
+            options["input_tokens"] = max(min(128, settings["input_tokens"]), int(settings["input_tokens"] * ratio))
+            options["output_tokens"] = max(1, int(settings["output_tokens"] * output))
+        target = options["input_tokens"]
+        if peer and settings.get("contexts") and peer.backend in SERVICES and peer.backend != "llama.cpp":
+            target = max(1, int(target * .9))
+        prompt, tokens = _prompt(target, f"{settings['seed']}/{repeat}/{i}", peer.count if peer else None, task)
+        prompts.append((peer, name, options, profile, prompt, tokens))
     start = []
     barrier = threading.Barrier(width, action=lambda: start.append(time.monotonic()), timeout=10)
 
     def request(index):
-        prompt, tokens = prompts[index]
+        peer, name, options, profile, prompt, tokens = prompts[index]
         sample = dict(repeat=repeat, slot=index, calls=[], input_tokens=tokens,
                       digest=hashlib.sha256(prompt.encode()).hexdigest())
+        if residents:
+            sample["model"] = name
         barrier.wait()
         try:
+            if mixed:
+                sample.update(profile=profile, arrival_s=index * .025)
+                if peer:
+                    cancelled.wait(sample["arrival_s"])
             if cancelled.is_set():
                 raise InterruptedError("用户停止")
-            if client:
-                call = client.chat([dict(role="user", content=prompt)], max_tokens=settings["output_tokens"],
-                                   seed=settings["seed"])
-                if not call.get("text") and not call.get("completion_tokens"):
-                    raise RuntimeError("未收到生成内容")
+            if peer:
+                call = peer.chat([dict(role="user", content=prompt)], max_tokens=options["output_tokens"],
+                                 seed=options["seed"])
+                if width == 1 and options.get("monitor"):
+                    call.update(options["monitor"].phase_power(call))
             else:
-                call = _demo(model, settings, (repeat, index))
-            if call.get("truncated") is True:
-                raise RuntimeError("输入已截断")
-            sample.update(status="ok", calls=[_sample(call)])
+                call = _demo(name, options, (repeat, index))
+            sample.update(status="ok", calls=[_sample(_checked(call, tokens))])
         except ERRORS as exc:
             sample.update(status="error", reason=_reason(exc))
         return sample
@@ -122,6 +154,8 @@ def _wave(client, model, settings, repeat, width, cancelled):
     success = [s["calls"][0] for s in samples if s["status"] == "ok"]
     if not client and success:
         elapsed = max(c["total_s"] for c in success) * width ** .6
+    if client and width == 1 and success and client.backend == "gguf":
+        success[0].update(client.observe_kv(success[0].get("prompt_tokens")))
     wave = dict(repeat=repeat, wall_s=elapsed, successful=len(success), requested=width)
     if elapsed > 0:
         wave["requests_s"] = len(success) / elapsed
@@ -142,15 +176,17 @@ def _digest(items):
     return h.hexdigest()
 
 
-def _grade(case, client, settings, repeat, pending):
+def _grade(case, client, settings, repeat, pending, judge_chat=None):
     item = dict(repeat=repeat, id=case["id"], digest=case["digest"], calls=[])
     try:
         if client:
-            result = tasks.evaluate(case, client.chat, max_tokens=settings["output_tokens"], seed=settings["seed"])
+            result = tasks.evaluate(case, client.chat, max_tokens=settings["output_tokens"], seed=settings["seed"],
+                                    judge_chat=judge_chat)
         else:
             result = tasks.demo(case)
         item.update(status=result["status"], reason=result["reason"], details=result["details"],
                     calls=[_sample(c) for c in result["calls"]])
+        item["details"].update({k: case[k] for k in ("language", "difficulty") if k in case})
         if client and result["reason"] == "code_judge_required" and pending is not None:
             pending.append((item, case, result["calls"][-1]["text"]))
     except ERRORS as exc:
@@ -160,18 +196,24 @@ def _grade(case, client, settings, repeat, pending):
 
 class Runner:
     def __init__(self, args, emit, save, *, previous=None, frozen=None, register=None):
+        if frozen and frozen.get("version") != __version__:
+            raise ValueError("版本已变化，请新建评测")
         self.args, self.emit, self.save = args, emit, save
         self.cancelled = threading.Event()
         self.client = None
+        self.extras = []
+        self.judge = None
+        self.filters = dict(language=args.task_language, difficulty=args.difficulty)
+        self.sampling = dict(temperature=args.temperature, top_p=args.top_p, top_k=args.top_k, think=args.think)
         self.register = register
         self.jobs = [Job(**entry) for entry in frozen["jobs"]] if frozen else plan(args)
         self.suites = list(dict.fromkeys(args.suite))
         self.custom = None
         if "custom" in self.suites:
-            self.custom = tasks.Dataset(args.dataset, args.format, args.limit)
+            self.custom = tasks.Dataset(args.dataset, args.format, args.limit, **self.filters)
             if not self.custom:
                 raise ValueError("没有可用的题目")
-            if self.custom.has_images and any(
+            if (self.custom.has_images or self.custom.has_audio) and any(
                     j.backend not in (*SERVICES, "demo") for j in self.jobs):
                 raise ValueError("图片题集需要本机视觉服务")
         self.dataset_digest = _digest(self.custom.digests if self.custom else [])
@@ -182,7 +224,8 @@ class Runner:
             judge.check(args.judge_image)
         device = capacity.device()
         self.settings = {key: getattr(args, key) for key in LIMITS}
-        self.settings.update(limit=args.limit, format=args.format, contexts=args.contexts,
+        self.settings.update(**self.sampling, batches=args.batches, task_language=args.task_language,
+                             difficulty=args.difficulty, judge_model=args.judge_model, limit=args.limit, format=args.format, contexts=args.contexts,
                              concurrencies=args.concurrencies, kv_types=args.kv_types,
                              speculative=bool(args.draft), cross_runtime=bool(args.peer or args.auto_runtime))
         self.report = previous or dict(
@@ -191,23 +234,38 @@ class Runner:
             device={k: device.get(k) for k in ("chip", "physical", "os")},
             settings=self.settings, suites=self.suites, quant_sweep=args.quant_sweep,
             models=[j.display for j in self.jobs], rows=[], curves=[], status="running")
+        self.selected = None
         if previous:
             if not previous["synthetic"] and any(previous["device"].get(k) != device.get(k)
                                                   for k in ("chip", "physical")):
                 raise ValueError("运行设备已改变，请重新开始")
             # The checkpoint unit is one whole suite. Discard an interrupted
             # measurement instead of merging warm/cold runs across processes.
-            self.report["rows"] = [r for r in previous["rows"] if r["status"] == "complete"]
+            raw = getattr(args, "retry_rows", None)
+            if raw is not None:
+                indices = [piece.strip() for piece in raw.split(",")]
+                if not all(i.isdecimal() and int(i) < len(previous["rows"]) for i in indices):
+                    raise ValueError("--retry-rows 需要有效行号，从 0 开始")
+                chosen = [previous["rows"][int(i)] for i in indices]
+                if any(r["status"] == "complete" for r in chosen):
+                    raise ValueError("仅可重试失败或未完成的行")
+                self.selected = {(r["model"], r["suite"]) for r in chosen}
+                self.report["rows"] = [r for r in previous["rows"] if (r["model"], r["suite"]) not in self.selected]
+            else:
+                self.report["rows"] = [r for r in previous["rows"] if r["status"] == "complete"]
             self.report.update(status="running", curves=[], resumed=datetime.now(timezone.utc).isoformat())
             self.report.pop("reason", None)
         self.completed = {(r["model"], r["suite"]) for r in self.report["rows"]}
         self.total = sum(len(j.suites) for j in self.jobs) * args.repeat
         self.done = len(self.completed) * args.repeat
+        if self.selected:
+            self.total, self.done = len(self.selected) * args.repeat, 0
 
     def checkpoint(self):
         # Private SQLite data only. No prompts, generated source, replies or API keys.
         options = {k: str(v) if isinstance(v, Path) else v for k, v in vars(self.args).items()
-                   if k not in ("json", "out", "command")}
+                   if k not in ("json", "out", "command", "retry_rows")}
+        options["preview"] = False
         if self.args.dataset:
             options["dataset"] = str(Path(self.args.dataset).expanduser().absolute())
         return dict(version=__version__, dataset=self.dataset_digest, args=options,
@@ -216,8 +274,9 @@ class Runner:
     def interrupt(self, kind, reason):
         if not self.cancelled.is_set():
             self.cancelled.set()
-            if self.client:
-                threading.Thread(target=self.client.cancel, daemon=True).start()
+            for active in (self.client, self.judge, *self.extras):
+                if active:
+                    threading.Thread(target=active.cancel, daemon=True).start()
 
     def _event(self, event="lab_progress", **kwargs):
         self.emit(dict(event=event, run=self.report["run"], completed=self.done, total=self.total, **kwargs))
@@ -236,10 +295,11 @@ class Runner:
         client_class = lab_local.Client if job.backend in ("mlx", "ollama") else endpoints.Client
         options = dict(url=job.url, context=job.context, concurrency=job.concurrency, timeout=self.args.timeout)
         if job.backend == "gguf":
-            options.update(kv_type=job.kv_type, draft=job.draft)
+            options.update(kv_type=job.kv_type, draft=job.draft, concurrency=max(job.concurrency, job.batch or 1))
         if job.anonymous and job.backend in SERVICES:
             options["anonymous"] = True
         self.client = client_class(job.backend, job.model, **options)
+        self.client.sampling = self.sampling
         try:
             self.client.__enter__()
         except BaseException:
@@ -249,25 +309,49 @@ class Runner:
             if row["model"] == job.display:
                 old = row["identity"]
                 if any(old.get(k) and old[k] != self.client.identity.get(k)
-                       for k in ("digest", "draft_digest", "manifest_digest", "template", "tokenizer")):
+                       for k in ("digest", "draft_digest", "manifest_digest", "binary_digest", "template", "tokenizer")):
                     self._close()
                     raise RuntimeError("恢复时检测到模型身份变化，请重新创建测试")
 
+    def _preview(self, row, repeat):
+        # Never attach these transient events to the report or checkpoint.
+        available = 4096
+        lock = threading.Lock()
+
+        def emit(text):
+            nonlocal available
+            with lock:
+                if not available:
+                    return
+                text = "".join(c for c in text[:available] if c.isprintable() or c in "\n\t")
+                if text:
+                    available -= len(text)
+                    self._event(model=row["model"], suite=row["suite"], round=repeat,
+                                phase="preview", preview=text)
+
+        return emit if self.args.preview else None
+
     def _startup(self, row, job, settings, repeat):
-        # Separate a fresh process start (including preflight) from the first
-        # request, then replay the identical text in that same loaded process.
         self._close()
-        prompt, _ = _prompt(job.input_tokens, f"{self.args.seed}/{repeat}", None)
         started = time.monotonic()
         self._open(job)
         load = time.monotonic() - started
         try:
+            # Use the live tokenizer before either completion, without warming
+            # generation. Exclude prompt fitting from both measured latencies.
+            prompt, expected = _prompt(job.input_tokens, f"{self.args.seed}/{repeat}",
+                                       self.client.count if self.client else None)
             if self.client:
+                self.client.on_text = self._preview(row, repeat)
                 row["identity"] = dict(self.client.identity, model=label(job.backend, job.model))
+
                 def call():
-                    return self.client.chat([dict(role="user", content=prompt)], max_tokens=self.args.output_tokens,
-                                            seed=self.args.seed)
+                    response = self.client.chat([dict(role="user", content=prompt)],
+                                                max_tokens=self.args.output_tokens, seed=self.args.seed)
+                    return _checked(response, expected)
                 cold, warm = call(), call()
+                if cold.get("prompt_tokens") != warm.get("prompt_tokens"):
+                    raise RuntimeError("两次启动请求输入计数不一致")
             else:
                 cold = _demo(job.model, settings, repeat)
                 warm = _demo(job.model, settings, repeat)
@@ -278,78 +362,175 @@ class Runner:
             if warm.get("ttft_s") is not None:
                 extra["warm_ttft_s"] = warm["ttft_s"]
             row["samples"].append(dict(repeat=repeat, status="ok", digest=_digest([prompt]),
-                                       calls=[dict(_sample(cold), **extra), _sample(warm)]))
+                                       input_tokens=expected, calls=[dict(_sample(cold), **extra), _sample(warm)]))
         finally:
             self._close()
 
     def _soak(self, row, job, settings, repeat):
         duration = self.args.duration
         started = time.monotonic()
-        elapsed = 0
+        elapsed = count = tokens = 0
+        next_update = 0
         samples = []
-        timeline = row.setdefault("timeline", [])
-        while elapsed < duration and not self.cancelled.is_set():
-            number = repeat * 1_000_000 + len(samples)
-            requests, _ = _wave(self.client, job.model, settings, number, 1, self.cancelled)
-            sample = requests[0]
-            sample["repeat"] = repeat
-            samples.append(sample)
-            row["samples"].append(sample)
-            if sample["status"] != "ok":
-                break
-            call = sample["calls"][0]
-            if self.client:
-                elapsed = time.monotonic() - started
-            else:
-                elapsed += max(.01, call["total_s"], duration / 240)
-            timeline.append(dict(repeat=repeat, elapsed_s=elapsed, generation_tps=call.get("generation_tps"),
-                                 total_s=call.get("total_s")))
-            if len(samples) >= 100000 and elapsed < duration:
-                raise RuntimeError("持续测试达到单轮样本上限，请缩短时长")
-        row.setdefault("windows", []).append(soak_window(samples, elapsed, repeat))
+        limit = max(64, 8192 // self.args.repeat)
+        rng = random.Random(f"{self.args.seed}/{repeat}")
+        try:
+            while elapsed < duration and not self.cancelled.is_set():
+                requests, _ = _wave(self.client, job.model, settings, f"{repeat}/{count}", 1, self.cancelled)
+                count += 1
+                sample = requests[0]
+                sample["repeat"] = repeat
+                if sample["status"] != "ok":
+                    samples.append(sample)
+                    tokens = None
+                    break
+                call = sample["calls"][0]
+                tokens = tokens + call["completion_tokens"] if tokens is not None and "completion_tokens" in call else None
+                elapsed = (time.monotonic() - started if self.client else
+                           elapsed + max(.01, call["total_s"], duration / 240))
+                sample["elapsed_s"] = elapsed
+                # Reservoir sampling gives every completed request the same
+                # chance of inclusion. Keep exact request and token totals.
+                if count <= limit:
+                    samples.append(sample)
+                elif (index := rng.randrange(count)) < limit:
+                    samples[index] = sample
+                if elapsed >= next_update or elapsed >= duration:
+                    self._event(model=job.display, suite="soak", round=repeat, phase="soak", requests=count,
+                                elapsed_s=elapsed, duration_s=duration)
+                    next_update = elapsed + max(1, duration / 4096)
+        finally:
+            samples.sort(key=lambda s: s.get("elapsed_s", float("inf")))
+            row["samples"].extend(samples)
+            row.setdefault("timeline", []).extend(
+                dict(repeat=repeat, elapsed_s=s["elapsed_s"], generation_tps=s["calls"][0].get("generation_tps"),
+                     total_s=s["calls"][0].get("total_s")) for s in samples if "elapsed_s" in s)
+            window = soak_window(samples, elapsed, repeat)
+            window.update(requests=count, retained=len(samples), sampled=count > len(samples),
+                          completion_tokens=tokens)
+            row.setdefault("windows", []).append(window)
+
+    def _resident(self, row, job, settings, repeat):
+        # Service owners control physical memory. Never start or unload a
+        # managed process here. Only the shared service can attest residency.
+        clients = []
+        stopped = threading.Event()
+        with ExitStack() as stack:
+            stack.callback(self.extras.clear)
+            if job.backend != "demo":
+                base = capacity.sample()
+                policy = capacity.default_policy(base.get("physical"))
+                if ((base.get("available") or 0) < policy["warning"]
+                        or base.get("pressure") in ("warning", "critical")):
+                    raise RuntimeError("本机内存余量不足，已停止多模型请求")
+
+                def pressure(level, reason):
+                    stopped.set()
+                    for peer in tuple(self.extras):
+                        peer.cancel()
+
+                guard = capacity.Monitor(policy, base, pressure, lambda _: None)
+                guard.start()
+                stack.callback(guard.stop)
+            for backend, model, url, anonymous in job.residents:
+                peer = None
+                if backend != "demo":
+                    peer = stack.enter_context(endpoints.Client(
+                        backend, model, url=url, context=job.context, timeout=self.args.timeout, anonymous=anonymous))
+                    self.extras.append(peer)
+                    peer.sampling = self.sampling
+                    peer.on_text = self._preview(row, repeat)
+                clients.append((peer, model))
+
+            def loaded(peer, model):
+                if peer is None:
+                    return True
+                names = peer.loaded_models()
+                return None if names is None else model in names or model + ":latest" in names
+
+            if stopped.is_set() or self.cancelled.is_set():
+                raise InterruptedError("多模型请求已停止")
+            before = [loaded(peer, name) for peer, name in clients]
+            if False in before:
+                raise RuntimeError("请先在本机服务中载入全部指定模型")
+            samples, wave = _wave(self.client, job.model, settings, repeat, len(clients), self.cancelled,
+                                  residents=clients)
+            after = [loaded(peer, name) for peer, name in clients]
+            wave.update(resident_before=before, resident_after=after)
+            for i, sample in enumerate(samples):
+                if sample["status"] == "ok" and not (before[i] and after[i]):
+                    sample.update(status="unverified", reason="已并行请求，服务未证实模型同时驻留")
+            row["samples"].extend(samples)
+            row["waves"].append(wave)
 
     def _iteration(self, row, job, settings, repeat, pending):
         args, suite = self.args, row["suite"]
+        if self.client:
+            self.client.on_text = self._preview(row, repeat)
         if suite == "startup":
             self._startup(row, job, settings, repeat)
         elif suite == "soak":
             self._soak(row, job, settings, repeat)
-        elif suite in ("performance", "stress"):
-            width = job.concurrency if suite == "stress" else 1
-            samples, wave = _wave(self.client, job.model, settings, repeat, width, self.cancelled)
+        elif suite == "resident":
+            self._resident(row, job, settings, repeat)
+        elif suite in ("performance", "stress", "mixed", "prefill", "decode"):
+            samples, wave = _wave(self.client, job.model, settings, repeat, settings["width"], self.cancelled)
             row["samples"].extend(samples)
             row["waves"].append(wave)
         elif suite in ("embedding", "reranker"):
             from . import experiments
-            grade = experiments.evaluate(suite, self.client, seed=args.seed)
+            grade = experiments.evaluate(suite, self.client, seed=args.seed, batch_size=job.batch)
             row["samples"].append(dict(repeat=repeat, status=grade["status"], reason=grade["reason"],
                                        digest=experiments.digest(suite, seed=args.seed), details=grade["details"],
                                        calls=[_sample(c) for c in grade["calls"]]))
         else:
             count = self.client.count if self.client and suite == "long" else None
-            cases = self.custom if suite == "custom" else tasks.iter_cases(
-                suite, seed=args.seed, context=job.context, count=count, limit=args.limit)
+            options = dict(seed=args.seed, context=job.context, limit=args.limit, **self.filters)
+            total = len(self.custom) if suite == "custom" else tasks.count_cases(suite, **options)
+            if not total:
+                raise ValueError("指定语言和难度下没有可用题目")
+            cases = self.custom if suite == "custom" else tasks.iter_cases(suite, count=count, **options)
             for i, case in enumerate(cases, 1):
                 if self.cancelled.is_set():
                     break
-                sample = _grade(case, self.client, settings, repeat, pending)
+                self._event(model=job.display, suite=suite, round=repeat, phase="case", cases=i-1,
+                            case_id=case["id"], case_index=i, case_total=total)
+                sample = _grade(case, self.client, settings, repeat, pending,
+                                self.judge.chat if self.judge else None)
                 row["samples"].append(sample)
                 if sample["status"] == "error" and isinstance(self.client, lab_local.Client):
                     raise RuntimeError(sample["reason"])
-                if i % 10 == 0:
-                    self._event(model=job.display, suite=suite, cases=i, round=repeat)
 
     def _measure(self, row, job):
+        if self.args.judge_model and job.backend != "demo" and row["suite"] in tasks.SUITES:
+            self.judge = endpoints.Client("openai", self.args.judge_model, url=self.args.judge_url,
+                                          timeout=self.args.timeout)
+        try:
+            self._measure_row(row, job)
+        finally:
+            if self.judge:
+                self.judge.close()
+                self.judge = None
+            if self.client:
+                self.client.on_text = None
+
+    def _measure_row(self, row, job):
         args, suite = self.args, row["suite"]
-        settings = dict(self.settings, context=job.context, input_tokens=job.input_tokens,
-                        concurrency=job.concurrency)
+        width = job.concurrency if suite in ("mixed", "stress") else (
+            (job.batch or 1) if suite in ("performance", "decode", "prefill") else 1)
+        target = min(job.input_tokens, 128) if suite == "decode" else job.input_tokens
+        settings = dict(self.settings, context=job.context, input_tokens=target, concurrency=job.concurrency,
+                        suite=suite, width=width, output_tokens=1 if suite == "prefill" else args.output_tokens)
+        row["variant"].update(input_tokens=target, output_tokens=settings["output_tokens"])
+        if suite == "resident":
+            row["variant"].update(residents=[dict(backend=b, model=m) for b, m, _, _ in job.residents])
+            row["waves"] = []
         if suite != "startup":
             self._open(job)
         if self.client:
             row["identity"] = dict(self.client.identity, model=label(job.backend, job.model))
-        if suite in ("performance", "stress", "soak"):
+        if suite in ("performance", "stress", "soak", "mixed", "prefill", "decode"):
             row["waves"] = []
-            width = job.concurrency if suite == "stress" else 1
             for i in range(args.warmup):
                 if self.cancelled.is_set():
                     return
@@ -360,9 +541,11 @@ class Runner:
         monitor = None
         if job.backend != "demo":
             from . import telemetry
+            interval = max(1, args.duration * args.repeat / 4096) if suite == "soak" else 1
             monitor = telemetry.Monitor(emit=lambda s: self._event(
-                "lab_telemetry", model=job.display, suite=suite, sample=s))
+                "lab_telemetry", model=job.display, suite=suite, sample=s), interval=min(interval, 3600))
             monitor.start()
+            settings["monitor"] = monitor
         try:
             for i in range(1, args.repeat + 1):
                 if self.cancelled.is_set():
@@ -379,6 +562,11 @@ class Runner:
                             all(c.get("completion_tokens") is not None for c in calls) and
                             all(s["status"] != "error" for s in row["samples"]))
                 tokens = sum(c["completion_tokens"] for c in calls) if complete else None
+                if suite == "soak" and tokens is not None:
+                    totals = [s["completion_tokens"] for s in row.get("windows", [])]
+                    tokens = sum(totals) if totals and None not in totals else None
+                if self.judge:
+                    tokens = None
                 row["telemetry"] = monitor.summary(completion_tokens=tokens)
         if self.client:
             row["identity"] = dict(self.client.identity, model=label(job.backend, job.model))
@@ -396,7 +584,8 @@ class Runner:
                 if not grade.get("released"):
                     raise ReleaseFailure("未确认判题容器释放，已停止队列")
                 self.register(None)
-                item.update(status=grade["status"], reason=grade["reason"], details=grade["details"])
+                item.update(status=grade["status"], reason=grade["reason"])
+                item["details"].update(grade["details"])
         row["workload"] = _digest(s["digest"] for s in row["samples"])
 
     def _run_job(self, job):
@@ -404,6 +593,8 @@ class Runner:
             for suite in job.suites:
                 if self.cancelled.is_set():
                     return
+                if self.selected and (job.display, suite) not in self.selected:
+                    continue
                 if (job.display, suite) in self.completed:
                     continue
                 name = label(job.backend, job.model)
@@ -453,6 +644,8 @@ class Runner:
                         ordered.append(item)
             report["rows"] = ordered
             states = {row["status"] for row in report["rows"]}
+            if len(ordered) < sum(len(j.suites) for j in self.jobs):
+                states.add("partial")
             report["status"] = ("stopped" if self.cancelled.is_set() else
                                 "complete" if states == {"complete"} else
                                 "failed" if states == {"failed"} else "partial")

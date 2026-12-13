@@ -6,6 +6,7 @@ struct LabResults: View {
     @EnvironmentObject var app: Workspace
     let report: LabReport
     @State private var suite = ""
+    @State private var hiddenModels: Set<String> = []
     @State private var metric = "generation_tps"
 
     private var suites: [String] {
@@ -14,7 +15,7 @@ struct LabResults: View {
     }
 
     private var rows: [LabRow] {
-        report.rows.filter { $0.suite == suite }
+        report.rows.filter { $0.suite == suite && !hiddenModels.contains($0.model) }
     }
 
     private var metrics: [String] {
@@ -32,8 +33,11 @@ struct LabResults: View {
         ScrollView {
             VStack(alignment: .leading, spacing: 16) {
                 heading
-                if !rows.isEmpty {
+                if !report.rows.isEmpty {
                     comparison
+                    if rows.isEmpty {
+                        Text(tr("当前筛选没有匹配的记录。", "No rows match these filters."))
+                    }
                     LabCharts(report: report)
                     LabExports(report: report)
                     details
@@ -57,6 +61,11 @@ struct LabResults: View {
     private func experimentNotes(_ config: LabSettings) -> String {
         var details: [String] = []
         if let widths = config.concurrencies { details.append(tr("并发 ", "Concurrency ") + widths) }
+        if let sizes = config.batches { details.append(tr("批量 ", "Batch ") + sizes) }
+        if config.think == true { details.append(tr("思考", "Thinking")) }
+        if let temperature = config.temperature, temperature > 0 {
+            details.append(tr("温度 ", "Temperature ") + labValue(temperature))
+        }
         if let kv = config.kvTypes { details.append("KV " + kv) }
         if config.speculative == true { details.append(tr("推测解码对比", "Speculative decoding")) }
         if let format = config.format { details.append(format.uppercased()) }
@@ -90,9 +99,14 @@ struct LabResults: View {
                     Text(variants).font(.callout).foregroundStyle(.secondary)
                 }
             }
-            if !app.labImported && report.status != "complete"
+            if app.labCombined {
+                Label(tr("跨运行对比 · 请核对每条记录的模型和测试条件。", "Cross-run comparison · Check each model and its test settings."),
+                      systemImage: "rectangle.on.rectangle").foregroundStyle(.teal)
+            }
+            if !app.labCombined && !app.labImported && report.status != "complete"
                 && app.labHistory.first(where: { $0.id == report.run })?.resumable == true {
                 Button(tr("继续未完成的评测", "Resume unfinished run")) { app.resumeLab(report.run) }
+                LabRetryPanel(report: report)
             }
             if let reason = report.reason, !reason.isEmpty {
                 Text(reason).foregroundStyle(.orange).textSelection(.enabled)
@@ -106,7 +120,7 @@ struct LabResults: View {
             }
             HStack {
                 Button(tr("打开 JSON", "Open JSON")) { app.loadLabReport() }
-                if !app.labImported {
+                if !app.labImported && !app.labCombined {
                     Button(tr("打开离线 HTML", "Open offline HTML")) { app.exportLabReport(open: true) }
                     Button(tr("导出 HTML、JSON 和 CSV", "Export HTML, JSON & CSV")) { app.exportLabReport() }
                     if !report.communityRows.isEmpty {
@@ -131,6 +145,9 @@ struct LabResults: View {
                         ForEach(metrics, id: \.self) { key in Text(labMetricTitle(key)).tag(key) }
                     }
                 }
+            }
+            if report.chartModels.count > 1 {
+                modelFilter
             }
             ForEach(rows.indices, id: \.self) { index in
                 let row = rows[index]
@@ -160,6 +177,23 @@ struct LabResults: View {
             }
             Divider()
             Text(tr("色条表示均值，线段表示 95% 自助法置信区间，n 为有效重复次数。耗时越短越好，速度越高越好。请结合错误数和样本量判断差异。", "Bars show means and lines show bootstrap 95% confidence intervals. n counts valid repeats. Lower times and higher speeds are better. Check errors and sample counts before comparing."))
+                .font(.caption).foregroundStyle(.secondary)
+        }
+    }
+
+    private var modelFilter: some View {
+        HStack {
+            Menu(tr("筛选模型或运行", "Filter models or runs")) {
+                Button(tr("显示全部", "Show all")) { hiddenModels = [] }
+                Divider()
+                ForEach(report.chartModels, id: \.self) { model in
+                    Toggle(model, isOn: Binding(get: { !hiddenModels.contains(model) }, set: { visible in
+                        if visible { hiddenModels.remove(model) } else { hiddenModels.insert(model) }
+                        if !metrics.contains(metric) { metric = metrics.first ?? "" }
+                    }))
+                }
+            }.fixedSize()
+            Text(tr("当前图表 \(rows.count) 条", "\(rows.count) plotted rows"))
                 .font(.caption).foregroundStyle(.secondary)
         }
     }
@@ -203,6 +237,9 @@ struct LabResults: View {
                         Text(tr("单次耗时　P50 ", "Request latency P50 ") + seconds(latency.p50) + "　P95 " + seconds(latency.p95)
                              + "　n = " + String(latency.n))
                             .font(.callout).foregroundStyle(.secondary)
+                    }
+                    if let ttft = row.ttftS {
+                        LabTimingDetails(stat: ttft)
                     }
                     exceptions(row)
                     Grid(alignment: .leading, horizontalSpacing: 22, verticalSpacing: 9) {
@@ -305,6 +342,16 @@ func labMetricTitle(_ key: String) -> String {
     case "cache_hits": return tr("缓存命中 token", "Cached tokens")
     case "requests_s": return tr("每秒请求数", "Requests/s")
     case "wall_s": return tr("并发批次耗时（秒）", "Batch latency (s)")
+    case "prefill_power_w": return tr("预填充功耗（W）", "Prefill power (W)")
+    case "decode_power_w": return tr("解码功耗（W）", "Decode power (W)")
+    case "kv_occupancy_pct": return tr("KV 占用率（%）", "KV occupancy (%)")
+    case "kv_growth_tokens": return tr("KV 增长 token", "KV growth (tokens)")
+    case "reasoning_fraction": return tr("思考占比", "Reasoning fraction")
+    case "visible_tps": return tr("可见输出速度（token/s）", "Visible output (tokens/s)")
+    case "active_expert_fraction": return tr("激活专家占比", "Active expert fraction")
+    case "swap_growth_bytes": return tr("交换增长（字节）", "Swap growth (bytes)")
+    case "memory_slope_bytes_s": return tr("内存增长速度（字节/秒）", "Memory slope (bytes/s)")
+    case "judge_score": return tr("评委分数", "Judge score")
     case "cold_s": return tr("冷启动（秒）", "Cold start (s)")
     case "warm_s": return tr("热启动（秒）", "Warm start (s)")
     case "load_s": return tr("模型加载（秒）", "Model load (s)")
@@ -325,5 +372,19 @@ func labMetricTitle(_ key: String) -> String {
     case "mrr": return tr("平均倒数排名", "Mean reciprocal rank")
     case "items_s": return tr("每秒处理项数", "Items/s")
     default: return key
+    }
+}
+
+private struct LabTimingDetails: View {
+    let stat: LabPercentiles
+
+    var body: some View {
+        HStack {
+            Text("TTFT")
+            Text("P50 " + seconds(stat.p50))
+            Text("P90 " + seconds(stat.p90))
+            Text("P95 " + seconds(stat.p95))
+            Text("P99 " + seconds(stat.p99))
+        }.monospacedDigit().foregroundStyle(.secondary)
     }
 }

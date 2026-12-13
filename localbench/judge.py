@@ -376,7 +376,7 @@ def grade(case_id: str, source: str, image: str, register) -> dict:
     return _grade(payload, cases, image, register)
 
 
-def _grade(payload, cases, image, register):
+def _grade(payload, cases, image, register, *, capture=False, strip_output=False):
     resource = None
     released = True
     try:
@@ -389,7 +389,20 @@ def _grade(payload, cases, image, register):
         resource["container_id"] = identifier
         register(dict(resource))
         _validate(endpoint, resource)
-        result = _compare(_start(endpoint, identifier, payload), cases)
+        output = _start(endpoint, identifier, payload)
+        if capture or strip_output:
+            obj = _json(output)
+            values = obj.get("results") if isinstance(obj,dict) else None
+            if capture:
+                if not isinstance(values,list) or len(values)!=len(cases):
+                    raise Unavailable("unsupported_reference")
+                result=dict(status="reference",reason="reference_checked",values=values)
+            else:
+                if isinstance(values,list):
+                    obj["results"]=[v.strip() if isinstance(v,str) else v for v in values]
+                result=_compare(json.dumps(obj).encode(),cases)
+        else:
+            result=_compare(output,cases)
     except Limit as exc:
         result = {"status": "fail", "reason": str(exc)}
     except Unavailable as exc:
@@ -479,3 +492,38 @@ def grade_assertions(name, checks, human, source, image, register):
     result = _grade(payload, cases, image, register)
     result["tests"] = len(cases)
     return result
+
+def _data(value, depth=0):
+    if depth>16:
+        raise ValueError
+    if type(value) in (bool,int,str,type(None)) or type(value) is float and math.isfinite(value):
+        return value
+    if type(value) is list:
+        return ["list",[_data(v,depth+1) for v in value]]
+    if type(value) is dict:
+        return ["dict",{k:_data(v,depth+1) for k,v in value.items()}]
+    raise ValueError
+
+
+def grade_examples(case,source,image,register):
+    """Run reference and submission in separate containers, never in this process."""
+    if not image or register is None:
+        return dict(status="incomplete",reason="judge_unavailable",released=True)
+    try:
+        inputs=[[_data(v) for v in params] for params in case["inputs"]]
+        labels=[_data(v) for v in case["outputs"]]
+    except (ValueError,TypeError,RecursionError):
+        return dict(status="incomplete",reason="unsupported_test_logic",released=True)
+    def payload(code):
+        return json.dumps([case["entry"],None,inputs,code]).encode()
+    if case.get("reference"):
+        ref=_grade(payload(case["reference"]),inputs,image,register,capture=True)
+        if not ref["released"] or ref["status"]!="reference":
+            return dict(status="incomplete",reason="reference_unavailable",released=ref["released"])
+        labels=ref["values"]
+    if len(inputs)!=len(labels) or not labels:
+        return dict(status="incomplete",reason="missing_reference",released=True)
+    tests=list(zip(inputs,labels,strict=True))
+    outcome=_grade(payload(source),tests,image,register,strip_output=case["mode"]=="stdin")
+    outcome["tests"]=len(tests)
+    return outcome

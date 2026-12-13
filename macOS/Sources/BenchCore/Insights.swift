@@ -19,7 +19,16 @@ public struct Insights: Decodable {
 
     public struct Recommendation: Decodable, Identifiable {
         public let id, model, quantization, backend, source, reason, fit: String
-        public let weightsGib, generationTps: Double?
+        public let weightsGib, generationTps, requiredGib: Double?
+        public let need: String?
+        public let context, evidenceCount: Int?
+    }
+
+    public struct Upgrade: Decodable, Identifiable {
+        public let id, model, quantization, backend, source, fromChip, toChip: String
+        public let fromMemoryGib, toMemoryGib, memoryGibDelta, fromCount, toCount, context: Int
+        public let fromTps, toTps, speedPct: Double
+        public let efficiencyPct, costPerTps: Double?
     }
 
     public struct Trend: Decodable, Identifiable {
@@ -50,6 +59,10 @@ public struct Insights: Decodable {
     public let families: [String]
     public let records: [Record]
     public let recommendations: [Recommendation]
+    public let need: String?
+    public let needs: [String]?
+    public let context: Int?
+    public let upgrades: [Upgrade]?
     public let trends: [Trend]
     public let comparisons: [Comparison]
 }

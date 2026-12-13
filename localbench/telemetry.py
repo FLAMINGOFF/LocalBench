@@ -27,7 +27,7 @@ import psutil
 from . import capacity
 
 _NUMERIC = (
-    "cpu_pct", "gpu_pct", "memory_used_bytes", "memory_total_bytes", "memory_pct",
+    "cpu_pct", "gpu_pct", "memory_used_bytes", "memory_total_bytes", "memory_pct", "swap_used_bytes",
     "power_w", "temperature_c", "bandwidth_gbps", "bandwidth_pct", "speed_limit_pct",
 )
 _THERMAL = ("nominal", "fair", "serious", "critical")
@@ -177,6 +177,7 @@ def _host(row, powermetrics):
         pass
     try:
         mem = capacity.sample()
+        _put(row, "psutil.swap_memory", swap_used_bytes=_number(mem.get("swap")))
         total = mem["physical"]
         used = total - mem["available"]
         if total > 0 and 0 <= used <= total:
@@ -348,6 +349,22 @@ def snapshot(**options):
     return _Reader(**options).read()
 
 
+def memory_trend(samples):
+    """Host-level growth under load. Positive drift alone cannot prove a leak."""
+    memory = [(s["elapsed_s"], s["memory_used_bytes"]) for s in samples
+              if _number(s.get("memory_used_bytes")) is not None]
+    swap = [s["swap_used_bytes"] for s in samples if _number(s.get("swap_used_bytes")) is not None]
+    result = {}
+    if len(swap) >= 2:
+        result["swap_growth_bytes"] = max(swap) - swap[0]
+    if len(memory) >= 5 and memory[-1][0] - memory[0][0] >= 30:
+        elapsed, used = zip(*memory)
+        result["memory_slope_bytes_s"] = statistics.linear_regression(elapsed, used).slope
+        span = max(1, len(used) // 5)
+        result["memory_drift_bytes"] = statistics.median(used[-span:]) - statistics.median(used[:span])
+    return result
+
+
 def summarize(samples, completion_tokens=None, *, interval=1.0, duration_s=None):
     """Integrate adjacent, same-source observations on the monotonic clock."""
     duration = duration_s if duration_s is not None else (samples[-1]["elapsed_s"] if samples else 0)
@@ -405,6 +422,7 @@ def summarize(samples, completion_tokens=None, *, interval=1.0, duration_s=None)
         stats["bandwidth_pct"].update(mean=None, min=None, max=None)
         notes.add("Bandwidth reference changed. Percentages have different denominators.")
     return {
+        "trend": memory_trend(samples),
         "samples": samples, "count": len(samples), "duration_s": duration, "interval_s": interval,
         "stats": stats, "energy_j": energy if covered else None, "energy_coverage_pct": coverage,
         "completion_tokens": tokens, "joules_per_token": per_token,
@@ -444,6 +462,8 @@ class Monitor:
         if self._origin is None:
             self._origin = now
         sample["elapsed_s"] = now - self._origin
+        if sample.get("power_timestamp") is not None:
+            sample["power_elapsed_s"] = sample["elapsed_s"] + sample["power_timestamp"] - time.time()
         with self._lock:
             self._samples.append(sample)
         if self._emit:
@@ -481,6 +501,31 @@ class Monitor:
 
     def __exit__(self, *exc):
         self.stop()
+
+    def phase_power(self, call):
+        """Split a serial request at its first observed output event, including reasoning."""
+        start, first, end = (call.get(k) for k in ("_start", "_boundary", "_end"))
+        if self._origin is None or None in (start, first, end) or not start <= first <= end:
+            return {}
+        result = {}
+        with self._lock:
+            recent = []
+            for sample in reversed(self._samples):
+                if sample["elapsed_s"] + self._origin < start:
+                    break
+                recent.append(sample)
+        for phase, a, b in (("prefill", start, first), ("decode", first, end)):
+            readings, sources = {}, set()
+            for sample in reversed(recent):
+                stamp = self._origin + sample.get("power_elapsed_s", sample["elapsed_s"])
+                watts = _number(sample.get("power_w"))
+                source = sample.get("sources", {}).get("power_w")
+                if a <= stamp < b and watts is not None and source:
+                    readings[sample.get("power_timestamp", stamp)] = watts
+                    sources.add(source)
+            if len(sources) == 1 and len(readings) >= 2:
+                result[phase + "_power_w"] = statistics.fmean(readings.values())
+        return result
 
     def summary(self, completion_tokens=None):
         with self._lock:

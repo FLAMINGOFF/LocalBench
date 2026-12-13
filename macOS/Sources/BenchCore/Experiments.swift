@@ -1,9 +1,5 @@
 import Foundation
 
-public func tr(_ zh: String, _ en: String) -> String {
-    UserDefaults.standard.string(forKey: "appLanguage") == "en" ? en : zh
-}
-
 public struct LabPeer: Equatable, Codable, Identifiable {
     public let id: UUID
     public var backend: LabBackend
@@ -27,7 +23,11 @@ public struct LabPeer: Equatable, Codable, Identifiable {
 
 public struct LabExperiments: Equatable, Codable {
     public static let formats = ["jsonl", "mmlu-pro", "c-eval", "cmmlu", "gsm8k", "math-500",
-                                 "humaneval", "mbpp", "longbench", "ruler", "bfcl", "mmbench", "ocrbench"]
+                                 "humaneval", "mbpp", "longbench", "ruler", "bfcl", "mmbench", "ocrbench",
+                                 "gpqa-diamond", "bbh", "arc", "hellaswag", "aime", "imo", "olympiadbench",
+                                 "evalplus", "livecodebench", "swe-bench-verified", "ifeval", "longbench-v2",
+                                 "infinitebench", "mmmu", "mathvista", "docvqa", "mteb", "beir", "truthfulqa", "halueval"]
+    public static let sandboxFormats = ["humaneval", "mbpp", "evalplus", "livecodebench"]
     public static let caches = ["f16", "q8_0", "q4_0"]
 
     public var format = "jsonl"
@@ -54,7 +54,7 @@ public struct LabExperiments: Equatable, Codable {
         if !valid(contexts, range: 1024...131072) {
             return tr("请填写最多 16 个不同的上下文长度，范围 1024 至 131072。", "Enter up to 16 different context lengths from 1024 to 131072.")
         }
-        if request.suites.contains(.stress) && !valid(concurrencies, range: 1...16) {
+        if request.concurrent && !valid(concurrencies, range: 1...16) {
             return tr("请填写 1 至 16 之间不重复的并发数。", "Enter unique concurrency values between 1 and 16.")
         }
         if request.suites.contains(.soak) && !(1...86400).contains(duration) {
@@ -80,9 +80,15 @@ public struct LabExperiments: Equatable, Codable {
             return tr("同种服务只能使用一个对照地址。", "Use one comparison URL per backend.")
         }
         let contextCount = contexts.components(separatedBy: ",").count
-        let stressExtra = request.suites.contains(.stress) ? concurrencies.components(separatedBy: ",").count - 1 : 0
+        let widths = concurrencies.components(separatedBy: ",").count
+        let batches = request.tuning.batches.components(separatedBy: ",").count
         let variants = contextCount * max(1, kvTypes.count) * (draft.isEmpty ? 1 : 2)
-        let rows = variants * (request.suites.count + stressExtra) * (request.models.count + peers.count)
+        let parallel = request.suites.intersection([.stress, .mixed]).count
+        let batched = request.suites.intersection([.performance, .prefill, .decode, .embedding]).count
+        let extra = parallel * (widths - 1) + batched * (batches - 1)
+        let aggregate = request.suites.contains(.resident) ? 1 : 0
+        let perModel = request.suites.count + extra - aggregate
+        let rows = variants * (perModel * (request.models.count + peers.count) + aggregate)
         if rows > 512 {
             return tr("最多 512 组结果，请减少模型、套件或扫描档位。", "Reduce the number of models, suites or sweep values to fit 512 results.")
         }
@@ -102,12 +108,12 @@ public struct LabExperiments: Equatable, Codable {
         if request.suites.contains(.soak) { args += ["--duration", String(duration)] }
         if request.suites.contains(.custom) {
             args += ["--format", format]
-            if ["humaneval", "mbpp"].contains(format) && !judgeImage.isEmpty {
+            if Self.sandboxFormats.contains(format) && !judgeImage.isEmpty {
                 args += ["--judge-image", judgeImage]
             }
         }
         if !contexts.isEmpty { args += ["--contexts", contexts.replacingOccurrences(of: " ", with: "")] }
-        if request.suites.contains(.stress) && !concurrencies.isEmpty {
+        if request.concurrent && !concurrencies.isEmpty {
             args += ["--concurrencies", concurrencies.replacingOccurrences(of: " ", with: "")]
         }
         if request.backend == .gguf || request.backend == .demo {

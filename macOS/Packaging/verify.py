@@ -45,6 +45,9 @@ def verify():
     else:
         print("No Metal device. Verified MLX files and versions, skipped GPU execution.")
 
+    from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
+    signer = Ed25519PrivateKey.generate()
+    signer.public_key().verify(signer.sign(b"lb-smoke"), b"lb-smoke")
     from localbench.endpoints import _llama_server
     server = Path(_llama_server())
     assert server.samefile(contents / "Resources/llama/llama-server")
@@ -69,7 +72,12 @@ def verify():
     history = json.loads(subprocess.check_output(
         [cli, "insights", "--language", "en", "--json"], env=env, timeout=30))
     assert "M5" in history["families"] and not history["records"]
-    print("Verified 36 Lab rows, telemetry, insights, CSV and English HTML in relocated app")
+    plan = json.loads(subprocess.check_output(
+        [cli, "lab-preview", "--backend", "demo", "--model", "demo:a", "--suite", "prefill",
+         "--batches", "1,2", "--contexts", "1024,2048", "--json"], env=env, timeout=30))
+    assert plan["rounds"] == 12
+    subprocess.run([cli, "checkup-protocol", "--json"], check=True, env=env, timeout=30, stdout=subprocess.PIPE)
+    print("Verified 36 Lab rows, Ed25519, telemetry, planning, checkup, insights, CSV and English HTML in relocated app")
 
     # A fresh app launches doctor and then asks the CLI for its SQLite history.
     # CI runs as a disposable user. Don't open a window on a developer's Mac.

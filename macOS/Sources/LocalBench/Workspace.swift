@@ -105,7 +105,17 @@ final class Workspace: NSObject, ObservableObject, NSApplicationDelegate {
     @Published var versionMessage: String?
     @Published var notificationMessage: String?
     @Published var labTab = LabTab.setup
-    @Published var labDraft = LabDraft()
+    @Published var labDraft = LabDraft() {
+        didSet { if labDraft != oldValue { labPlan = nil } }
+    }
+    @Published var labPlan: LabPlan?
+    @Published var labModelInfo: LabModelInfo?
+    @Published var labCombined = false
+    @Published var sleepAfterRun = false
+    @Published var sleepDeadline: Date?
+    var sleepTask: Task<Void, Never>?
+    @Published var diagnosticsPath: URL?
+    @Published var diagnosticsMessage: String?
     @Published var labHistory: [LabHistory] = []
     @Published var labReport: LabReport?
     @Published var labImported = false
@@ -196,6 +206,9 @@ final class Workspace: NSObject, ObservableObject, NSApplicationDelegate {
             insights = nil
             history = []
             labHistory = []
+            labPlan = nil
+            labCombined = false
+            labModelInfo = nil
             labReport = nil
             labDiscovered = []
             labTab = .setup
@@ -293,6 +306,7 @@ final class Workspace: NSObject, ObservableObject, NSApplicationDelegate {
 
     private func stream(_ args: [String], end: Date? = nil) {
         perform { [self] in
+            cancelSleep()
             live = LiveRun(end: end)
             page = .progress
             running = true
@@ -305,7 +319,7 @@ final class Workspace: NSObject, ObservableObject, NSApplicationDelegate {
             }
             running = false
             if quitting { return }
-            notifyCompletion(status: live.status)
+            handleCompletion(status: live.status)
             try await readHistory()
             if !live.run.isEmpty && history.contains(where: { $0.id == live.run }) {
                 try await readReport(live.run)

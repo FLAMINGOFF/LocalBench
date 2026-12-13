@@ -26,7 +26,9 @@ def arguments(argv):
     root.add_argument("--version", action="version", version=__version__)
     commands = root.add_subparsers(dest="command", required=True)
 
-    def command(name, help):
+    def command(name, help, *, like=None):
+        if like:
+            return commands.add_parser(name, help=help, parents=[like], add_help=False)
         return commands.add_parser(name, help=help, parents=[common])
 
     command("doctor", "检查设备和依赖")
@@ -75,12 +77,17 @@ def arguments(argv):
     export = command("report", "根据已保存事件生成离线报告")
     export.add_argument("run_id")
     export.add_argument("--formats", default="html,json")
-    export.add_argument("--language", choices=("zh", "en"), default="zh")
+    export.add_argument("--language", choices=("zh", "en", "ja", "ko"), default="zh")
     export.add_argument("--out", type=Path, default=Path("reports"))
     export.add_argument("--include-raw", action="store_true", help="导出主动保留的回答原文")
     from . import lab_cli
     lab_cli.register(command)
-    return root.parse_args(argv)
+    from . import checkup
+    checkup.register(command)
+    parsed = root.parse_args(argv)
+    if parsed.command != "insights" and getattr(parsed, "language", "") in ("ja", "ko"):
+        parsed.language = "en"
+    return parsed
 
 
 def encode(obj, compact=False):
@@ -240,7 +247,11 @@ def main(argv=None):
     args = arguments(argv)
     try:
         home = Path(os.environ.get("LOCALBENCH_HOME", "~/.localbench")).expanduser()
-        if args.command.startswith("lab") or args.command in ("community", "insights", "telemetry"):
+        if args.command.startswith("checkup"):
+            from . import checkup
+            home.mkdir(mode=0o700, parents=True, exist_ok=True)
+            return checkup.dispatch(args, home)
+        if args.command.startswith("lab") or args.command in ("community", "insights", "telemetry", "diagnostics"):
             from . import lab_cli
             return lab_cli.dispatch(args, home)
         if args.command == "doctor":

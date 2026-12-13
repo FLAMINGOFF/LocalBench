@@ -23,13 +23,13 @@ struct HardwarePage: View {
     @EnvironmentObject var app: Workspace
     @State private var filter = ""
     @State private var search = ""
-    @State private var segment = 0
+    @State private var segment = 3
 
     var body: some View {
         ScrollView {
             VStack(alignment: .leading, spacing: 16) {
                 HStack {
-                    Text(tr("芯片与趋势", "Chips & trends")).font(.largeTitle.bold())
+                    Text(tr("Mac AI 体检", "Mac AI checkup")).font(.largeTitle.bold())
                     Spacer()
                     Button(tr("打开社区榜单", "Community leaderboard")) {
                         app.labTab = .community
@@ -37,18 +37,24 @@ struct HardwarePage: View {
                     }
                     Button(tr("刷新", "Refresh")) { app.perform { await app.fetchInsights() } }
                 }
-                if let data = app.insights {
+                .disabled(app.busy)
+                Picker(tr("显示", "View"), selection: $segment) {
+                    Text(tr("一键体检", "Checkup")).tag(3)
+                    Text(tr("推荐与升级", "Advice & upgrades")).tag(4)
+                    Text(tr("硬件数据库", "Hardware")).tag(0)
+                    Text(tr("芯片对比", "Chip comparison")).tag(1)
+                    Text(tr("历史趋势", "History")).tag(2)
+                }.pickerStyle(.segmented).labelsHidden().disabled(app.busy)
+                if segment == 3 {
+                    CheckupPanel()
+                } else if let data = app.insights {
                     HStack {
                         Metric(tr("性能记录", "Results"), String(data.records.count))
                         Metric(tr("跨芯片对照", "Across chips"), String(data.comparisons.count))
                         Metric(tr("本地趋势", "Local trends"), String(data.trends.count))
                     }.padding(.vertical, 8)
-                    Picker(tr("显示", "View"), selection: $segment) {
-                        Text(tr("硬件数据库", "Hardware database")).tag(0)
-                        Text(tr("芯片对比", "Chip comparison")).tag(1)
-                        Text(tr("历史趋势", "History")).tag(2)
-                    }.pickerStyle(.segmented).labelsHidden()
-                    if segment == 0 { records(data) }
+                    if segment == 4 { AdvicePanel(data: data) }
+                    else if segment == 0 { records(data) }
                     else if segment == 1 { comparisons(data) }
                     else { trends(data) }
                     Text(data.caveat).foregroundStyle(.secondary).font(.caption)
@@ -57,7 +63,7 @@ struct HardwarePage: View {
                 }
             }.padding(22)
         }
-        .disabled(app.busy)
+        .disabled(app.busy && segment != 3)
         .onAppear { app.perform { await app.fetchInsights() } }
     }
 

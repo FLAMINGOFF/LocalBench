@@ -74,6 +74,11 @@ final class CommunityTests: XCTestCase {
         XCTAssertEqual(report.communityExport(row: 2, to: json),
                        ["community", "export", "sample", "--row", "2", "--out", json.path])
         XCTAssertNil(report.communityExport(row: 0, to: json))
+        let privateKey = URL(fileURLWithPath: "/tmp/key.pem")
+        XCTAssertEqual(report.communityExport(row: 2, to: json, signingKey: privateKey),
+                       ["community", "export", "sample", "--row", "2", "--out", json.path,
+                        "--sign-key", privateKey.path])
+        XCTAssertNil(report.communityExport(row: 2, to: json, signingKey: json))
         data["settings"] = ["repeat": 4]
         XCTAssertTrue(try read(LabReport.self, data).communityRows.isEmpty)
         data["settings"] = ["repeat": 3, "kv_types": "q8_0"]
@@ -112,6 +117,23 @@ final class CommunityTests: XCTestCase {
         var extraV2 = modern
         extraV2["private_path"] = "/Users/example"
         XCTAssertNil(try draft(extraV2, expected: modern))
+        var signed = modern
+        signed["v"] = 3
+        for field in ["engine_digest", "model_digest", "evidence_digest"] {
+            signed[field] = String(repeating: "a", count: 64)
+        }
+        signed["power_source"] = NSNull()
+        signed["joules_per_token"] = NSNull()
+        signed["signature"] = NSNull()
+        XCTAssertNotNil(try draft(signed, expected: signed))
+        var proof = ["key": Data(repeating: 1, count: 32).base64EncodedString(),
+                     "sig": Data(repeating: 2, count: 64).base64EncodedString()]
+        signed["signature"] = proof
+        XCTAssertNotNil(try draft(signed, expected: signed))
+        proof["private_path"] = "/Users/example"
+        var unsafe = signed
+        unsafe["signature"] = proof
+        XCTAssertNil(try draft(unsafe, expected: signed))
         let valid = try XCTUnwrap(draft(entry))
         XCTAssertTrue(valid.body.contains("small+4"))
         XCTAssertTrue(valid.destination.absoluteString.contains("small%2B4"))

@@ -32,9 +32,9 @@ public enum LabBackend: String, CaseIterable, Identifiable, Codable {
 
     public func supports(_ suite: LabSuite) -> Bool {
         switch suite {
-        case .vision, .embedding, .reranker: return self == .demo || endpoint != nil
+        case .vision, .embedding, .reranker, .resident, .chart, .audio, .video: return self == .demo || endpoint != nil
         case .startup: return endpoint == nil
-        case .agent, .tools, .stress, .memory: return self == .demo || self == .gguf || endpoint != nil
+        case .agent, .tools, .stress, .mixed, .memory: return self == .demo || self == .gguf || endpoint != nil
         default: return true
         }
     }
@@ -42,10 +42,25 @@ public enum LabBackend: String, CaseIterable, Identifiable, Codable {
 
 public enum LabSuite: String, CaseIterable, Identifiable, Codable {
     case performance, math, logic, code, long, vision, tools, agent, custom, stress
+    case prefill, decode, mixed, resident, bilingual, contamination, consistency, engineering, document, table, chart, rag, audio, video
     case hallucination, instruction, structured, memory, startup, soak, embedding, reranker
     public var id: String { rawValue }
     public var title: String {
         switch self {
+        case .prefill: return tr("预填充", "Prefill")
+        case .decode: return tr("解码", "Decoding")
+        case .mixed: return tr("混合负载", "Mixed load")
+        case .resident: return tr("多模型驻留", "Model residency")
+        case .bilingual: return tr("中英双语", "Bilingual")
+        case .contamination: return tr("污染检测", "Contamination")
+        case .consistency: return tr("回答一致性", "Consistency")
+        case .engineering: return tr("工程任务", "Engineering")
+        case .document: return tr("文档理解", "Documents")
+        case .table: return tr("表格推理", "Tables")
+        case .chart: return tr("图表理解", "Charts")
+        case .rag: return tr("检索增强", "RAG")
+        case .audio: return tr("音频理解", "Audio")
+        case .video: return tr("视频理解", "Video")
         case .performance: return tr("推理性能", "Inference")
         case .math: return tr("数学", "Math")
         case .logic: return tr("逻辑推理", "Logic")
@@ -84,6 +99,15 @@ public struct LabDraft: Equatable, Codable {
     public var timeout = 120
     public var seed = 42
     public var experiments = LabExperiments()
+    // Optional storage preserves preset decoding for the existing v0.4 library.
+    private var storedTuning: LabTuning?
+    public var tuning: LabTuning {
+        get { storedTuning ?? LabTuning() }
+        set { storedTuning = newValue }
+    }
+    public var concurrent: Bool { suites.contains(.stress) || suites.contains(.mixed) }
+    public var previewArguments: [String] { ["lab-preview"] + Array(arguments.dropFirst()) }
+
 
     public init() {}
 
@@ -99,6 +123,7 @@ public struct LabDraft: Equatable, Codable {
         experiments.autoRuntime = false
         experiments.draft = ""
         experiments.kvTypes = []
+        if value == .mlx || value == .ollama { tuning.batches = "" }
     }
 
     public mutating func add(_ name: String) {
@@ -122,6 +147,7 @@ public struct LabDraft: Equatable, Codable {
     }
 
     public var issue: String? {
+        if let error = tuning.issue(for: self) { return error }
         if let error = endpointError { return error }
         if let error = experiments.issue(for: self) { return error }
         if models.isEmpty { return tr("请先添加一个本地模型。", "Add a local model first.") }
@@ -140,9 +166,11 @@ public struct LabDraft: Equatable, Codable {
             Int($0.trimmingCharacters(in: .whitespaces))
         }
         let shortest = windows.min() ?? context
-        let prompt = windows.isEmpty ? inputTokens : 32
-        let speedSuite = !suites.isDisjoint(with: [.performance, .stress, .startup, .soak])
-        if outputTokens >= shortest || (speedSuite && prompt + outputTokens > shortest) {
+        let target = windows.isEmpty ? inputTokens : 32
+        let prompt = suites == [.decode] ? min(target, 128) : target
+        let output = suites == [.prefill] ? 1 : outputTokens
+        let speedSuite = !suites.isDisjoint(with: [.performance, .stress, .startup, .soak, .mixed, .prefill, .decode, .resident])
+        if output >= shortest || (speedSuite && prompt + output > shortest) {
             return tr("请扩大上下文或减少输入与输出。", "Increase the context or reduce input and output.")
         }
         if suites.contains(.long) && outputTokens > 256 { return tr("长文评测的输出上限为 256 token。", "Long-context output is limited to 256 tokens.") }
@@ -168,16 +196,16 @@ public struct LabDraft: Equatable, Codable {
         args += ["--repeat", String(repeats), "--context", String(context),
                  "--input-tokens", String(inputTokens), "--output-tokens", String(outputTokens),
                  "--warmup", String(warmup), "--seed", String(seed),
-                 "--concurrency", suites.contains(.stress) ? String(concurrency) : "1"]
+                 "--concurrency", concurrent ? String(concurrency) : "1"]
         if timeout != 120 { args += ["--timeout", String(timeout)] }
         if suites.contains(.custom) { args += ["--dataset", dataset] }
         if sweep { args.append("--quant-sweep") }
-        return args + experiments.arguments(for: self)
+        return args + experiments.arguments(for: self) + tuning.arguments(for: self)
     }
 }
 
 public struct LabHistory: Decodable, Identifiable {
-    public let resumable: Bool?
+    public let resumable, archived: Bool?
     public let run, created, backend, status: String
     public let synthetic: Bool
     public let models, suites: [String]
@@ -199,6 +227,7 @@ public struct LabComparison: Decodable {
 }
 
 public struct LabLatency: Decodable {
+    public let p90, p99: Double?
     public let p50, p95: Double
     public let n: Int
 }
@@ -223,6 +252,7 @@ public struct LabRow: Decodable {
     public let passed, judged, count, errors: Int
     public let reason: String?
     public let latencyS: LabLatency?
+    public let ttftS: LabPercentiles?
     public let comparison: LabComparison?
     public let unverified: Int?
     public let samples: [LabSample]?
@@ -240,7 +270,10 @@ public struct LabRow: Decodable {
 }
 
 public struct LabSettings: Decodable {
-    public let kvTypes: String?
+    public let kvTypes, batches, taskLanguage, difficulty: String?
+    public let temperature, topP: Double?
+    public let topK: Int?
+    public let think: Bool?
     public let contexts, concurrencies, format: String?
     public let limit, duration: Int?
     public let speculative: Bool?

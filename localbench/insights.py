@@ -11,26 +11,24 @@ import re
 from statistics import median
 
 from . import capacity, community
+from .model_advice import NEEDS, assess_fit, budget_for, estimates, upgrades
+
+__all__ = ["NEEDS", "assess_fit", "overview"]
 
 # Release-reviewed bundles may be pinned here once real measurements exist.
 # Neither an entry hash nor a GitHub login can confer this status.
 _REVIEW_DIGESTS: frozenset[str] = frozenset()
 _CHIP = re.compile(r"Apple M([1-9][0-9]?)(?: Pro| Max| Ultra)?")
 _GIB = 1 << 30
-_CANDIDATES = (
-    (8, 8, "日常对话与摘要", "Daily chat and summaries"),
-    (32, 4, "编程与代码复核", "Programming and code review"),
-    (70, 4, "复杂推理", "Complex reasoning"),
-    (14, 6, "中等规模的文档问答", "Document questions"),
-    (3, 4, "轻量改写与分类", "Short rewrites and classification"),
-    (1.5, 4, "低内存设备上的短文提取", "Short extraction tasks on low-memory Macs"),
-    (120, 4, "大容量设备上的复杂任务试验", "Experiments on high-memory Macs"),
-)
 _CAVEAT = {
     "zh": ("仅使用本机实测、已固定摘要的复核包及社区自报，三种来源分别统计。"
-           "速度不能证明回答质量。容量示例只算理想权重，未计缓存、工作区或转换副本，运行前仍须预检。"),
+           "速度不能证明回答质量。容量示例按理想权重和假设的 F16 KV 计算，未计工作区或转换副本，运行前仍须预检。"),
+    "ja": ("ローカル測定、承認済みの検証記録、自己申告を分けて集計します。速度だけでは品質を判断できません。"
+           "容量例には理想的な重みと仮の F16 KV を使い、作業領域と一時コピーは含みません。事前確認を行ってください。"),
+    "ko": ("로컬 측정, 검토 자료, 자가 보고를 별도로 집계합니다. 속도만으로 응답 품질을 판단할 수 없습니다. "
+           "용량 예시는 이상적인 가중치와 가상의 F16 KV를 사용하고 작업 공간과 임시 복사본은 제외합니다. 사전 검사를 실행하세요."),
     "en": ("Local runs, pinned reviews and self-reports are separate. Speed cannot establish quality. "
-           "Ideal weight estimates exclude caches, workspaces and temporary copies. Run preflight first."),
+           "Size examples assume ideal weights and illustrative F16 KV. Workspaces and copies are excluded. Run preflight first."),
 }
 
 
@@ -80,11 +78,13 @@ def _record(entry, source, *, run=None, created=None, issue=None):
         generation_source=entry.get("generation_source", "unknown"),
         actual_input_tokens=entry.get("actual_input_tokens"),
         actual_output_tokens=entry.get("actual_output_tokens"),
+        power_source=entry.get("power_source"), joules_per_token=entry.get("joules_per_token"),
+        evidence_count=0, evidence_passed=0, required_gib=None,
     )
     return record
 
 
-def _local(report, index):
+def _local(report, index, need):
     """Retain separate local histories across configuration or runtime changes."""
     row = report["rows"][index]
     identity = row.get("identity") or {}
@@ -96,9 +96,23 @@ def _local(report, index):
     record = _record(entry, "local", run=report["run"],
                      created=created.astimezone(timezone.utc).isoformat())
     record["id"] = community._digest([report["run"], index, entry["id"]])
+    record["comparable"] = community.comparable(entry, local=True)
+    if entry["model"] == "other" and entry["model_digest"]:
+        record["model"] = "local-" + entry["model_digest"][:12]
+    for other in report["rows"]:
+        if (other.get("model") == row.get("model") and other.get("variant") == row.get("variant")
+                and other.get("status") == "complete" and other.get("suite") in NEEDS[need][3]
+                and (other.get("identity") or {}).get("digest") == identity.get("digest")
+                and community._integer(other.get("judged"), 1, 10**8)
+                and community._integer(other.get("passed"), 0, other["judged"])):
+            record["evidence_count"] += other["judged"]
+            record["evidence_passed"] += other["passed"]
     weights = identity.get("weights")
     if community._integer(weights, 1, 2**46):
         record["weights_gib"] = _gib(weights)
+        kv = identity.get("kv_estimate_bytes")
+        if community._integer(kv, 1, 2**46) and not variant.get("draft"):
+            record["required_gib"] = _gib(weights + kv)
     # No device- or path-specific data enters the public cohort. Local comparisons
     # additionally distinguish revisions, engines, templates and cache strategies.
     fields = ("digest", "manifest_digest", "version", "engine", "mlx_version", "group_size",
@@ -151,75 +165,57 @@ def _series(records):
     return trends, comparisons
 
 
-def _recommend(records, chip, memory, budget, ceiling, pressure, language):
-    """Give retest suggestions, never cross-workload winners or predicted rates."""
-    result = []
-    seen = set()
-    english = language == "en"
-    for row in records:
+def _recommend(records, device, chip, memory, context, need, language):
+    """Prefer tested configurations. A performance row alone cannot show task quality."""
+    _, _, _, _, ceiling, pressure = budget_for(device)
+    result, seen = [], set()
+    lang = ("zh", "en", "ja", "ko").index(language)
+    sources = {"local": ("本机历史", "Local history", "ローカル履歴", "로컬 기록"), "verified": ("已复核记录", "Pinned review", "検証済み", "검토된 자료"),
+               "self_reported": ("未核实的社区自报", "Unverified self-report", "未確認の自己申告", "미확인 자가 보고")}
+    for row in sorted(records, key=lambda r: (list(sources).index(r["source"]), not r["evidence_count"])):
         if not (_known_hardware(row) and row["chip"] == chip and row["memory_gib"] == memory
-                and row["comparable"]):
+                and row["comparable"] and row["context"] == context):
             continue
         key = (row["model"], row["backend"], row["quantization"])
         if key in seen or len(seen) >= 6:
             continue
         seen.add(key)
-        who = {"local": "本机历史", "verified": "已复核记录", "self_reported": "未核实的社区自报"}[row["source"]]
-        if english:
-            who = {"local": "Local history", "verified": "Pinned review",
-                   "self_reported": "Unverified self-report"}[row["source"]]
-            reason = f"{who}, matching chip and memory. Retest at {row['context']} tokens."
-        else:
-            reason = f"{who}，同芯片和内存，{row['context']} 上下文。可用相同设置复测。"
-        fit = "observed" if row["source"] == "local" else "candidate"
-        if pressure or (row["weights_gib"] is not None and ceiling is not None
-                        and row["weights_gib"] * _GIB > ceiling):
+        who = sources[row["source"]][lang]
+        fit = "observed" if row["source"] == "local" else "unknown"
+        tests = ", ".join(NEEDS[need][3])
+        evidence = f'{row["evidence_passed"]}/{row["evidence_count"]}' if row["evidence_count"] else None
+        known = row["required_gib"] or row["weights_gib"]
+        if pressure or ceiling == 0 or (known is not None and ceiling is not None and known * _GIB > ceiling):
             fit = "blocked"
-            reason = (f"{who}. Wait for memory pressure to ease or check the weight budget."
-                      if english else f"{who}。当前内存压力异常或权重超过预算，请暂缓。")
+            reason = ("请核对内存压力与预算", "Check memory pressure and budget",
+                      "メモリ圧迫と予算を確認してください", "메모리 압박과 예산을 확인하세요")[lang]
+        elif evidence:
+            reason = ("相关专项通过", "Relevant test results", "関連テストの合格数", "관련 테스트 통과")[lang] + f" {evidence}"
+        else:
+            reason = ("只有速度记录，需先验证能力", "Speed only. Test capability first",
+                      "速度のみ測定済み。能力を確認してください", "속도만 측정됨. 성능을 먼저 확인하세요")[lang]
         result.append(dict(id=row["id"], model=row["model"], quantization=row["quantization"],
                            backend=row["backend"], source=row["source"], weights_gib=row["weights_gib"],
-                           generation_tps=row["generation_tps"], fit=fit, reason=reason))
-    estimates = []
-    for params, bits, use, use_en in _CANDIDATES:
-        weight = int(params * 1_000_000_000 * bits / 8)
-        if pressure:
-            fit, reason = "blocked", "Wait for memory pressure to ease" if english else "系统内存压力异常，请暂缓"
-        elif ceiling is not None and weight > ceiling:
-            fit, reason = "blocked", "Ideal weights exceed the budget" if english else "仅理想权重就已超过预算"
-        elif budget is None or weight * 10 >= budget * 9:
-            fit = "unknown"
-            reason = ("Check actual shards and overhead. Headroom is low or unknown"
-                      if english else "可用余量不足或未知，先核实实际分片和运行开销")
-        else:
-            fit = "candidate"
-            reason = ("Ideal weights use less than 90% of the budget. Run preflight"
-                      if english else "理想权重低于预算的 90%，可先做本机预检")
-        estimates.append(dict(id=f"size-{params}-q{bits}", model=f"{params}B", quantization=f"Q{bits}",
-                              backend="any", source="estimate", weights_gib=_gib(weight),
-                              generation_tps=None, reason=f"{use_en}. {reason}." if english else f"{use}。{reason}。",
-                              fit=fit))
-    return result + sorted(estimates, key=lambda r: ("candidate", "unknown", "blocked").index(r["fit"]))
+                           generation_tps=row["generation_tps"], fit=fit, need=need, context=context,
+                           evidence_count=row["evidence_count"], required_gib=row["required_gib"],
+                           reason=f"{who} · {context} · {reason} · {tests}"))
+    return result + estimates(device, need, context, language)
 
 
-def overview(home: Path, reports, *, device=None, language="zh") -> dict:
+def overview(home: Path, reports, *, device=None, language="zh", need="chat",
+             context=8192, upgrade_cost=None) -> dict:
     """Join offline evidence only. Do not discover models, sync, load or benchmark."""
     home = Path(home)
     if language not in _CAVEAT:
         raise ValueError("Only en and zh are supported")
     device = capacity.device() if device is None else device
-    physical = device.get("physical")
-    if not community._integer(physical, 1, 2**46):
-        physical = None
-    available = device.get("available")
-    if not community._integer(available, 0, physical or 2**46):
-        available = None
+    if need not in NEEDS or not community._integer(context, 1024, 131072):
+        raise ValueError("不支持的用途或上下文长度")
+    if upgrade_cost is not None and (type(upgrade_cost) not in (int, float) or not 0 < upgrade_cost <= 1e12):
+        raise ValueError("升级成本应为正数且不超过 10¹²")
+    physical, available, reserve, budget, _, _ = budget_for(device)
     memory = round(physical / _GIB) if physical is not None else 0
     chip = device.get("chip") or "Unknown"
-    reserve = capacity.default_policy(physical)["reserve"] if physical is not None else None
-    budget = max(0, available - reserve) if None not in (available, reserve) else None
-    ceiling = budget if budget is not None else max(0, physical - reserve) if physical else None
-    pressure = device.get("pressure") in ("warning", "critical")
     records, warnings = {}, []
     for report in reports:
         if not isinstance(report, dict) or report.get("synthetic") is not False:
@@ -228,7 +224,7 @@ def overview(home: Path, reports, *, device=None, language="zh") -> dict:
             if not isinstance(row, dict) or row.get("suite") != "performance":
                 continue
             try:
-                record = _local(report, index)
+                record = _local(report, index, need)
             except (KeyError, ValueError, TypeError, AttributeError, OverflowError):
                 continue
             records[record["id"]] = record
@@ -241,16 +237,20 @@ def overview(home: Path, reports, *, device=None, language="zh") -> dict:
             verified.update({k: item[k] for k in ("evidence_sha256", "reviewed_on", "bundle_sha256")})
             public[entry["id"]] = verified
     except (ValueError, OSError):
-        warnings.append("The review bundle is unpinned or invalid. It was ignored."
-                        if language == "en" else "复核包缺少可信摘要或未通过校验，已忽略。")
+        warnings.append({"en": "The review bundle is unpinned or invalid. It was ignored.",
+                         "ja": "検証データが未承認または無効なので除外しました。",
+                         "ko": "검토 파일이 신뢰되지 않거나 유효하지 않아 제외했습니다.",
+                         "zh": "复核包缺少可信摘要或未通过校验，已忽略。"}[language])
     if (home / "community-v1.json").exists():
         try:
             for entry in community.board(home)["entries"]:
                 if entry["id"] not in public:
                     public[entry["id"]] = _record(entry, "self_reported", issue=entry["issue"])
         except (ValueError, OSError):
-            warnings.append("Invalid community cache ignored."
-                            if language == "en" else "社区缓存未通过校验，已忽略。")
+            warnings.append({"en": "Invalid community cache ignored.",
+                             "ja": "無効なコミュニティキャッシュを除外しました。",
+                             "ko": "잘못된 커뮤니티 캐시를 제외했습니다.",
+                             "zh": "社区缓存未通过校验，已忽略。"}[language])
     rows = local + list(public.values())
     families = {1, 2, 3, 4, 5}
     for label in [chip, *(r["chip"] for r in rows)]:
@@ -261,6 +261,8 @@ def overview(home: Path, reports, *, device=None, language="zh") -> dict:
     return dict(chip=chip, memory_gib=memory, available_gib=_gib(available),
                 budget_gib=_gib(budget), reserve_gib=_gib(reserve),
                 families=[f"M{n}" for n in sorted(families)], records=rows,
-                recommendations=_recommend(rows, chip, memory, budget, ceiling, pressure, language),
+                need=need, context=context, needs=list(NEEDS),
+                recommendations=_recommend(rows, device, chip, memory, context, need, language),
+                upgrades=upgrades(rows, chip, memory, context, upgrade_cost),
                 trends=trends, comparisons=comparisons, warnings=warnings,
                 caveat=" ".join([_CAVEAT[language], *warnings]))

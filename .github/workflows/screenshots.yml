@@ -1,0 +1,33 @@
+name: Render the native app for the user guide
+on: workflow_dispatch
+permissions:
+  contents: write
+jobs:
+  render:
+    if: github.ref == 'refs/heads/main' && github.actor == github.repository_owner
+    runs-on: macos-15
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - run: python -m pip install .
+      - name: Render SwiftUI using synthetic inputs
+        run: |
+          set -euo pipefail
+          export LOCALBENCH_SCREENSHOTS="$RUNNER_TEMP/screenshots"
+          export LOCALBENCH_CLI="$(command -v localbench)"
+          export LOCALBENCH_HOME="$RUNNER_TEMP/demo"
+          mkdir -p "$LOCALBENCH_SCREENSHOTS"
+          swift test --package-path macOS --filter ScreenshotTests
+          for asset in home.png lab.png progress.png results.png charts.png plan.png walkthrough.gif; do
+            test -s "$LOCALBENCH_SCREENSHOTS/$asset"
+          done
+          git config user.name FLAMINGOFF
+          git config user.email 117170753+FLAMINGOFF@users.noreply.github.com
+          mkdir -p docs/screenshots
+          cp "$LOCALBENCH_SCREENSHOTS/"*.png "$LOCALBENCH_SCREENSHOTS/walkthrough.gif" docs/screenshots/
+          git add docs/screenshots
+          git commit -m "Show native SwiftUI screens with clearly labelled replay data"
+          git push origin "HEAD:refs/heads/screenshots-$GITHUB_RUN_ID"

@@ -1,5 +1,6 @@
 """Stage a private Python distribution in a fresh app and audit its contents."""
 
+import os
 import shutil
 import subprocess
 import sys
@@ -60,7 +61,9 @@ def main():
             if path.readlink().is_absolute() or not path.resolve(strict=True).is_relative_to(runtime):
                 raise ValueError(f"Non-relocatable link: {path}")
         elif path.suffix in {".so", ".dylib"} or path == runtime / "bin/python3.12":
-            subprocess.run(["codesign", "-f", "-s", "-", "--timestamp=none", str(path)], check=True)
+            signer = os.getenv("LB_CODESIGN", "-")
+            flags = ["--timestamp=none"] if signer == "-" else ["--timestamp", "--options", "runtime"]
+            subprocess.run(["codesign", "-f", "-s", signer, *flags, str(path)], check=True)
 
 
 if __name__ == "__main__":

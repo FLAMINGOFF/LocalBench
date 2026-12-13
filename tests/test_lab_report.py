@@ -284,3 +284,55 @@ class LabReportTests(unittest.TestCase):
         self.assertIn('id="radar"', output)
         self.assertIn("50.0%", output)
         self.assertNotIn('id="radar"', page(a, result("B", 1, 2, 4, 31)))
+
+    def test_lab_v5_timing_and_rubric_diagnostics(self):
+        sample = {
+            "repeat": 1,
+            "status": "pass",
+            "calls": [
+                {
+                    "ttft_s": 0.3,
+                    "input_tps": 420,
+                    "prefill_power_w": 28.2,
+                    "kv_growth_tokens": 21,
+                    "reasoning_fraction": 0.45,
+                }
+            ],
+            "details": {
+                "language": "en",
+                "difficulty": "hard",
+                "contamination_signal": True,
+                "judge_score": 0.5,
+                "recall_at_k": 0.85,
+                "answer_passed": False,
+                "private": "PRIVATE",
+            },
+        }
+        rows = [
+            measured("A", suite, [sample])
+            for suite in (
+                "prefill",
+                "decode",
+                "mixed",
+                "resident",
+                "rag",
+                "bilingual",
+                "contamination",
+            )
+        ]
+        result = lab_report.render({"run": "v5", "rows": rows}, language="en")
+        for value in (
+            "P99",
+            "0.300",
+            "420.00",
+            "Prefill power",
+            "28.20",
+            "45.0%",
+            "hard",
+            "Local judge score",
+            "Recall@k",
+            "0.850",
+            "Contamination signal",
+        ):
+            self.assertIn(value, result)
+        self.assertNotIn("PRIVATE", result)

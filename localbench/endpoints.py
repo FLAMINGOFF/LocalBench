@@ -126,6 +126,14 @@ def _check_messages(messages):
         for part in content:
             if isinstance(part, dict) and part.get("type") == "text":
                 continue
+            if isinstance(part, dict) and part.get("type") == "input_audio":
+                audio = part.get("input_audio")
+                raw = audio.get("data") if isinstance(audio, dict) else None
+                if (not isinstance(raw, str) or not raw or len(raw) > (_MAX_BYTES + 2) // 3 * 4
+                        or audio.get("format") not in ("mp3", "wav")
+                        or len(base64.b64decode(raw, validate=True)) > _MAX_BYTES):
+                    raise ValueError("Invalid inline audio")
+                continue
             image = part.get("image_url") if isinstance(part, dict) else None
             data = image.get("url") if isinstance(image, dict) else None
             if not (
@@ -209,11 +217,12 @@ def _events(response):
             yield True, json.loads(value)
 
 
-def _chat_result(response, start):
+def _chat_result(response, start, on_text=None):
     text, calls = [], {}
     first = last = finish = usage = speed = prompt_speed = truncated = None
     drafted = accepted = None
     reasoning = False
+    boundary = None
     streamed = completed = received = False
     for streamed, event in _events(response):
         if event is None:
@@ -245,8 +254,12 @@ def _chat_result(response, start):
         if any(delta.get(key) for key in ("reasoning_content", "reasoning", "thinking")):
             reasoning = True
         content = delta.get("content")
+        if streamed and boundary is None and (content or reasoning):
+            boundary = time.monotonic()
         if isinstance(content, str) and content:
             text.append(content)
+            if on_text:
+                on_text(content)
             if streamed and content.strip():
                 last = time.monotonic() - start
                 if first is None:
@@ -286,6 +299,9 @@ def _chat_result(response, start):
         speed = (tokens - 1) / (last - first)
         source = "estimated"
     return {
+        "_start": start,
+        "_boundary": boundary,
+        "_end": start + total,
         "text": body,
         "tool_calls": [calls[i] for i in sorted(calls)],
         "prompt_tokens": _nonnegative(usage.get("prompt_tokens")),
@@ -344,6 +360,10 @@ class Client:
         self._sockets = set()
         self._counts = {}
         self._actual_context = None
+        self.sampling = {}
+        self.verified_context = 0
+        self.expected_digest = None
+        self.on_text = None
         managed = backend == "gguf"
         if not managed and (kv_type is not None or draft is not None):
             raise ValueError("KV precision and draft models require managed GGUF")
@@ -560,12 +580,20 @@ class Client:
         body = {
             "model": self._alias,
             "messages": messages,
-            "temperature": 0,
+            "temperature": self.sampling.get("temperature", 0),
             "max_tokens": max_tokens,
             "seed": seed,
             "stream": True,
             "stream_options": {"include_usage": True},
         }
+        if self.sampling.get("top_p", 1) != 1:
+            body["top_p"] = self.sampling["top_p"]
+        if self.sampling.get("top_k", 0):
+            body["top_k"] = self.sampling["top_k"]
+        if self.backend in ("gguf", "llama.cpp") and self.sampling:
+            body["chat_template_kwargs"] = {"enable_thinking": self.sampling.get("think", False)}
+        elif self.sampling.get("think"):
+            body["reasoning_effort"] = "high"
         if tools:
             if not all(isinstance(t, dict) and t.get("type") == "function" for t in tools):
                 raise ValueError("Only function tools are accepted")
@@ -575,7 +603,7 @@ class Client:
         deadline = start + self.timeout
         try:
             with self._request(path, body, deadline=deadline) as response:
-                result = _chat_result(response, start)
+                result = _chat_result(response, start, self.on_text)
         except _HTTPError as exc:
             if exc.status not in (400, 422, 501):
                 raise
@@ -583,7 +611,7 @@ class Client:
             body.pop("stream_options")
             body["stream"] = False
             with self._request(path, body, deadline=deadline) as response:
-                result = _chat_result(response, start)
+                result = _chat_result(response, start, self.on_text)
         result["context"] = self._actual_context
         if self._draft and result["draft_tokens"]:
             self.identity.update(draft_active=True, draft_source="timings.draft_n")
@@ -618,9 +646,12 @@ class Client:
         root = self._address[3].removesuffix("/v1")
         deadline = time.monotonic() + self.timeout
         try:
+            payload = {"messages": [{"role": "user", "content": text}], "model": self._alias}
+            if self.sampling:
+                payload["chat_template_kwargs"] = {"enable_thinking": self.sampling.get("think", False)}
             rendered = self._json(
                 root + "/apply-template",
-                {"messages": [{"role": "user", "content": text}], "model": self._alias},
+                payload,
                 deadline=deadline,
             )
             if not isinstance(rendered.get("prompt"), str):
@@ -644,6 +675,38 @@ class Client:
                 self._counts[hashlib.sha256(text.encode()).digest()] = len(tokens)
         return len(tokens)
 
+    def observe_kv(self, prompt_tokens):
+        """Measure the retained logical token count of our exclusive, idle GGUF slot."""
+        if self.backend != "gguf" or self.concurrency != 1:
+            return {}
+        try:
+            with self._request("/slots", deadline=time.monotonic() + min(1, self.timeout)) as response:
+                raw = response.read(65537)
+                if len(raw) > 65536:
+                    return {}
+                slots = json.loads(raw)
+            if not isinstance(slots, list) or len(slots) != 1 or not isinstance(slots[0], dict):
+                return {}
+            slot = slots[0]
+            used = _nonnegative(slot.get("n_prompt_tokens"))
+            capacity = _nonnegative(slot.get("n_ctx"))
+            if slot.get("is_processing") is not False or not capacity or used is None or used > capacity:
+                return {}
+            result = {"kv_tokens": used, "kv_occupancy_pct": used * 100 / capacity}
+            if _nonnegative(prompt_tokens) is not None and used >= prompt_tokens:
+                result["kv_growth_tokens"] = used - prompt_tokens
+            return result
+        except (ConnectionError, RuntimeError, TimeoutError):
+            return {}
+
+    def loaded_models(self):
+        """Only a live model listing can provide evidence of residency."""
+        if self.backend != "ollama-api":
+            return None
+        result = self._json(self._address[3].removesuffix("/v1") + "/api/ps")
+        return {m.get("name") for m in result.get("models", []) if isinstance(m, dict)
+                and isinstance(m.get("name"), str) and not m.get("remote_host")}
+
     def _start(self):
         from . import capacity
         from .lab_local import gguf_preflight
@@ -651,6 +714,8 @@ class Client:
         if self._proc or self._cancelled.is_set():
             raise RuntimeError("Managed clients cannot be reused")
         executable = _llama_server()
+        with open(executable, "rb") as binary:
+            self.identity["binary_digest"] = hashlib.file_digest(binary, "sha256").hexdigest()
 
         def snapshot():
             return [
@@ -660,6 +725,8 @@ class Client:
 
         locked = snapshot()
         metadata, weights, digest = _inspect(self._paths, self._cancelled)
+        if self.expected_digest is not None and digest != self.expected_digest:
+            raise RuntimeError("GGUF fingerprint changed during capacity calibration")
         ftype = metadata.get("general.file_type")
         quant = _TYPES[ftype] if type(ftype) is int and 0 <= ftype < len(_TYPES) else "-"
         bits = re.search(r"\d+", quant)
@@ -678,7 +745,7 @@ class Client:
                     draft_source=None,
                 )
             estimates, (base, policy, verdict) = _experiment_preflight(
-                models, self.context, self.concurrency, self._kv_type
+                models, self.context, self.concurrency, self._kv_type, self.verified_context
             )
             self.identity.update(estimates)
         else:
@@ -688,9 +755,14 @@ class Client:
                 weights=weights,
                 concurrency=self.concurrency,
                 metadata=metadata,
+                verified_context=self.verified_context,
             )
         memory = {"samples": 0, "peak_delta": None, "swap_growth": None}
         arch = metadata.get("general.architecture")
+        experts = _nonnegative(metadata.get(f"{arch}.expert_count"))
+        active = _nonnegative(metadata.get(f"{arch}.expert_used_count"))
+        if experts and active and active <= experts:
+            self.identity.update(experts=experts, experts_per_token=active, expert_source="gguf.metadata")
         self.identity.update(
             engine="llama.cpp",
             digest=digest,
@@ -821,7 +893,7 @@ class Client:
         raise TimeoutError("Timed out loading GGUF model")
 
 
-def _experiment_preflight(models, context, concurrency, kv_type):
+def _experiment_preflight(models, context, concurrency, kv_type, verified_context=0):
     """Reserve both weights and full F16 caches, even when requesting quantization."""
     from . import capacity, lab_local
 
@@ -852,7 +924,7 @@ def _experiment_preflight(models, context, concurrency, kv_type):
         "kv": {"parts": parts, "verified": False},
         "max_context": min(limits),
     }
-    return estimates, lab_local.preflight(config, aligned)
+    return estimates, lab_local.preflight(config, aligned, verified_context=verified_context)
 
 
 def _read_diagnostics(stream, evidence, ready):

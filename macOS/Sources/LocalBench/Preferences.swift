@@ -16,7 +16,9 @@ struct PreferencesPage: View {
                     Picker(tr("语言", "Language"), selection: $app.language) {
                         Text("简体中文").tag("zh")
                         Text("English").tag("en")
-                    }.pickerStyle(.segmented).frame(maxWidth: 320)
+                        Text("日本語").tag("ja")
+                        Text("한국어").tag("ko")
+                    }.pickerStyle(.segmented).frame(maxWidth: 460)
                     Toggle(tr("在菜单栏显示状态", "Show status in menu bar"), isOn: $menu)
                     Toggle(tr("评测结束时发送本机通知", "Send a local notification when a run finishes"), isOn: Binding(
                         get: { notifications }, set: { app.setNotifications($0) }
@@ -50,6 +52,7 @@ struct PreferencesPage: View {
                     }
                 }
                 DiscoveryPanel()
+                DiagnosticsPanel()
                 Panel("LocalBench v" + app.appVersion, icon: "arrow.down.circle") {
                     Text(tr("检查更新时会连接 GitHub 的 LocalBench 发布页接口。仅查询版本信息，不上传模型或成绩。", "Checks GitHub’s LocalBench releases API for version information only. Model names and results stay on this Mac."))
                         .foregroundStyle(.secondary)
@@ -63,6 +66,7 @@ struct PreferencesPage: View {
                             Link(tr("查看版本 ", "View version ") + release.tagName, destination: url)
                         }
                     }
+                    if let release = app.update { UpdateInstaller(release: release) }
                 }
             }.padding(22).disabled(app.busy)
         }

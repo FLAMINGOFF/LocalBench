@@ -21,7 +21,7 @@ struct HomePage: View {
                 HStack(spacing: 12) {
                     route(tr("评测实验室", "Benchmark Lab"), tr("批量、专项与对比", "Batch runs and comparisons"), "testtube.2") { app.page = .lab }
                     route(tr("经典测试", "Classic test"), tr("预检、长文与排程", "Preflight and scheduling"), "checklist") { app.page = .plan }
-                    route(tr("芯片与趋势", "Chips & trends"), tr("历史表现与硬件对照", "Performance history"), "chart.xyaxis.line") { app.page = .hardware }
+                    route(tr("AI 体检", "AI checkup"), tr("容量、芯片与趋势", "Capacity and trends"), "stethoscope") { app.page = .hardware }
                 }
                 LibraryPanel()
                 if let suggestions = app.insights?.recommendations, !suggestions.isEmpty {

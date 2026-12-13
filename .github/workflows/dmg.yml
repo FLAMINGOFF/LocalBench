@@ -14,7 +14,7 @@ permissions:
 jobs:
   package:
     runs-on: macos-15
-    timeout-minutes: 20
+    timeout-minutes: 50
     steps:
       - uses: actions/checkout@v4
         with:
@@ -23,6 +23,11 @@ jobs:
         run: ./macOS/build-dmg.sh
         env:
           LOCALBENCH_TEST_GUI: '1'
+          LB_CERT_P12_BASE64: ${{ github.ref == 'refs/heads/main' && secrets.LB_CERT_P12_BASE64 || '' }}
+          LB_CERT_PASSWORD: ${{ github.ref == 'refs/heads/main' && secrets.LB_CERT_PASSWORD || '' }}
+          LB_APPLE_ID: ${{ github.ref == 'refs/heads/main' && secrets.LB_APPLE_ID || '' }}
+          LB_TEAM_ID: ${{ github.ref == 'refs/heads/main' && secrets.LB_TEAM_ID || '' }}
+          LB_APP_PASSWORD: ${{ github.ref == 'refs/heads/main' && secrets.LB_APP_PASSWORD || '' }}
       - name: Read public scores with the packaged CLI
         env:
           LOCALBENCH_COMMUNITY_TOKEN: ${{ github.token }}

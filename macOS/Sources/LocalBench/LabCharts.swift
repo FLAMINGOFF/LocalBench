@@ -130,7 +130,8 @@ private struct SignalTile: View {
             Text(signal.title).font(.caption.bold()).foregroundStyle(.secondary)
             Text(labValue(values.last ?? nil, signal.unit, digits: 1))
                 .font(.system(.title3, design: .rounded).weight(.semibold))
-            LabTrace(x: times, values: values, tint: tint).frame(height: 45)
+            InspectableTrace(title: signal.title, x: times, values: values, tint: tint, unit: signal.unit)
+                .frame(height: 45)
             if known.isEmpty {
                 Text(tr("暂无读数", "No readings")).font(.caption).foregroundStyle(.secondary)
             } else {
@@ -204,7 +205,9 @@ struct LabCharts: View {
                     let entries = timeline.filter { ($0.repeat ?? 0) == current }
                     let speeds = entries.map(\.generationTps)
                     let times = entries.map { $0.elapsedS ?? 0 }
-                    LabTrace(x: times, values: speeds, tint: .teal).frame(height: 130)
+                    InspectableTrace(title: tr("持续运行速度", "Sustained generation"),
+                                     x: times, values: speeds, tint: .teal, unit: "token/s")
+                        .frame(height: 130)
                     HStack {
                         Text(labValue(times.first, "s") + " – " + labValue(times.last, "s"))
                         Spacer()
@@ -305,7 +308,9 @@ private struct SweepPanel: View {
                 }
             }
             let xs = curve.points.indices.map { Double($0) }
-            LabTrace(x: xs, values: curve.points.map(\.y), tint: .teal, markers: true).frame(height: 135)
+            InspectableTrace(title: labMetricTitle(curve.metric), x: xs, values: curve.points.map(\.y),
+                             tint: .teal, labels: curve.points.map(\.label), markers: true)
+                .frame(height: 135)
             ScrollView(.horizontal) {
                 HStack(spacing: 12) {
                     ForEach(curve.points.indices, id: \.self) { i in
