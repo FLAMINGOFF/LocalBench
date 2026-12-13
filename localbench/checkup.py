@@ -12,6 +12,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 
 from . import __version__, adapters, capacity, endpoints, lab, lab_local, lab_models, suites, tasks, telemetry
+from . import checkup_reference
 from . import checkup_hardware as hardware
 from . import checkup_protocol as spec
 
@@ -28,9 +29,12 @@ def register(command):
     parser.add_argument("--compare", type=Path, help="Compare against a local report without importing it")
     parser.add_argument("--backend", choices=spec.BACKENDS)
     parser.add_argument("--model", help="Local tag, GGUF file or MLX directory")
+    parser.add_argument("--standard-reference", action="store_true", help="Use the fixed local Qwen GGUF profile")
+    parser.add_argument("--ane", action="store_true", help="Request Core ML CPU + Neural Engine (no placement claim)")
+    parser.add_argument("--explore", action="store_true", help="Probe context ladders on installed models")
     parser.add_argument("--reference", help="Require this exact SHA-256 before the benchmark")
     parser.add_argument("--probe-context", action="store_true", help="Step up only after verified lower tiers")
-    parser.add_argument("--context", type=int, default=32768, choices=TIERS, help="Context probe ceiling")
+    parser.add_argument("--context", type=int, choices=TIERS, help="Context probe ceiling (exploration defaults to 131072)")
     parser.add_argument("--probe-models", action="store_true", help="Probe locally installed models in size order")
     parser.add_argument("--out", type=Path)
     parser.add_argument("--events", action="store_true", help="Stream JSONL progress, read with checkup-show")
@@ -135,9 +139,46 @@ def _ready(memory):
             and memory.get("swap_growth") == 0)
 
 
+def _ladder(ceiling, native):
+    # Include the actual per-model endpoint, e.g. 128000 rather than 131072.
+    limit = min(ceiling, native) if type(native) is int and native > 0 else ceiling
+    return [v for v in sorted({*TIERS, limit}) if spec.WINDOW < v <= limit]
+
+
+def _preflight(client):
+    raw = client.identity.get("preflight") or {}
+    fields = ("level", "calibration_allowed", "peak", "budget", "margin", "reserve")
+    return {name: raw.get(name) for name in fields}
+
+
+def _exploration(data):
+    # Weight-only load evidence and verified document capacity answer different questions.
+    candidates = []
+    for index, row in enumerate(data["models"]):
+        tiers = row.get("contexts", []) if index else data["contexts"]
+        passed = [r["context"] for r in tiers if r.get("status") == "verified"
+                  and r.get("released") is True and _ready(r.get("memory", {}))]
+        row["verified_context"] = max(passed, default=None)
+        if row.get("status") == "verified" and passed:
+            candidates.append({k: row.get(k) for k in
+                               ("model", "backend", "digest", "weights", "quantization", "verified_context")})
+        if tiers:
+            row["context_stop"] = (tiers[-1]["status"] if tiers[-1]["status"] != "verified"
+                                   else "ceiling" if tiers[-1]["context"] == data["ceiling"]
+                                   else "native_limit" if tiers[-1]["context"] == row.get("max_context")
+                                   else "not_requested")
+    data["largest_verified_model"] = max(candidates, key=lambda x: x["weights"], default=None)
+    data["widest_model"] = max(candidates, key=lambda x: x["verified_context"], default=None)
+    data["exploration"] = {"tested": len(data["models"]), "verified": len(candidates),
+                           "scope": "installed_only", "bound": "highest_observed",
+                           "skipped": data.get("skipped", 0)}
+
+
 def _summary(data):
     spec.evaluate(data)
-    confirmed = [row for row in data["contexts"] if row["status"] == "verified"]
+    _exploration(data)
+    confirmed = [row for row in data["contexts"] if row["status"] == "verified"
+                 and row.get("released") and _ready(row.get("memory", {}))]
     data["verified_context"] = max((row["context"] for row in confirmed), default=None)
     data["largest_model"] = max((row for row in data["models"] if row["status"] == "verified"),
                                 key=lambda row: row["weights"], default=None)
@@ -269,12 +310,14 @@ class Runner:
                 return
         row["status"] = "verified" if all(c["status"] == "pass" for c in row["cases"]) else "wrong_answer"
 
-    def _tier(self, model, context, data, prior):
+    def _tier(self, model, context, data, prior, *, contexts=None):
         self.progress("preflight", context=context)
-        row = dict(context=context, cases=[], status="blocked")
-        data["contexts"].append(row)
+        row = dict(context=context, cases=[], status="blocked", released=False)
+        if contexts is None:
+            contexts = data["contexts"]
+        contexts.append(row)
         with self.session(model, context, prior) as client:
-            row["status"] = "incomplete"
+            row.update(status="incomplete", preflight=_preflight(client))
             if not prior:
                 data["memory"] = client.identity["memory"]
                 self._performance(client, data)
@@ -288,6 +331,7 @@ class Runner:
                     self._questions(client, data, "agent")
                 data["identity"] = _identity(client.identity)
             row["memory"] = client.identity["memory"]
+        row["released"] = True
         if not _ready(row["memory"]):
             row["status"] = "memory_unverified"
         if not prior:
@@ -309,11 +353,28 @@ class Runner:
                 row["memory"] = client.identity["memory"]
                 row["quantization"] = _identity(client.identity)["quantization"]
                 row["completion_tokens"] = reply.get("completion_tokens")
-            valid = (bool(reply.get("text", "").strip()) and spec.positive(row["completion_tokens"])
-                     and _ready(row["memory"]))
+                valid = bool((reply.get("text") or "").strip()) and spec.positive(row["completion_tokens"])
+                if valid and data.get("explore"):
+                    first = dict(context=spec.WINDOW, cases=[], status="incomplete", released=False,
+                                 memory=row["memory"], preflight=_preflight(client))
+                    row["contexts"] = [first]
+                    row["max_context"] = client.identity.get("max_context")
+                    self._long(client, spec.WINDOW, first, data["protocol"]["retrieval"])
+            valid = valid and _ready(row["memory"])
             row["status"] = "verified" if valid else "unverified"
             if not valid:
                 return
+            if not data.get("explore"):
+                continue
+            first["released"] = True
+            for context in _ladder(data["ceiling"], row["max_context"]):
+                previous = row["contexts"][-1]
+                if previous["status"] != "verified":
+                    break
+                self._tier(model, context, data, previous["context"], contexts=row["contexts"])
+                if not _ready(row["contexts"][-1]["memory"]):
+                    data.update(probe_stopped=True, probe_reason="memory_unverified")
+                    return
 
     def _devices(self, model, data):
         """Use the same pinned model twice. Requested offload isn't evidence of placement."""
@@ -360,6 +421,12 @@ class Runner:
 
     def run(self, args):
         mode = args.mode
+        if getattr(args, "explore", False):
+            args.probe_models = args.probe_context = True
+        if args.context is None:
+            args.context = 131072 if getattr(args, "explore", False) else 32768
+        if getattr(args, "ane", False):
+            args.hardware = True
         if args.hardware_only and any((args.model, args.backend, args.reference, args.probe_models,
                                        args.probe_context, args.devices)):
             raise ValueError("--hardware-only cannot include model measurements")
@@ -370,6 +437,7 @@ class Runner:
                     chip=host["chip"], os=host["os"], physical=host["physical"], version=__version__,
                     source="local", synthetic=False, protocol=spec.protocol(mode), identity={}, model=None,
                     mode=mode, hardware_only=args.hardware_only, devices=[], probe_stopped=False,
+                    explore=getattr(args, "explore", False),
                     status="blocked", samples=[], contexts=[], models=[], quality=[], agent=[],
                     memory={}, telemetry={}, released=False, probe_context=args.probe_context,
                     probe_models=args.probe_models, ceiling=args.context)
@@ -377,7 +445,7 @@ class Runner:
         try:
             if args.hardware or args.hardware_only:
                 self.progress("hardware", run=data["run"])
-                data["hardware"] = hardware.run(host, mode, self.checkpoint, self.progress)
+                data["hardware"] = hardware.run(host, mode, self.checkpoint, self.progress, ane=getattr(args, "ane", False))
                 data["hardware_score"] = data["hardware"]["overall"]
                 if args.hardware_only or data["hardware"]["status"] != "completed":
                     data["status"] = data["hardware"]["status"]
@@ -397,24 +465,29 @@ class Runner:
             stage = "reference"
             self._tier(primary, spec.WINDOW, data, 0)
             data["reference"] = primary["digest"]
+            if getattr(args, "standard_reference", False):
+                if primary["digest"] != checkup_reference.DIGEST or primary["weights"] != checkup_reference.SIZE:
+                    raise ValueError("Unexpected standard reference identity")
+                data["standard_reference"] = dict(checkup_reference.REFERENCE)
             row = data["contexts"][0]
             viable = _ready(data["memory"]) and all(
                 r["visible"] and spec.positive(r["completion_tokens"]) for r in data["samples"])
             data["models"].append(dict(model=data["model"], backend=primary["backend"], context=spec.WINDOW,
                                        weights=primary["weights"], digest=primary["digest"],
+                                       max_context=data["identity"]["max_context"],
                                        quantization=data["identity"]["quantization"],
                                        status="verified" if viable else "unverified"))
             # A failed unrelated model must never suppress the selected model's context evidence.
             stage = "context"
             if viable and args.probe_context:
-                for context in TIERS[1:]:
-                    if row["status"] != "verified" or context > args.context:
+                for context in _ladder(args.context, data["identity"]["max_context"]):
+                    if row["status"] != "verified":
                         break
                     self._tier(primary, context, data, row["context"])
                     row = data["contexts"][-1]
             if args.probe_context and (row["status"] != "verified" or row["context"] < args.context):
                 data["probe_stopped"] = True
-                data["probe_reason"] = row["status"]
+                data["probe_reason"] = "native_limit" if row["status"] == "verified" else row["status"]
             if not viable or not _ready(row.get("memory", {})):
                 if args.probe_models or args.probe_context or args.devices:
                     data.update(probe_stopped=True, probe_reason="memory_unverified" if
@@ -444,6 +517,10 @@ class Runner:
                 data["status"] = "stopped"
             elif data["status"] == "completed":
                 data.update(probe_stopped=True, probe_reason=stage + "_failed")
+            if stage == "scale" and data["models"]:
+                tiers = data["models"][-1].get("contexts") or []
+                if tiers and not tiers[-1].get("released") and tiers[-1].get("status") == "verified":
+                    tiers[-1]["status"] = "release_unverified"
             if (stage in ("reference", "context") and data["contexts"]
                     and data["contexts"][-1]["status"] == "verified"):
                 data["contexts"][-1]["status"] = "release_unverified"
@@ -483,6 +560,7 @@ def dispatch(args, home):
                 if args.events:
                     print(encode(dict(event="checkup", phase=phase, **kwargs), True), flush=True)
 
+            checkup_reference.configure(args, home)
             reference = hardware.read_reference(args.compare) if args.compare else None
             if args.compare and args.out and args.compare.resolve() == args.out.resolve():
                 raise ValueError("Choose separate output and reference paths")

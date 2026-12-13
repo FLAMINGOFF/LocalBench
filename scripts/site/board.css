@@ -159,3 +159,32 @@ footer .bar{gap:10px;flex-wrap:wrap}footer span{display:none}dialog{padding:20px
 nav{gap:6px;font-size:12px}.downloadMeta{gap:6px 12px;font-size:12px}.sectionHead .row{flex-wrap:wrap}.intro .actions{gap:16px}
 #catalog .tabs{width:100%;padding:2px}.boardMenu{padding:14px}
 }
+[hidden]{display:none!important}
+#rankings,.intake{margin:16px 0}
+.rankBody{padding:20px 22px}
+.leaders{display:grid;max-height:345px;overflow:auto;gap:12px}
+.leader{display:grid;grid-template-columns:38px minmax(210px,1.2fr) 2fr minmax(135px,auto);align-items:center;gap:14px}
+.leader strong{font-size:16px}.leader a{overflow-wrap:anywhere}
+.leader a small{display:block;font-weight:400;margin-top:3px}
+.leader span{text-align:right;font-size:19px;font-weight:650;letter-spacing:-.03em}
+.meter{border-radius:8px;height:12px;background:#eff5f3;overflow:hidden}
+.meter b{display:block;height:100%;background:linear-gradient(90deg,#1d916e,#69ce91);border-radius:8px}
+.deviceHeader{display:flex;align-items:center;gap:16px;padding:22px;background:var(--ink);color:white;border-radius:16px}
+.deviceHeader p{color:#cae6da}.deviceHeader .plain{margin-left:auto;color:var(--lime)}
+.intake p,#verify p{font-size:14px;margin-top:10px;overflow-wrap:anywhere}
+.intake{background:linear-gradient(130deg,#fff 10%,#eff9f2)}
+input[type=file]{font-size:13px;max-width:100%;padding:12px}
+input::file-selector-button{background:#eff6f2;color:#174734;border:none;border-radius:5px;padding:9px 12px;font-weight:600;cursor:pointer}
+.consent{display:flex;flex-direction:row;align-items:center;color:var(--ink);gap:12px;margin:12px 0}
+.consent input{accent-color:var(--green);width:17px;height:17px;flex-shrink:0}
+pre{white-space:pre-wrap;overflow-wrap:anywhere;font-size:12px;padding:14px;background:white;border-radius:9px;line-height:1.7}
+#verify code{display:block;margin-top:12px;color:var(--green)}
+@media(min-width:951px){.fields{grid-template-columns:1.25fr repeat(5,1fr) auto}}
+@media(max-width:910px){nav{gap:10px;font-size:13px}}
+@media(max-width:760px){
+.leader{grid-template-columns:24px 1fr auto;gap:7px}.meter{grid-column:2/-1;grid-row:2;height:7px}
+.leader span{font-size:16px}.leader span small{display:block}
+.rankBody{padding:16px}.deviceHeader{flex-wrap:wrap}
+.toolbar .tabs{flex-wrap:wrap}.toolbar .tabs button{padding:6px}
+}
+@media(max-width:580px){nav{font-size:12px;overflow:auto}}

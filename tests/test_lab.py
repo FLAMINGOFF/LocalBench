@@ -105,7 +105,8 @@ class LabTests(unittest.TestCase):
             for r, t in [(1, 1), (1, 3), (2, 8)]]))
         self.assertEqual(row["metrics"]["total_s"]["n"], 2)
         self.assertEqual(row["metrics"]["total_s"]["mean"], 5)
-        self.assertEqual(row["latency_s"], dict(n=3, p50=3, p95=8))
+        self.assertEqual(row["latency_s"], dict(n=3, p50=3, p90=8, p95=8, p99=8, p999=None,
+                                                 p99_supported=False, p999_supported=False))
         self.assertNotIn("streamed", row["metrics"])
 
     def test_performance_input_size(self):

@@ -246,8 +246,9 @@ class Client:
         options = dict(context=self.context, seed=seed, timeout=self.timeout, max_tokens=max_tokens,
                        temperature=0.0, top_k=0, top_p=1.0, prefill_step_size=2048, think=False)
         options.update(self.sampling)
+        from .lab_evidence import stream_gaps
         first = boundary = end = counters = None
-        parts = []
+        parts, arrivals = [], []
         with self._operation():
             start = time.monotonic_ns()
             for event in self._worker.generate(messages[0]["content"], options):
@@ -256,8 +257,10 @@ class Client:
                     boundary = now
                 if event["type"] == "text":
                     text = event["text"]
-                    if first is None and text.strip():
-                        first = now
+                    if text.strip():
+                        arrivals.append((now - start) / 1e9)
+                        if first is None:
+                            first = now
                     parts.append(text)
                     if self.on_text:
                         self.on_text(text)
@@ -277,6 +280,7 @@ class Client:
         measured = metrics.measure(dict(start_ns=start, first_ns=first, end_ns=end,
                                         normal=True, counters=counters))
         return dict(
+            **(stream_gaps(arrivals) if first is not None else {}),
             _start=start / 1e9, _boundary=boundary / 1e9 if boundary else None, _end=end / 1e9,
             text="".join(parts), tool_calls=[], streamed=True, finish_reason=counters.get("done_reason"),
             prompt_tokens=counters.get("prompt_eval_count"), completion_tokens=counters.get("eval_count"),

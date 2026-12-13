@@ -219,9 +219,12 @@ def _custom(dataset):
         "audio",
         "frames",
         "history",
+        "followups",
         "pair",
         "family",
         "source_type",
+        "explanation",
+        "workspace",
     }
     for line, raw in enumerate(data.splitlines(), 1):
         if not raw.strip():
@@ -261,6 +264,7 @@ def _custom(dataset):
                     "local_judge",
                     "transcript",
                     "unscored",
+                    "workspace",
                 )
                 or (kind == "unscored" and expected not in (None, ""))
                 or kind == "transcript"
@@ -278,11 +282,21 @@ def _custom(dataset):
             if kind == "any_of":
                 expected = [value.strip() for value in expected]
             case = dict(id=key, prompt=prompt, expected=expected, rubric=kind, tolerance=tolerance)
-            for attr, choices in (("language", ("en", "zh")), ("difficulty", ("easy", "medium", "hard"))):
+            for attr, choices in (("language", ("en", "zh","ja","ko")), ("difficulty", ("easy", "medium", "hard"))):
                 if attr in row:
                     if row[attr] not in choices:
                         raise ValueError
                     case[attr] = row[attr]
+            if "explanation" in row:
+                note=row["explanation"]
+                if not isinstance(note,str) or not note.strip() or len(note)>4096:
+                    raise ValueError
+                case["explanation"]=note
+            if kind=="workspace" or "workspace" in row:
+                if kind!="workspace" or any(k in row for k in ("history","audio","image","images","frames")):
+                    raise ValueError
+                from .task_workspace import prepare
+                prepare(case,row["workspace"],_function)
             if "source_type" in row:
                 if row["source_type"] not in ("authored", "generated", "user_reviewed", "imported"):
                     raise ValueError
@@ -294,6 +308,12 @@ def _custom(dataset):
                     ):
                         raise ValueError
                     case[attr] = row[attr]
+            if "followups" in row:
+                turns=row["followups"]
+                if (not _strings(turns) or len(turns)>8 or kind not in ("exact","contains","any_of","json","number")
+                      or any(k in row for k in ("audio","image","images","frames","history"))):
+                    raise ValueError
+                case["turns"]=turns
             if "history" in row:
                 history = row["history"]
                 if not isinstance(history, list) or len(history) % 2 or not 2 <= len(history) <= 16:
@@ -593,6 +613,8 @@ def count_cases(suite, *, seed=42, context=8192, limit=None, language="all", dif
     if suite not in BANK_SIZES:
         raise ValueError("expected a built-in suite")
     size = _DEFAULTS[suite] if limit is None else min(limit or BANK_SIZES[suite], BANK_SIZES[suite])
+    if language in ("ja","ko"):
+        return 0
     if language == difficulty == "all":
         return size
     if suite == "long":
@@ -635,10 +657,12 @@ def iter_cases(
     difficulty="all",
 ):
     """Yield stable prefixes, keeping only a single long document and row digests."""
-    if language not in ("all", "zh", "en") or difficulty not in ("all", "easy", "medium", "hard"):
+    if language not in ("all", "zh", "en","ja","ko") or difficulty not in ("all", "easy", "medium", "hard"):
         raise ValueError("unknown language or difficulty")
     if suite not in SUITES or (limit is not None and (type(limit) is not int or limit < 0)):
         raise ValueError("unknown suite or invalid case limit")
+    if suite != "custom" and language in ("ja","ko"):
+        return
     if suite == "custom":
         fmt = (format or "jsonl").lower()
         if fmt not in FORMATS:
@@ -710,11 +734,13 @@ class Dataset:
         self.has_images = False
         self.has_audio = False
         self.has_history = False
+        self.has_tools = False
         digests = []
         for row in iter_cases("custom", **self._options):
             self.has_history |= bool(row.get("history"))
             self.has_audio |= bool(row.get("audio"))
             self.has_images |= bool(row.get("images"))
+            self.has_tools |= bool(row.get("tools"))
             digests.append(row["digest"])
         self.digests = tuple(digests)
 
@@ -796,6 +822,9 @@ def _tool_call(reply, step, used):
 
 
 def _evaluate(case, chat, max_tokens, seed, synthetic):
+    if case["rubric"]=="workspace":
+        from . import task_workspace
+        return task_workspace.evaluate(case,chat,max_tokens,seed,synthetic,_parse)
     content = case["prompt"]
     if case.get("images"):
         content = [{"type": "text", "text": content}] + [
@@ -859,6 +888,8 @@ def _evaluate(case, chat, max_tokens, seed, synthetic):
             return result(ok, "ok" if ok else "wrong_tool_calls")
         if case["rubric"] == "local_judge":
             return result(False, "local_judge_required", unknown=True)
+        if case["rubric"] == "harness_only":
+            return result(False, "external_harness_required", unknown=True)
         if case["rubric"] == "python_tests":
             return result(False, "code_judge_required", unknown=True)
         if turn < len(steps):
@@ -989,6 +1020,8 @@ def judge_code(case, text, image, register):
         "humaneval",
         "mbpp",
         "evalplus",
+        "humaneval-plus",
+        "mbpp-plus",
         "livecodebench",
         "coding",
     ):

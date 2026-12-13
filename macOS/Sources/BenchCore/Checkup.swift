@@ -24,7 +24,8 @@ public struct CheckupReport: Decodable {
 
     public struct ModelProbe: Decodable, Identifiable {
         public let model, backend, status: String
-        public let digest: String?
+        public let digest, contextStop: String?
+        public let verifiedContext: Int?
         public let weights: Double
         public let quantization: String?
         public var id: String { backend + model + (digest ?? "") }
@@ -48,6 +49,12 @@ public struct CheckupReport: Decodable {
     }
 
     public struct Hardware: Decodable {
+        public struct CoreML: Decodable {
+            public let status, target: String
+            public let rowsPerS: Double?
+            public let dispatchVerified: Bool
+        }
+        public let coreml: CoreML?
         public struct Energy: Decodable {
             public let source: String?
             public let meanW, coveragePct: Double?

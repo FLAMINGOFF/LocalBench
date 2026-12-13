@@ -44,7 +44,7 @@ jobs:
         run: |
           set -euo pipefail
           hw="$RUNNER_TEMP/localbench-hardware"
-          xcrun swiftc -O -target arm64-apple-macos15.0 -framework Accelerate -framework Metal -framework MetalPerformanceShaders macOS/Tools/CheckupHardware.swift -o "$hw"
+          xcrun swiftc -O -target arm64-apple-macos15.0 -framework Accelerate -framework CoreML -framework Metal -framework MetalPerformanceShaders macOS/Tools/CheckupHardware.swift -o "$hw"
           LOCALBENCH_HARDWARE_TOOL="$hw" localbench checkup --hardware-only --mode quick --json |
             jq -e '.hardware | (.status=="blocked" and (.issues|index("memory_guard")!=null)) or (.measured.cpu > 0 and .measured.attention > 0 and .measured.copy > 0)'
           "$hw" cpu 1 > "$RUNNER_TEMP/cpu.json"

@@ -9,6 +9,11 @@
 <meta property="og:title" content="LocalBench · Apple Silicon Benchmarks">
 <meta property="og:description" content="Test local language models and compare matched Apple Silicon results.">
 <meta property="og:type" content="website">
+<link rel="canonical" href="https://flamingoff-localbench.fizzy-sage-8314.chatgpt.site/">
+<meta property="og:url" content="https://flamingoff-localbench.fizzy-sage-8314.chatgpt.site/">
+<meta name="twitter:card" content="summary">
+<meta name="application-name" content="LocalBench">
+<meta name="theme-color" content="#102e2c">
 <title>LocalBench · Apple Silicon Benchmarks</title>
 <style>%%CSS%%</style>
 </head>
@@ -19,6 +24,7 @@
 <a href="#leaderboard" data-zh="性能榜">Leaderboard</a>
 <a href="#compare" data-zh="对比与趋势">Compare</a>
 <a href="#database" data-zh="设备与模型">Database</a>
+<a href="#submit" data-zh="提交">Submit</a>
 <a href="#guides" data-zh="文档">Docs</a>
 <a href="#api">API</a>
 </nav>
@@ -50,6 +56,8 @@
 <section id="leaderboard">
 <div class="sectionHead"><h2 data-zh="全球性能榜">Global leaderboard</h2><div class="row"><span id="updated" class="sub"></span><button id="refresh" data-zh="从 GitHub 刷新 ↻">Refresh from GitHub ↻</button></div></div>
 <p id="refreshStatus" class="note" role="status"></p>
+<div id="deviceSummary" hidden></div>
+<div id="rankings" class="panel" hidden></div>
 <div class="panel">
 <div id="filters"></div>
 <div id="results" aria-live="polite"></div>
@@ -62,7 +70,7 @@
 </section>
 <section id="database">
 <div class="sectionHead"><h2 data-zh="设备与模型库">Hardware &amp; models</h2>
-<span class="sub" data-zh="仅收录公开实测涉及的配置">Configurations with public measurements</span></div>
+<a class="plain" id="directory" href="devices/index.html" data-zh="设备索引 ↗">Device directory ↗</a></div>
 <div class="panel" id="catalog"></div>
 </section>
 <section id="guides">
@@ -89,6 +97,25 @@
 <article class="panel pad"><b>03</b><h3 data-zh="自行发布 GitHub 议题">Publish on GitHub</h3><p data-zh="打开草稿链接会将数据发送至 GitHub。确认后自行提交，账号与内容均会公开。关闭议题后，新榜单会移除该条，已有副本可能保留。">Opening the draft sends your entry to GitHub. Posting it makes your account and entry public. Close the issue to leave future snapshots. Copies can persist.</p></article>
 </div>
 <div class="code"><code id="cmd">localbench community export RUN_ID --row 0 --out entry.json --json</code><button id="copyCmd" data-zh="复制">Copy</button></div>
+<div class="panel pad intake">
+<div class="two">
+<div><h3 data-zh="在浏览器中检查成绩">Check an entry locally</h3>
+<p data-zh="只选导出的 entry.json。文件留在浏览器中，直至你主动打开 GitHub 草稿。榜单使用每条成绩的代号。GitHub 会显示发帖账号及其公开资料。">Select the exported entry.json. It stays in this browser until you open a GitHub draft. The board uses a per-result alias. GitHub displays the posting account and its public profile.</p></div>
+<div><label><span data-zh="社区成绩文件">Community entry file</span><input id="scoreFile" type="file" accept=".json,application/json"></label><p id="intakeStatus" role="status"></p></div>
+</div>
+<div id="preview" hidden>
+<details open><summary data-zh="即将发送的完整数据">Complete data to be sent</summary><pre id="scorePreview"></pre></details>
+<label class="consent"><input id="consent" type="checkbox"><span data-zh="我同意将上述数据发送至 GitHub，知晓提交议题后账号和内容将公开，可能被长期保存。">I agree to send this entry to GitHub. I understand posting the issue makes my account and data public and copies may persist.</span></label>
+<button class="green" id="draft" disabled data-zh="在 GitHub 打开预填草稿 ↗">Open prefilled GitHub draft ↗</button>
+</div>
+</div>
+</section>
+<section id="verify" class="panel pad two">
+<div><h2 data-zh="核对硬件证书">Check a certificate</h2>
+<p data-zh="从证书二维码打开本页，再选择配套 JSON。浏览器仅在本机比对 SHA-256 摘要，无法证明设备真实。使用本机命令核查原始记录。">Open the certificate QR link and choose its JSON file. Your browser compares SHA-256 hashes locally. This cannot attest to the hardware. Check the original evidence on the issuing Mac.</p>
+<code>localbench certificate-verify FILE</code></div>
+<div><label><span data-zh="证书 JSON 文件">Certificate JSON file</span><input id="certificate" type="file" accept=".json,application/json"></label>
+<p id="verifyStatus" role="status"></p></div>
 </section>
 <section id="method" class="panel pad">
 <h2 data-zh="排名与复核">Ranking &amp; review</h2>
@@ -105,7 +132,7 @@
 </section>
 <section id="api" class="panel pad">
 <div class="sectionHead"><h2 data-zh="开放数据">Open data</h2><button id="saveHTML" class="dark" data-zh="保存离线网页 ↓">Save offline page ↓</button></div>
-<p data-zh="每次发布生成只读 JSON 快照。公开榜单来源是 GitHub 中开放的社区议题。本页不上传数据，也不会自动请求更新。">Each build produces a read-only JSON snapshot. The public board uses open community issues on GitHub. This page never uploads data or fetches updates.</p>
+<p data-zh="每次发布生成只读 JSON 快照。公开榜单来源是 GitHub 中开放的社区议题。本页不会自动联网更新。">Each build produces a read-only JSON snapshot from open GitHub issues. Updates require an explicit refresh.</p>
 <div id="downloads"></div>
 <div class="downloadMeta"><a href="https://raw.githubusercontent.com/FLAMINGOFF/LocalBench/board-data/api/v2/index.json" data-zh="API v2 索引 ↗">API v2 index ↗</a>
 <a href="https://github.com/FLAMINGOFF/LocalBench/blob/main/docs/web.md" data-zh="筛选、分页和本地服务 ↗">Filters, pagination and local API ↗</a></div>

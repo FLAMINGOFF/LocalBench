@@ -77,7 +77,21 @@ final class Workspace: NSObject, ObservableObject, NSApplicationDelegate {
         }
     }
 
+    let dashboardMonitor = DashboardMonitor()
+    var floatingPanel: NSPanel?
+    var progressWindow: NSWindow?
+    @Published var floating = false
+    @Published var focusRun = false
+    @Published var runStarted = Date()
     @Published var device: Device?
+    @Published var dashboardRecords = [DashboardRecord]()
+    @Published var dashboardLatest: CheckupReport?
+    @Published var checkupSelection: CheckupReport?
+    @Published var checkupEvent: Event?
+    @Published var certificate: LocalCertificate?
+    @Published var showCertificate = false
+    var pendingVerification: String?
+    @Published var quickHardware = false
     @Published var models: [Model] = []
     @Published var history: [HistoryItem] = []
     @Published var page = Page.home
@@ -138,7 +152,18 @@ final class Workspace: NSObject, ObservableObject, NSApplicationDelegate {
     @Published var notice: String?
     @Published var busy = false
     @Published var running = false {
-        didSet { if running != oldValue { updatePowerActivity() } }
+        didSet {
+            if running != oldValue {
+                updatePowerActivity()
+                if running {
+                    runStarted = Date()
+                    if UserDefaults.standard.bool(forKey: "focusDuringRuns") { focusRun = true }
+                } else {
+                    closeProgressView()
+                    checkupEvent = nil
+                }
+            }
+        }
     }
     @Published var live = LiveRun()
     @Published var draft = Draft() {
@@ -157,6 +182,7 @@ final class Workspace: NSObject, ObservableObject, NSApplicationDelegate {
         NSApp.setActivationPolicy(.regular)
         NSApp.activate(ignoringOtherApps: true)
         refresh()
+        if UserDefaults.standard.bool(forKey: "floatOnLaunch") { showFloatingPanel() }
         if UserDefaults.standard.bool(forKey: "automaticUpdates") { checkVersion() }
     }
 
@@ -186,6 +212,10 @@ final class Workspace: NSObject, ObservableObject, NSApplicationDelegate {
             defer {
                 busy = false
                 if quitting { NSApp.reply(toApplicationShouldTerminate: true) }
+                else if let pendingVerification {
+                    self.pendingVerification = nil
+                    verifyCertificate(id: pendingVerification)
+                }
             }
             do {
                 // Finder can launch from a read-only disk image. Leave external CLIs' cwd intact.
@@ -252,6 +282,7 @@ final class Workspace: NSObject, ObservableObject, NSApplicationDelegate {
             try await readHistory()
             await fetchInsights()
             try await readLabHistory()
+            await refreshDashboard()
             if UserDefaults.standard.bool(forKey: "discoverServices") {
                 try await readDiscovery()
             } else {

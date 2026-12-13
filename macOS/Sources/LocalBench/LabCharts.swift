@@ -302,6 +302,9 @@ private struct SweepPanel: View {
             HStack {
                 Text(labMetricTitle(curve.metric)).font(.headline)
                 Spacer()
+                if let optimal = curve.optimal {
+                    Text(tr("最高吞吐并发", "Peak throughput concurrency") + " " + String(optimal))
+                }
                 if let knee = curve.knee {
                     Text(tr("建议并发数 ", "Suggested concurrency ") + String(knee))
                         .foregroundStyle(.teal).bold()

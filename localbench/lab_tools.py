@@ -193,6 +193,8 @@ def preview(args, db):
         if (dataset.has_images or dataset.has_audio or dataset.has_history) and any(
                 j.backend not in (*lab_plan.SERVICES, "demo") for j in jobs):
             raise ValueError("媒体或多轮题集需要兼容的本机服务")
+        if getattr(dataset, "has_tools", False) and any(j.backend in ("mlx", "ollama") for j in jobs):
+            raise ValueError("调用工具需要支持工具的本机服务或受管 GGUF")
         counts["custom"] = len(dataset)
     estimates = _estimates(db, args)
     rows = cases = requests = soak = 0
@@ -212,7 +214,7 @@ def preview(args, db):
                 n = width
             elif suite == "resident":
                 n = len(job.residents)
-            elif suite in ("prefix", "startup"):
+            elif suite in ("prefix", "startup", "conversation"):
                 n = 2
             elif suite == "embedding":
                 n = math.ceil(18 / (job.batch or 6))
@@ -227,10 +229,12 @@ def preview(args, db):
             requests += n * args.repeat
             if suite in ("performance", "stress", "mixed", "soak", "prefill", "decode"):
                 requests += width * args.warmup
-            if suite == "prefix":
+            if suite in ("prefix", "conversation"):
                 requests += 2 * args.warmup
             if suite != "soak":
                 variant = dict(job.variant(), output_tokens=1 if suite == "prefill" else job.output_tokens or args.output_tokens)
+                if suite == "conversation":
+                    variant["input_tokens"] = min(variant["input_tokens"], 256)
                 if suite == "decode":
                     variant["input_tokens"] = min(args.input_tokens if args.input_sizes else variant["input_tokens"], 128)
                 if suite == "resident":

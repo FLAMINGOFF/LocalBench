@@ -239,17 +239,13 @@ struct LabResults: View {
     private var details: some View {
         Panel(tr("测量明细", "Measurement details"), icon: "tablecells") {
             Text(report.run).font(.caption.monospaced()).foregroundStyle(.secondary).textSelection(.enabled)
+            if let pair = report.powerPair {
+                Text(tr("供电对照匹配行数", "Matched power comparisons") + "  " + String(pair.matched))
+            }
             ForEach(rows.indices, id: \.self) { index in
                 let row = rows[index]
                 DisclosureGroup {
-                    if let latency = row.latencyS {
-                        Text(tr("单次耗时　P50 ", "Request latency P50 ") + seconds(latency.p50) + "　P95 " + seconds(latency.p95)
-                             + "　n = " + String(latency.n))
-                            .font(.callout).foregroundStyle(.secondary)
-                    }
-                    if let ttft = row.ttftS {
-                        LabTimingDetails(stat: ttft)
-                    }
+                    LabEvidenceDetails(row: row)
                     if let digest = row.swePredictions?.sha256 {
                         Text("SWE SHA-256  " + digest).font(.caption.monospaced()).textSelection(.enabled)
                     }
@@ -339,6 +335,28 @@ private struct IntervalBar: View {
 
 func labMetricTitle(_ key: String) -> String {
     switch key {
+    case "stream_jitter_s": return tr("分片间隔标准差 · 秒", "Chunk gap SD · s")
+    case "stream_gap_count": return tr("流式间隔数", "Chunk gaps")
+    case "stream_gap_mean_s": return tr("平均分片间隔 · 秒", "Mean chunk gap · s")
+    case "stream_gap_max_s": return tr("最长分片间隔 · 秒", "Longest chunk gap · s")
+    case "stream_gap_p95_s": return tr("分片间隔 P95 · 秒", "Chunk gap P95 · s")
+    case "stream_gap_p99_s": return tr("分片间隔 P99 · 秒", "Chunk gap P99 · s")
+    case "stream_gap_p999_s": return tr("分片间隔 P99.9 · 秒", "Chunk gap P99.9 · s")
+    case "first_turn_ttft_s": return tr("首轮首字 · 秒", "Initial TTFT · s")
+    case "continued_turn_ttft_s": return tr("续聊首字 · 秒", "Follow-up TTFT · s")
+    case "first_turn_total_s": return tr("首轮总时长 · 秒", "Initial latency · s")
+    case "continued_turn_total_s": return tr("续聊总时长 · 秒", "Follow-up latency · s")
+    case "first_turn_generation_tps": return tr("首轮生成 · token/s", "Initial generation · token/s")
+    case "continued_turn_generation_tps": return tr("续聊生成 · token/s", "Follow-up generation · token/s")
+    case "reclaimed_bytes": return tr("卸载后内存回收 · 字节", "Memory recovered · bytes")
+    case "post_unload_delta_bytes": return tr("卸载后内存净变化 · 字节", "Net memory change · bytes")
+    case "moe_active_experts": return tr("实测每 token 专家数", "Observed experts per token")
+    case "moe_peak_share": return tr("最繁忙专家占比", "Busiest expert share")
+    case "moe_used_fraction": return tr("专家覆盖率", "Expert coverage")
+    case "external_power_w": return tr("外部仪表 · W", "External meter · W")
+    case "agreement": return tr("全体裁判一致率", "Unanimous ratings")
+    case "pairwise_agreement": return tr("裁判两两一致率", "Pairwise agreement")
+    case "fleiss_kappa": return tr("Fleiss κ", "Fleiss κ")
     case "ttft_s": return tr("首段等待（秒）", "TTFT (s)")
     case "generation_tps": return tr("生成速度（token/s）", "Generation (tokens/s)")
     case "throughput_tps": return tr("总吞吐（token/s）", "Total throughput (tokens/s)")
@@ -401,16 +419,45 @@ func labMetricTitle(_ key: String) -> String {
     }
 }
 
-private struct LabTimingDetails: View {
-    let stat: LabPercentiles
+private struct LabEvidenceDetails: View {
+    let row: LabRow
+
+    private func timing(_ name: String, n: Int, p50: Double?, p90: Double?, p95: Double?, p99: Double?, p999: Double?) -> some View {
+        let labels = [name, "n = " + String(n), "P50 " + seconds(p50), "P90 " + seconds(p90), "P95 " + seconds(p95),
+                      "P99 " + seconds(n >= 100 ? p99 : nil), "P99.9 " + seconds(n >= 1000 ? p999 : nil)]
+        return Text(labels.joined(separator: "   ·   ")).monospacedDigit().foregroundStyle(.secondary)
+    }
 
     var body: some View {
-        HStack {
-            Text("TTFT")
-            Text("P50 " + seconds(stat.p50))
-            Text("P90 " + seconds(stat.p90))
-            Text("P95 " + seconds(stat.p95))
-            Text("P99 " + seconds(stat.p99))
-        }.monospacedDigit().foregroundStyle(.secondary)
+        if let stat = row.latencyS {
+            timing(tr("耗时", "Latency"), n: stat.n, p50: stat.p50, p90: stat.p90, p95: stat.p95, p99: stat.p99, p999: stat.p999)
+        }
+        if let stat = row.ttftS {
+            timing("TTFT", n: stat.n ?? 0, p50: stat.p50, p90: stat.p90, p95: stat.p95, p99: stat.p99, p999: stat.p999)
+        }
+        if row.latencyS != nil || row.ttftS != nil {
+            Text(tr("P99 和 P99.9 至少需要 100 和 1,000 次观测。", "P99 and P99.9 require 100 and 1,000 observations."))
+                .font(.caption).foregroundStyle(.secondary)
+        }
+        if row.paused == true {
+            Text(tr("测量中曾暂停。", "Paused during measurement.")).foregroundStyle(.orange)
+        }
+        if let source = row.telemetry?.powerSource {
+            Text(tr("电源", "Power source") + " · " + source.uppercased())
+        }
+        if let changes = row.powerComparison {
+            Text(tr("电池相对接电", "Battery vs AC")).bold()
+            ForEach(changes.keys.sorted(), id: \.self) { key in
+                Text(labMetricTitle(key) + "  " + String(format: "%+.1f%%", changes[key] ?? 0))
+            }
+        }
+        if let event = row.telemetry?.pressureOnset {
+            Text(tr("首次内存压力或交换增长", "First pressure or swap event") + "  " + seconds(event.elapsedS))
+                .foregroundStyle(.orange)
+        }
+        if let test = row.endurance {
+            Text(String(test.hours) + " h  ·  " + (test.verified ? tr("已核实", "Verified") : tr("未核实", "Unverified")))
+            if !test.verified { Text(test.reasons.joined(separator: " · ")).foregroundStyle(.orange) }
+        }
     }
 }

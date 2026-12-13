@@ -15,7 +15,10 @@ from pathlib import Path
 from zoneinfo import ZoneInfoNotFoundError
 
 from . import __version__, adapters, capacity, engine, planning, report, simulation, review, advisor, community_api
+from . import extensions, certificate, doctor_tools
 from .schedule import Window
+
+_PLUGINS = (review, extensions, certificate, doctor_tools)
 from .storage import Store
 
 
@@ -94,10 +97,17 @@ def arguments(argv):
     lab_cli.register(command)
     from . import checkup
     checkup.register(command)
-    review.register(command)
+    for module in _PLUGINS:
+        module.register(command)
+    complete = command("completion", "生成 Bash、Zsh 或 Fish 补全脚本")
+    complete.add_argument("shell", choices=("bash", "zsh", "fish"))
     advisor.register(command)
     community_api.register(command)
-    return root.parse_args(argv)
+    args = root.parse_args(argv)
+    if args.command == "completion":
+        from .completion import generate
+        args.script = generate(args.shell, commands.choices)
+    return args
 
 
 def encode(obj, compact=False):
@@ -260,8 +270,12 @@ def main(argv=None):
         if args.command.startswith("checkup"):
             from . import checkup
             return checkup.dispatch(args, home)
-        if args.command in review.COMMANDS:
-            data = review.handle(args, home)
+        module = next((m for m in _PLUGINS if args.command in m.COMMANDS), None)
+        if module:
+            data = module.handle(args, home)
+        elif args.command == "completion":
+            print(encode({"script": args.script}, True) if args.json else args.script)
+            return 0
         elif args.command in ("advisor", "optimize"):
             data = advisor.handle(args, home)
         elif args.command == "board-serve":
@@ -308,7 +322,7 @@ def main(argv=None):
                 else:
                     return execute(args, store, home)
         print(encode(data, args.json))
-        if args.command == "optimize" and data.get("status") not in ("complete", "preview"):
+        if args.command in ("optimize", "retest") and data.get("status") not in ("complete", "preview"):
             return 130 if data.get("status") == "stopped" else 2
         return 0
     except KeyboardInterrupt:

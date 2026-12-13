@@ -6,6 +6,8 @@ import random
 from collections import defaultdict
 from statistics import fmean, median
 
+from . import lab_evidence, task_quality
+
 
 def describe(values):
     """95% percentile bootstrap of the mean. Never invent an interval for n=1."""
@@ -25,7 +27,9 @@ def describe(values):
 
 
 def measurements(call):
-    fields = ("prefix_first_s", "prefix_replay_s", "prefix_hit_fraction",
+    fields = ("stream_gap_count", "stream_gap_mean_s", "stream_gap_max_s", "stream_jitter_s",
+              "stream_gap_p95_s", "stream_gap_p99_s", "stream_gap_p999_s",
+              "prefix_first_s", "prefix_replay_s", "prefix_hit_fraction",
               "load_disk_read_bytes", "load_disk_write_bytes", "load_disk_read_mbps", "kv_tokens", "kv_occupancy_pct", "kv_growth_tokens", "prefill_power_w", "decode_power_w",
               "reasoning_fraction", "visible_tps", "ttft_s", "generation_tps", "total_s", "prompt_tokens", "completion_tokens",
               "prompt_tps", "input_tps", "peak_memory", "reasoning_tokens", "cache_hits",
@@ -192,11 +196,13 @@ def summarize(row, settings=None):
             if len(set(expected)) > 1 and len(set(observed)) > 1:
                 groups["spearman"][repeat].append(correlation(_ranks(expected), _ranks(observed)))
     row["metrics"] = {k: describe([fmean(v) for v in rounds.values()]) for k, rounds in groups.items()}
+    if agreement := task_quality.agreement(row):
+        row["agreement"] = agreement
+        for metric in ("agreement", "pairwise_agreement", "fleiss_kappa"):
+            if agreement[metric] is not None:
+                row["metrics"][metric] = describe([agreement[metric]])
     if firsts:
-        firsts.sort()
-        row["ttft_s"] = dict(n=len(firsts), p50=median(firsts))
-        for pct in (90, 95, 99):
-            row["ttft_s"][f"p{pct}"] = firsts[math.ceil(len(firsts) * pct / 100) - 1]
+        row["ttft_s"] = lab_evidence.percentiles(firsts)
     if breakdown := _breakdown(samples):
         row["breakdown"] = breakdown
     identity = row.get("identity", {})
@@ -205,8 +211,7 @@ def summarize(row, settings=None):
     for key, val in row.get("telemetry", {}).get("trend", {}).items():
         row["metrics"][key] = describe([val])
     if times:
-        times.sort()
-        row["latency_s"] = dict(n=len(times), p50=median(times), p95=times[math.ceil(len(times) * .95) - 1])
+        row["latency_s"] = lab_evidence.percentiles(times)
     row.update(count=len(samples),
                passed=sum(x["status"] == "pass" for x in samples),
                judged=sum(x["status"] in ("pass", "fail") for x in samples),
@@ -227,7 +232,9 @@ def summarize(row, settings=None):
         if samples:
             row["metrics"]["reference_match_rate"] = describe([matches / len(samples)])
     _dense_estimates(row, settings)
-    for key in ("battery_pct", "cpu_pct", "gpu_pct", "power_w", "temperature_c", "bandwidth_gbps", "bandwidth_pct"):
+    if row.get("suite") == "soak":
+        lab_evidence.endurance(row, settings)
+    for key in ("external_power_w", "moe_active_experts", "moe_peak_share", "moe_used_fraction", "battery_pct", "cpu_pct", "gpu_pct", "power_w", "temperature_c", "bandwidth_gbps", "bandwidth_pct"):
         stat = row.get("telemetry", {}).get("stats", {}).get(key, {})
         if stat.get("mean") is not None:
             row["metrics"][key] = describe([stat["mean"]])
@@ -334,7 +341,7 @@ def curves(report):
                 continue
             if kind in ("context", "concurrency", "batch", "input", "output"):
                 rows.sort(key=lambda r: r["variant"][field])
-            metric = {"prefix": "prefix_hit_fraction", "prefill": "input_tps", "decode": "generation_tps", "mixed": "throughput_tps",
+            metric = {"conversation": "continued_turn_ttft_s", "prefix": "prefix_hit_fraction", "prefill": "input_tps", "decode": "generation_tps", "mixed": "throughput_tps",
                       "resident": "throughput_tps", "stress": "throughput_tps", "startup": "cold_s", "embedding": "items_s",
                       "reranker": "items_s", "performance": "generation_tps",
                       "soak": "generation_tps"}.get(suite, "accuracy")
@@ -351,23 +358,25 @@ def curves(report):
                 name = str(raw or "baseline")
                 if kind == "runtime":
                     name = f"{v['backend']} · {v['model']}"
-                valid = row["status"] == "complete" and not row["unverified"]
+                valid = (row["status"] == "complete" and not row["unverified"] and not row.get("paused")
+                         and not row.get("telemetry", {}).get("pressure_onset"))
                 m = row["metrics"]
                 points.append(dict(x=raw if isinstance(raw, int) else i + 1, label=name,
                                    y=m.get(metric, {}).get("mean") if valid else None,
                                    ttft_s=m.get("ttft_s", {}).get("mean"),
                                    p95_s=row.get("latency_s", {}).get("p95"),
                                    error_rate=m.get("error_rate", {}).get("mean")))
-            knee = None
+            knee = optimal = None
             if kind == "concurrency":
                 valid = [p for p in points if p["y"] and p["error_rate"] == 0]
                 # Smallest tested width reaching 90% of the best sustained, error-free throughput.
                 if len(valid) >= 2:
                     peak = max(p["y"] for p in valid)
                     knee = next(p["x"] for p in valid if p["y"] >= .9 * peak)
+                    optimal = next(p["x"] for p in valid if p["y"] == peak)
             variant = rows[0]["variant"]
             tags = [str(variant[k]) for k in dimensions if k != field and variant.get(k) is not None
                     and not (kind == "runtime" and k == "model")]
             results.append(dict(kind=kind, model=" · ".join(tags), suite=suite, points=points,
-                                metric=metric, knee=knee))
+                                metric=metric, knee=knee, optimal=optimal))
     return results

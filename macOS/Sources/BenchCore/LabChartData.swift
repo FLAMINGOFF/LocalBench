@@ -3,6 +3,7 @@ import Foundation
 /// A missing signal stays nil across recording, charting and export.
 public struct LabTelemetrySample: Decodable {
     public let elapsedS, cpuPct, gpuPct, memoryPct, memoryUsedBytes, memoryTotalBytes: Double?
+    public let externalPowerW, moeActiveExperts, swapUsedBytes: Double?
     public let powerW, temperatureC, bandwidthGbps, bandwidthPct: Double?
     public let memoryPressure, thermalState: String?
     public let throttled: Bool?
@@ -11,6 +12,13 @@ public struct LabTelemetrySample: Decodable {
 }
 
 public struct LabTelemetrySummary: Decodable {
+    public struct PressureOnset: Decodable {
+        public let elapsedS: Double
+        public let swapGrowthBytes: Double?
+        public let memoryPressure: String?
+    }
+    public let pressureOnset: PressureOnset?
+    public let powerSource: String?
     public struct Reading: Decodable {
         public let n: Int?
         public let mean, min, max: Double?
@@ -26,6 +34,7 @@ public struct LabTelemetrySummary: Decodable {
 
 public enum LabSignal: String, CaseIterable {
     case cpu = "cpu_pct", gpu = "gpu_pct", memory = "memory_used_bytes"
+    case meter = "external_power_w", experts = "moe_active_experts", swap = "swap_used_bytes"
     case power = "power_w", temperature = "temperature_c", bandwidth = "bandwidth_gbps"
 
     public var title: String {
@@ -33,6 +42,9 @@ public enum LabSignal: String, CaseIterable {
         case .cpu: return "CPU"
         case .gpu: return "GPU"
         case .memory: return tr("已用内存", "Memory used")
+        case .meter: return tr("外部仪表", "External meter")
+        case .experts: return tr("实测每 token 专家数", "Observed experts per token")
+        case .swap: return tr("交换空间", "Swap")
         case .power: return tr("功耗", "Power")
         case .temperature: return tr("温度", "Temperature")
         case .bandwidth: return tr("内存带宽", "Memory bandwidth")
@@ -42,8 +54,9 @@ public enum LabSignal: String, CaseIterable {
     public var unit: String {
         switch self {
         case .cpu, .gpu: return "%"
-        case .memory: return "GiB"
-        case .power: return "W"
+        case .memory, .swap: return "GiB"
+        case .meter, .power: return "W"
+        case .experts: return "experts/token"
         case .temperature: return "°C"
         case .bandwidth: return "GB/s"
         }
@@ -54,6 +67,9 @@ public enum LabSignal: String, CaseIterable {
         case .cpu: return sample.cpuPct
         case .gpu: return sample.gpuPct
         case .memory: return sample.memoryUsedBytes.map { $0 / 1_073_741_824 }
+        case .meter: return sample.externalPowerW
+        case .experts: return sample.moeActiveExperts
+        case .swap: return sample.swapUsedBytes.map { $0 / 1_073_741_824 }
         case .power: return sample.powerW
         case .temperature: return sample.temperatureC
         case .bandwidth: return sample.bandwidthGbps
@@ -78,7 +94,7 @@ public struct LabSweepCurve: Decodable {
     }
     public let kind, model, suite, metric: String
     public let points: [Point]
-    public let knee: Int?
+    public let knee, optimal: Int?
 
     public var title: String {
         switch kind {

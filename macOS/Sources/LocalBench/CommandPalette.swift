@@ -130,6 +130,13 @@ struct CommandPalette: View {
             workspace.page = .lab
             workspace.refreshLabHistory()
         }
+        add("monitor", quickText("切换桌面悬浮窗", "Toggle floating monitor", "モニターを切り替える", "플로팅 모니터 전환"),
+            "macwindow.on.rectangle", page) { workspace.toggleMonitor() }
+        add("certificate", quickText("核验证书", "Verify certificate", "証明書の検証", "인증서 확인"),
+            "checkmark.seal", page) {
+            workspace.certificate = nil
+            workspace.showCertificate = true
+        }
         add("hardware", tr("AI 体检与芯片", "Checkup & chips"), "cpu", page) { workspace.page = .hardware }
         add("plan", tr("测试计划", "Test plan"), "slider.horizontal.3", page) { workspace.page = .plan }
         add("community", tr("社区榜单", "Community"), "trophy", page) {

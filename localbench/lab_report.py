@@ -15,6 +15,7 @@ _SUITES = {
     "coding": ("代码生成", "Python generation"),
     "multitool": ("多步工具调用", "Tool chains"),
     "ocr": ("文字识别", "OCR"),
+    "conversation": ("多轮性能", "Conversation timing"),
     "prefix": ("前缀缓存", "Prefix cache"),
     "prefill": ("提示预填充", "Prefill"),
     "decode": ("解码速度", "Decoding"),
@@ -62,6 +63,28 @@ _STATES = {
     "ok": ("正常完成", "OK"),
 }
 _ADDITIONAL = {
+    "stream_jitter_s": ("分片间隔标准差 · 秒", "Chunk gap SD · s"),
+    "stream_gap_count": ("流式间隔数", "Chunk gaps"),
+    "stream_gap_mean_s": ("平均分片间隔 · 秒", "Mean chunk gap · s"),
+    "stream_gap_max_s": ("最长分片间隔 · 秒", "Longest chunk gap · s"),
+    "stream_gap_p95_s": ("分片间隔 P95 · 秒", "Chunk gap P95 · s"),
+    "stream_gap_p99_s": ("分片间隔 P99 · 秒", "Chunk gap P99 · s"),
+    "stream_gap_p999_s": ("分片间隔 P99.9 · 秒", "Chunk gap P99.9 · s"),
+    "first_turn_ttft_s": ("首轮首字 · 秒", "Initial TTFT · s"),
+    "continued_turn_ttft_s": ("续聊首字 · 秒", "Follow-up TTFT · s"),
+    "first_turn_total_s": ("首轮总时长 · 秒", "Initial latency · s"),
+    "continued_turn_total_s": ("续聊总时长 · 秒", "Follow-up latency · s"),
+    "first_turn_generation_tps": ("首轮生成 · token/s", "Initial generation · token/s"),
+    "continued_turn_generation_tps": ("续聊生成 · token/s", "Follow-up generation · token/s"),
+    "reclaimed_bytes": ("卸载后内存回收 · 字节", "Memory recovered · bytes"),
+    "post_unload_delta_bytes": ("卸载后内存净变化 · 字节", "Net memory change · bytes"),
+    "moe_active_experts": ("实测每 token 专家数", "Observed experts per token"),
+    "moe_peak_share": ("最繁忙专家占比", "Busiest expert share"),
+    "moe_used_fraction": ("专家覆盖率", "Expert coverage"),
+    "external_power_w": ("外部仪表 · W", "External meter · W"),
+    "agreement": ("全体裁判一致率", "Unanimous ratings"),
+    "pairwise_agreement": ("裁判两两一致率", "Pairwise agreement"),
+    "fleiss_kappa": ("Fleiss κ", "Fleiss κ"),
     "grading_coverage": ("判题覆盖率", "Grading coverage"),
     "pass_at_k": ("Pass@k", "Pass@k"),
     "prefix_hit_fraction": ("重放缓存命中率", "Replay cache hit rate"),
@@ -124,6 +147,7 @@ _METRICS = {
     "bandwidth_pct": ("带宽占用 · %", "Bandwidth used · %"),
 }
 _RATIOS = {
+    "agreement", "pairwise_agreement", "moe_peak_share", "moe_used_fraction",
     "grading_coverage", "pass_at_k", "prefix_hit_fraction", "reference_match_rate", "wer", "cer",
     "active_expert_fraction",
     "reasoning_fraction",
@@ -277,6 +301,8 @@ def _timings(rows, complete, suite):
         if suite == "startup"
         else "generation_tps"
     )
+    if suite == "conversation":
+        main = "continued_turn_ttft_s"
     if suite == "prefix":
         main = "prefix_hit_fraction"
     if suite == "prefill":
@@ -313,6 +339,8 @@ def _timings(rows, complete, suite):
         )
     else:
         secondary = "input_tps" if main == "ttft_s" else "ttft_s"
+        if suite == "conversation":
+            secondary = "first_turn_ttft_s"
         header.extend(
             [
                 _label(secondary),
@@ -634,6 +662,8 @@ def _curves(curves):
             summary += (
                 " · " + _t("建议并发 ", "Suggested concurrency ") + _text(curve["knee"])
             )
+        if curve.get("optimal") is not None:
+            summary += " · " + _t("最高吞吐并发", "Peak throughput concurrency") + " " + _text(curve["optimal"])
         points = curve["points"]
         trace = _trace([(j, p.get("y")) for j, p in enumerate(points)], marks=True)
         key = curve["metric"]
@@ -659,19 +689,27 @@ def _curves(curves):
 
 def _diagnostics(row):
     tables = []
-    if stats := row.get("ttft_s"):
-        keys = ("p50", "p90", "p95", "p99")
-        tables.append(
-            _table(
-                [_t("首段正文 · 秒", "First text · s"), *map(str.upper, keys)],
-                [
-                    [
-                        "n=" + _text(stats.get("n")),
-                        *(_num(stats.get(k), 3) for k in keys),
-                    ]
-                ],
-            )
-        )
+    for name, title in (("ttft_s", _t("首段正文 · 秒", "First text · s")),
+                        ("latency_s", _t("请求耗时 · 秒", "Request latency · s"))):
+        stats = row.get(name)
+        if stats:
+            n = stats["n"]
+            tables.append(_table([title, "P50", "P90", "P95", "P99", "P99.9"],
+                                [["n=" + _text(n), *(_num(stats.get(k), 4) for k in ("p50", "p90", "p95")),
+                                  _num(stats.get("p99") if n >= 100 else None, 4),
+                                  _num(stats.get("p999") if n >= 1000 else None, 4)]]))
+    if row.get("paused"):
+        tables.append("<p>" + _t("已暂停，计时不宜横向比较。", "Paused during measurement. Avoid timing comparisons.") + "</p>")
+    if power := row.get("power_comparison"):
+        tables.append(_table([_t("电池相对接电 · %", "Battery vs AC · %"), "Δ %"],
+                             [[_label(k), _num(v, 2)] for k, v in power.items()]))
+    if onset := row.get("telemetry", {}).get("pressure_onset"):
+        tables.append("<p>" + _t("首次内存压力或交换增长 · 秒", "First pressure or swap event · s") +
+                      " " + _num(onset["elapsed_s"], 2) + "</p>")
+    if gate := row.get("endurance"):
+        state = _t("已核实", "Verified") if gate["verified"] else _t("未验证", "Unverified")
+        tables.append("<p>" + _t("耐久验证", "Endurance evidence") + " " + _text(gate["hours"]) +
+                      " h · " + state + " " + _text(", ".join(gate["reasons"])) + "</p>")
     for key, name in (
         ("language", _t("语言", "Language")),
         ("difficulty", _t("难度", "Difficulty")),
@@ -862,6 +900,7 @@ def _section(suite, rows, index):
         "prefill",
         "decode",
         "prefix",
+        "conversation",
     ):
         body = _timings(rows, complete, suite)
     else:
@@ -988,6 +1027,10 @@ def _render(report):
             "Pass counts pool graded tasks. The mean pass rate weights rounds equally. Unverified tasks and errors are separate. Completed runs can include wrong answers.",
         ),
     ]
+    notes.append(_t("尾延迟至少需要 100 次和 1,000 次观测。", "P99 and P99.9 require 100 and 1,000 observations."))
+    if pair := report.get("power_pair"):
+        notes.append(_t("电源对照匹配行数", "Matched power comparisons") + " " + _text(pair["matched"]) +
+                     " · " + _text(pair["run"]))
     if settings.get("format") == "swe-bench-verified":
         notes.append(_t("参考补丁匹配不代表通过官方测试。", "Matching the reference patch does not establish a harness pass."))
     if settings.get("pass_k"):

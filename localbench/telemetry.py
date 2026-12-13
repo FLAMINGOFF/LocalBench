@@ -27,6 +27,7 @@ import psutil
 from . import capacity
 
 _NUMERIC = (
+    "external_power_w", "moe_active_experts", "moe_peak_share", "moe_used_fraction",
     "battery_pct", "cpu_pct", "gpu_pct", "memory_used_bytes", "memory_total_bytes", "memory_pct", "swap_used_bytes",
     "power_w", "temperature_c", "bandwidth_gbps", "bandwidth_pct", "speed_limit_pct",
 )
@@ -280,11 +281,78 @@ def _sidecar(path):
     return stamp, data
 
 
+def _external(row, obj, stamp):
+    """Use only explicit meter calibration and router dispatch counters."""
+    meter = obj.get("external_meter")
+    if isinstance(meter, dict):
+        values = [_number(meter.get(k), *limits) for k, limits in (
+            ("watts", (0, 100000)), ("gain", (.1, 10)), ("offset_w", (-1000, 1000)),
+            ("uncertainty_pct", (0, 100)))]
+        try:
+            date = _stamp(meter.get("calibrated_at"))
+        except (ValueError, TypeError, OverflowError, OSError):
+            date = None
+        if (None not in values and date is not None and 0 <= stamp - date <= 365 * 86400
+                and meter.get("scope") in ("wall", "dc", "device")):
+            raw, gain, offset, uncertainty = values
+            watts = raw * gain + offset
+            if 0 <= watts <= 100000:
+                _put(row, "external meter", external_power_w=watts)
+                row["external_timestamp"] = stamp
+                row["calibration"] = dict(scope=meter["scope"], gain=gain, offset_w=offset,
+                                          calibrated_at=date, uncertainty_pct=uncertainty)
+        if "calibration" not in row:
+            row["limitations"].append("External meter missing valid calibration")
+    moe = obj.get("moe")
+    if isinstance(moe, dict):
+        counts, tokens = moe.get("dispatches"), moe.get("tokens")
+        if (type(tokens) is int and 1 <= tokens < 2**40 and isinstance(counts, list)
+                and 2 <= len(counts) <= 4096 and all(type(c) is int and 0 <= c <= tokens for c in counts)
+                and sum(counts) >= tokens):
+            _put(row, "sidecar router counts", moe_active_experts=sum(counts) / tokens,
+                 moe_peak_share=max(counts) / sum(counts), moe_used_fraction=sum(c > 0 for c in counts) / len(counts))
+            row["moe_experts"] = len(counts)
+        else:
+            row["limitations"].append("Invalid router dispatch counters")
+
+
+def _meter_summary(samples, stats):
+    meters = [s for s in samples if s.get("calibration")]
+    if not meters:
+        return None
+    calibration = meters[0]["calibration"]
+    if any(s["calibration"] != calibration for s in meters):
+        stats["external_power_w"].update(mean=None, min=None, max=None)
+        return {"consistent": False}
+    return dict(calibration, consistent=True)
+
+
+def _pressure(samples):
+    start = next((s["swap_used_bytes"] for s in samples if s.get("swap_used_bytes") is not None), None)
+    for s in samples:
+        current = s.get("swap_used_bytes")
+        delta = current - start if current is not None else None
+        if s.get("memory_pressure") in ("warning", "critical") or (delta or 0) >= 64 * 1024**2:
+            return dict(elapsed_s=s["elapsed_s"], swap_growth_bytes=delta, memory_pressure=s.get("memory_pressure"),
+                        memory_used_bytes=s.get("memory_used_bytes"))
+    return None
+
+
+def host_memory():
+    try:
+        sample = psutil.virtual_memory()
+        return sample.total - sample.available
+    except (OSError, psutil.Error):
+        return None
+
+
 def _supplement(row, data, previous):
     """Whitelist sensor fields. Do not retain sidecar paths or free-form labels."""
     stamp, obj = data
     if previous and stamp < previous[0]:
         raise ValueError("sample clock regressed")
+    if not previous or stamp > previous[0]:
+        _external(row, obj, stamp)
     status = obj.get("thermal_state")
     if isinstance(status, str):
         status = status.lower()
@@ -453,6 +521,8 @@ def summarize(samples, completion_tokens=None, *, interval=1.0, duration_s=None)
     return {
         "power_source": (samples[0].get("power_source") if samples and
                          all(s.get("power_source") == samples[0].get("power_source") for s in samples) else None),
+        "pressure_onset": _pressure(samples),
+        "external_meter": _meter_summary(samples, stats),
         "trend": memory_trend(samples),
         "samples": samples, "count": len(samples), "duration_s": duration, "interval_s": interval,
         "stats": stats, "energy_j": energy if covered else None, "energy_coverage_pct": coverage,
@@ -478,7 +548,7 @@ class Monitor:
         self._notes = set()
         self._lock = threading.Lock()
         self._thread = None
-        self._origin = self._end = None
+        self._origin = self._end = self._wall_start = self._wall_end = None
 
     def _sample(self):
         try:
@@ -516,6 +586,7 @@ class Monitor:
         if self._origin is not None or self._stop.is_set():
             raise RuntimeError("Telemetry monitor cannot be restarted")
         self._sample()
+        self._wall_start = time.time()
         self._thread = threading.Thread(target=self._loop, name="localbench-telemetry", daemon=True)
         self._thread.start()
         return self
@@ -523,6 +594,7 @@ class Monitor:
     def stop(self):
         if not self._stop.is_set():
             self._end = time.monotonic()
+            self._wall_end = time.time()
             self._stop.set()
         if self._thread and self._thread is not threading.current_thread():
             self._thread.join()
@@ -564,5 +636,7 @@ class Monitor:
             notes = sorted(self._notes)
         elapsed = (self._end or time.monotonic()) - self._origin if self._origin is not None else 0
         result = summarize(rows, completion_tokens, interval=self.interval, duration_s=max(0, elapsed))
+        if self._wall_end is not None and self._wall_start is not None:
+            result["clock_drift_s"] = self._wall_end - self._wall_start - elapsed
         result["limitations"].extend(notes)
         return result

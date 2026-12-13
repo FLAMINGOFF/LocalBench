@@ -51,7 +51,7 @@ def review(case, result, judge_chat, seed, parse):
         or case.get("steps")
         or case.get("images")
         or case.get("audio")
-        or case["rubric"] in ("bfcl", "python_tests", "patch", "ranking", "sts", "ifeval", "unscored")
+        or case["rubric"] in ("bfcl", "python_tests", "patch", "ranking", "sts", "ifeval", "unscored","harness_only","workspace")
         or result["reason"] in ("output_limit", "unexpected_tool_call")
     ):
         return result
@@ -280,3 +280,41 @@ def special(case, text, parse):
     else:
         raise ValueError("unknown rubric")
     return ok, "ok" if ok else "wrong_answer", meta
+
+
+def agreement(row):
+    """Measure exact three-way score agreement. Missing votes never become 'fail' votes."""
+    from collections import Counter
+
+    items=missing=unanimous=disputed=paired=matching=0
+    complete=[]
+    for sample in row.get("samples",[]):
+        votes=sample.get("details",{}).get("judge_votes",[])
+        if len(votes)<2:
+            continue
+        items+=1
+        scores=[v.get("judge_score") for v in votes if isinstance(v,dict)]
+        valid=[s for s in scores if type(s) in (float,int) and s in (0,.5,1)]
+        missing+=len(votes)-len(valid)
+        if len(valid)<2:
+            continue
+        counts=Counter(valid)
+        if len(valid)==len(votes):
+            complete.append(valid)
+            unanimous+=int(len(counts)==1)
+        disputed+=int(len(counts)>1)
+        paired+=len(valid)*(len(valid)-1)
+        matching+=sum(n*(n-1) for n in counts.values())
+    if not items:
+        return {}
+    kappa=None
+    if len(complete)>=2 and len(set(map(len,complete)))==1:
+        n=len(complete[0])
+        totals=Counter(score for item in complete for score in item)
+        chance=sum((v/(n*len(complete)))**2 for v in totals.values())
+        observed=sum(sum(c*(c-1) for c in Counter(votes).values()) for votes in complete)/(len(complete)*n*(n-1))
+        if chance<1:
+            kappa=(observed-chance)/(1-chance)
+    return dict(items=items,judged=len(complete),unanimous=unanimous,disputed=disputed,
+                missing_votes=missing,agreement=unanimous/len(complete) if complete else None,
+                pairwise_agreement=matching/paired if paired else None,fleiss_kappa=kappa)

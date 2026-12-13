@@ -5,9 +5,14 @@ const number = (v,n=2) => Number.isFinite(v) ? v.toFixed(n) : "—";
 const originalJSON=$("snapshot").textContent;
 let rawJSON=originalJSON, board=JSON.parse(rawJSON), items=board.entries;
 const profiles = new Map();
+const deviceIDs = new Map();
 const groups = new Map();
 function rebuild() {
   profiles.clear(); groups.clear();
+  deviceIDs.clear();
+  for (const config of board.catalog?.hardware || []) {
+    if (config.device_id) for (const id of config.scores) deviceIDs.set(id, config.device_id);
+  }
 for (const [fingerprint, ids] of Object.entries(board.profiles)) {
   for (const id of ids) profiles.set(id, fingerprint);
 }
@@ -45,6 +50,7 @@ let scope = "", mode = board.stats.ranked ? "ranked" : "all", page = 0, filters 
 let cohort = "", left = "", right = "", device = "";
 const perPage = 12;
 function scoped() {
+  if (scope.startsWith("#device=")) return items.filter(e => deviceIDs.get(e.id)===scope.slice(8));
   if (scope.startsWith("#profile=")) return items.filter(e => profiles.get(e.id)===scope.slice(9));
   if (scope.startsWith("#cohort=")) return items.filter(e => e.cohort===scope.slice(8));
   return items;
@@ -73,7 +79,8 @@ function drawCatalog(){
   const from=catalogPage*perPage;
   const lines=list.slice(from,from+perPage).map(row=>{
     if(catalogTab==="profiles") return `<tr><td><a class="plain" href="#profile=${row[0]}">${row[0].slice(0,24)}… ↗</a></td><td>${row[1].length}</td></tr>`;
-    const first=`<button class="plain" data-config="${row.scores[0]}" data-kind="${catalogTab}">${esc(device?row.chip:row.model)} ↗</button>`;
+    const first=device&&row.device_id?`<a class="plain" href="#device=${row.device_id}">${esc(row.chip)} ↗</a>`:
+      `<button class="plain" data-config="${row.scores[0]}" data-kind="${catalogTab}">${esc(device?row.chip:row.model)} ↗</button>`;
     const license=row.issue?`<a class="plain" href="${src(row)}">${esc(row.license)} ↗</a>`:"—";
     const cols=device?[first,esc(row.memory_gib)+" GiB",esc(row.backends.join(", ")),esc(row.localbench_versions.join(", ")),row.count]:
       [first+`<small>${esc(row.digest?.slice(0,16))}</small>`,esc(row.quantization),esc(row.version),license,esc(row.backends.join(", ")),row.count];
@@ -122,7 +129,8 @@ function validCatalog(data){
   const count=n=>Number.isSafeInteger(n)&&n>0;
   const common=r=>Array.isArray(r.scores)&&r.scores.every(id)&&count(r.count)&&r.scores.length===r.count&&
     Array.isArray(r.backends)&&Array.isArray(r.localbench_versions);
-  return Array.isArray(hardware)&&Array.isArray(models)&&hardware.every(common)&&
+  return Array.isArray(hardware)&&Array.isArray(models)&&hardware.every(r=>common(r)&&(!r.device_id||id(r.device_id)))&&
+    validRankings(data)&&
     models.every(r=>common(r)&&(!r.issue||count(r.issue))&&(!r.digest||id(r.digest)))&&
     Object.entries(comparisons).every(([k,rows])=>/^[0-9a-f]{16}$/.test(k)&&Array.isArray(rows)&&rows.every(r=>
       common(r)&&typeof r.chip==="string"&&Number.isFinite(r.median_generation_tps)&&r.median_generation_tps>0&&Number.isFinite(r.median_ttft_s)))&&
@@ -131,22 +139,23 @@ function validCatalog(data){
 }
 
 function drawFilters() {
+  drawRankings();
   const all = scoped();
   if(!items.length){$("filters").innerHTML="";return;}
   const fields = {model:t("模型","Model"),chip:t("芯片","Chip"),backend:t("后端","Backend"),
-                  memory_gib:t("内存","Memory"),version:t("版本","Version")};
+                  memory_gib:t("内存","Memory"),quantization:t("量化","Quantization"),version:t("版本","Version")};
   const controls = Object.entries(fields).map(([k,name]) => {
     const values = [...new Set(all.map(e => e[k]))].sort((a,b) => String(a).localeCompare(String(b),"en",{numeric:true}));
     const opts = values.map(v => [v,k==="memory_gib"?v+" GiB":v]);
     opts.unshift(["",t("全部","All")]);
     return `<label>${name}<select data-filter="${k}" ${values.length?"":"disabled"}>${options(opts,filters[k])}</select></label>`;
   });
-  const modes = {all:t("全部成绩","All results"),ranked:t("已排名","Ranked"),flagged:t("待复核","Flagged")};
+  const modes = {all:t("全部成绩","All"),ranked:t("已排名","Ranked"),official:t("官方复测","Reviewed"),reported:t("自报","Self-reported"),flagged:t("待复核","Flagged")};
   const tabs = Object.entries(modes).map(([k,name]) =>
     `<button data-mode="${k}" aria-pressed="${mode===k}">${name}</button>`).join("");
   let banner = "";
   if (scope) {
-    const caption = scope.startsWith("#profile=") ? t("签名者公钥","Signing key") : t("同组成绩","Group");
+    const caption = scope.startsWith("#device=")?t("设备配置","Hardware"):scope.startsWith("#profile=") ? t("签名者公钥","Signing key") : t("同组成绩","Group");
     banner = `<div class="profile"><strong>${caption} · ${esc(scope.split("=")[1].slice(0,16))}</strong>
       <span class="sub">${all.length} ${t("成绩","results")} · ${new Set(all.map(hardware)).size} ${t("设备配置","devices")}</span>
       <button data-copy="${esc(scope)}">${t("复制链接","Copy link")}</button><a class="plain" href="#leaderboard">${t("查看全部","Show all")} ×</a></div>`;
@@ -157,7 +166,8 @@ function drawFilters() {
 }
 function drawResults() {
   const filtered = scoped().filter(e => Object.keys(filters).every(k => !filters[k] || String(e[k])===filters[k]))
-    .filter(e => mode==="all" || (mode==="ranked" ? e.rank!=null : e.review==="flagged"));
+    .filter(e => mode==="all" || (mode==="ranked" ? e.rank!=null : mode==="official"?official(e):
+      mode==="reported"?!official(e)&&e.review!=="flagged":e.review==="flagged"));
   if (!filtered.length) {
     const title = items.length?t("没有符合条件的记录","No matching results"):t("等待第一条公开成绩","The first run starts here");
     const hint = items.length?t("可重置筛选条件或查看全部成绩。","Reset filters or browse all results."):
@@ -173,10 +183,10 @@ function drawResults() {
     const cols=[
       e.rank==null?"—":"#"+e.rank,
       `<a class="textLink" href="#result=${e.id}">${esc(e.model)} ↗</a><a class="sub" href="#cohort=${e.cohort}">${esc(e.quantization)} · ${e.cohort.slice(0,8)}</a>`,
-      `${esc(e.chip)}<small>${e.memory_gib} GiB</small>`,
+      `${deviceLink(e)}<small>${e.memory_gib} GiB</small>`,
       `${esc(e.backend)}<small>v${esc(e.version)}</small>`,
       `<strong>${number(e.generation_tps)}</strong><small>token/s</small>`,number(e.ttft_s,3)+" s",
-      `<span class="badge ${esc(e.review)}">${reviews()[e.review]}</span>${board.reviews?.[e.id]?.length?`<small>${esc(verdict(board.reviews[e.id].at(-1).action))}</small>`:""}`];
+      `${reviewBadge(e)}<small>${reviews()[e.review]}</small>`];
     return "<tr>"+cols.map((c,i)=>`<td data-label="${names[i]}">${c}</td>`).join("")+"</tr>";
   });
   $("results").innerHTML=`<div class="scroll"><table><thead><tr>${names.map(n=>"<th>"+n+"</th>").join("")}</tr></thead>
@@ -223,7 +233,7 @@ function drawCompare() {
   if (!choices.some(([k])=>k===cohort)) cohort=choices[0][0];
   const group=groups.get(cohort);
   const a=group.find(e=>e.id===left) || group.find(e=>scopedIDs.has(e.id)) || group[0];
-  const b=group.find(e=>e.id===right && e!==a) || group.find(e=>e!==a);
+  const b=group.find(e=>e.id===right && e!==a) || group.find(e=>hardware(e)!==hardware(a)) || group.find(e=>e!==a);
   left=a.id; right=b.id;
   const optionsFor = rows => rows.map(e=>[e.id,hardware(e)+" · "+e.id.slice(0,7)]);
   const med=board.stats.cohorts.find(g=>g.cohort===cohort);
@@ -236,6 +246,7 @@ function drawCompare() {
   $("comparisons").innerHTML=select("group",t("选择匹配组","Matched group"),choices.map(([k,rows])=>[k,label(rows[0])]),cohort)+
     `<p>${t("组内中位数","Group medians")} · ${number(med.median_generation_tps)} token/s · TTFT ${number(med.median_ttft_s,3)} s · n=${med.count}</p>
     <div class="two">${select("left","A",optionsFor(group),left)}${select("right","B",optionsFor(group.filter(e=>e!==a)),right)}</div>
+    <div class="row"><button data-action="swap">${t("交换","Swap")} A ⇄ B</button><button data-copy="#compare=${left}.${right}">${t("复制对比链接","Copy comparison")}</button></div>
     <div class="scroll"><table><thead><tr><th>${t("指标","Metric")}</th>
     <th><a href="#result=${left}" class="plain">A ↗</a></th><th><a href="#result=${right}" class="plain">B ↗</a></th><th>Δ B / A</th></tr></thead><tbody>${lines}</tbody></table></div>
     <p>${t("能耗仅在两项功耗来源一致且完整时比较。","Energy comparisons require complete readings from the same source.")}</p>`+multiDevice(cohort)+historyPlot(group);
@@ -247,6 +258,7 @@ function showEntry(id) {
   } else {
     const key=profiles.get(id);
     const info=[
+      [t("成绩代号","Result alias"),"Mac-"+id.slice(0,10)],
       [t("设备","Hardware"),hardware(e)],[t("后端与版本","Backend & version"),e.backend+" · "+e.quantization+" · v"+e.version],
       [t("生成速度","Generation"),number(e.generation_tps)+" token/s · "+e.generation_source],
       [t("首段等待 / 总耗时","First text / total"),number(e.ttft_s,3)+" s / "+number(e.total_s,3)+" s"],
@@ -261,6 +273,7 @@ function showEntry(id) {
     const dl=rows=>"<dl>"+rows.map(([k,v])=>`<dt>${esc(k)}</dt><dd>${esc(v)}</dd>`).join("")+"</dl>";
     $("entry").innerHTML=`<div class="sectionHead"><h2>${esc(e.model)}</h2><button data-action="close" aria-label="${t("关闭","Close")}">×</button></div>
       <div class="shareBlock"><strong>${number(e.generation_tps)} token/s</strong><small>${esc(hardware(e))} · ${esc(e.backend)} · ${esc(e.quantization)} · ${reviews()[e.review]}</small></div>
+      <div class="row">${reviewBadge(e)} ${deviceLink(e)}</div>
       <div class="row"><button class="green" data-copy="#result=${e.id}">${t("复制成绩链接","Copy link")}</button>
       ${e.issue?`<a href="${src(e)}" class="plain">GitHub #${e.issue} ↗</a>`:""}
       <a class="plain" href="#cohort=${e.cohort}">${t("同组","Group")} ↗</a>
@@ -274,17 +287,26 @@ function showEntry(id) {
 }
 function route() {
   const hash=location.hash;
+  verifyRoute(hash);
   if (/^#result=[a-f0-9]{64}$/.test(hash)) {
     showEntry(hash.slice(8));
     return;
   }
   if ($("detail").open) $("detail").close();
-  const next=/^#(profile=[a-f0-9]{64}|cohort=[a-f0-9]{16})$/.test(hash)?hash:"";
+  const next=/^#((profile|device)=[a-f0-9]{64}|cohort=[a-f0-9]{16})$/.test(hash)?hash:"";
   if (scope!==next) {
     scope=next; filters={}; mode="all"; page=0; cohort="";
     drawFilters(); drawResults(); drawCompare();
   }
   if (next) $("leaderboard").scrollIntoView();
+  if(/^#compare=[a-f0-9]{64}\.[a-f0-9]{64}$/.test(hash)){
+    const [a,b]=hash.slice(9).split(".");
+    const first=items.find(e=>e.id===a&&e.rank!=null);
+    if(first&&a!==b&&groups.get(first.cohort)?.some(e=>e.id===b)){
+      left=a;right=b;cohort=first.cohort;drawCompare();
+    }else $("comparisons").textContent=t("快照中未找到可比较的两条成绩。请刷新。","This pair is absent or no longer comparable. Refresh to check for updates.");
+    $("compare").scrollIntoView();
+  }
 }
 function download(name,payload,mime) {
   const a=document.createElement("a");
@@ -376,7 +398,7 @@ $("refresh").onclick=async()=>{
 const original="<!doctype html>\n"+document.documentElement.outerHTML;
 $("saveHTML").onclick=()=>download("LocalBench.html",original.replace(originalJSON,()=>rawJSON.replaceAll("<","\\u003c").replaceAll(">","\\u003e").replaceAll("&","\\u0026")),"text/html;charset=utf-8");
 $("copyCmd").onclick=e=>copy($("cmd").textContent,e.currentTarget);
-$("language").onclick=()=>{zh=!zh;render();};
+$("language").onclick=()=>{zh=!zh;render();updatePrivacy();route();};
 $("detail").oncancel=e=>{e.preventDefault(); location.hash=scope||"#leaderboard";};
 document.addEventListener("click",event=>{
   const button=event.target.closest("button,a");
@@ -387,6 +409,7 @@ document.addEventListener("click",event=>{
   if(catalog){catalogTab=catalog;catalogPage=0;drawCatalog();}
   if(step){catalogPage+=Number(step);drawCatalog();}
   if(action==="refresh") $("refresh").click();
+  if(action==="swap"){[left,right]=[right,left];drawCompare();}
   if(config){
     const selected=items.find(e=>e.id===config);
     if(selected){
@@ -430,5 +453,3 @@ document.addEventListener("change",e=>{
   drawCompare();
 });
 window.addEventListener("hashchange",route);
-render();
-route();

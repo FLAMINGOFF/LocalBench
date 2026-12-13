@@ -3,7 +3,7 @@ import UniformTypeIdentifiers
 import BenchCore
 import SwiftUI
 
-private func checkLabel(_ key: String) -> String {
+func checkLabel(_ key: String) -> String {
     switch key {
     case "inventory": return tr("核对本机模型", "Checking local artifacts")
     case "preflight": return tr("容量预检与加载", "Checking memory and loading")
@@ -39,9 +39,12 @@ struct CheckupPanel: View {
     @State private var path = ""
     @State private var ceiling = 32768
     @State private var scan = true
-    @State private var phase: String?
-    @State private var report: CheckupReport?
-    @State private var history: [CheckupRecord] = []
+    private var report: CheckupReport? { app.checkupSelection }
+    private var history: [DashboardRecord] { app.dashboardRecords }
+    @State private var referenceModel: StandardModel?
+    @State private var useReference = false
+    @State private var ane = false
+    @State private var explore = false
 
     @State private var mode = "standard"
     @State private var subject = "both"
@@ -67,6 +70,10 @@ struct CheckupPanel: View {
     }
 
     private var modeNote: String {
+        if subject == "hardware" && mode == "quick" {
+            return quickText("实测内存、CPU、GPU 与注意力单项，不计算总分。", "Memory, CPU, GPU and attention subscores. No overall score.",
+                             "メモリ、CPU、GPU、注意機構の項目別得点のみです。", "메모리, CPU, GPU 및 어텐션 항목만 측정하며 종합 점수는 없습니다.")
+        }
         switch mode {
         case "quick":
             return tr("3 次测速和 3 道题。快速模式不计算总分。", "Three timed calls and three questions. Quick mode has no overall score.")
@@ -130,8 +137,12 @@ struct CheckupPanel: View {
                             Text("\(n / 1024)K").tag(n)
                         }
                     }.fixedSize()
-                    Toggle(tr("依次试载其他本地模型", "Probe other local models in order"), isOn: $scan)
+                    Toggle(tr("依次试载其他本地模型", "Probe other local models in order"), isOn: $scan).disabled(explore)
                 }
+                Toggle(quickText("逐个探测已安装模型支持的最大上下文（可能耗时较长）",
+                                 "Explore context limits for each installed model. This can take a long time.",
+                                 "各モデルのコンテキスト上限を探索します。長時間かかる場合があります。",
+                                 "설치한 모델별 컨텍스트 한도 탐색. 시간이 오래 걸릴 수 있습니다."), isOn: $explore)
                 if backend == "gguf" || backend == "auto" {
                     Toggle(tr("另测 GGUF 纯 CPU 和 GPU 卸载", "Compare GGUF CPU and GPU offload"), isOn: $devices)
                     Toggle(tr("统一使用文本工具协议", "Use portable text tools throughout"), isOn: $portable)
@@ -143,85 +154,88 @@ struct CheckupPanel: View {
         }.disabled(app.busy)
     }
 
+    private var startDisabled: Bool {
+        if app.busy { return true }
+        if subject == "hardware" { return false }
+        if useReference { return referenceModel?.verified != true }
+        return backend != "auto" && path.isEmpty
+    }
+
     var body: some View {
         Panel(tr("本机能力与容量", "On-device capability and capacity"), icon: "gauge.with.dots.needle.67percent") {
             modes
             HStack {
                 Button(tr("一键 AI 体检", "Run AI checkup"), action: run)
                     .buttonStyle(.borderedProminent).controlSize(.large)
-                    .disabled(app.busy || (subject != "hardware" && backend != "auto" && path.isEmpty))
-                if let phase {
+                    .disabled(startDisabled)
+                if app.running {
+                    let phase = app.checkupPhase
                     ProgressView().controlSize(.small)
                     Text(phase).lineLimit(2)
                     Spacer()
                     Button(tr("停止", "Stop"), role: .destructive) { app.signal(stop: true) }
                 }
             }
+            if subject != "model" {
+                Toggle(quickText("附加 Core ML 神经网络测试", "Include Core ML neural network test",
+                                 "Core ML の追加テスト", "Core ML 추가 테스트"), isOn: $ane)
+                    .disabled(app.busy)
+            }
             if subject != "hardware" {
                 Text(tr("默认从可识别的最小本地模型开始。逐档预检，单个加载，自动释放。请保持前台运行。不会下载模型。",
                         "Starts with the smallest recognized local model. Each step checks memory, runs alone and unloads. Keep the app open. No downloads."))
                     .font(.callout).foregroundStyle(.secondary)
-                modelOptions
+                if mode == "standard" {
+                    ReferenceModelPicker(model: $referenceModel, useReference: $useReference)
+                }
+                if !useReference { modelOptions }
             }
             referenceControls
         }
-        if let report { CheckupResults(data: report) }
+        .onAppear {
+            if app.quickHardware { mode = "quick"; subject = "hardware" }
+        }
+        .onChange(of: mode) { value in if value != "standard" { useReference = false } }
+        if let report {
+            CheckupResults(data: report)
+            CertificateActions(report: report)
+        }
         Panel(tr("体检记录", "Checkup history"), icon: "clock.arrow.circlepath") {
-            Button(tr("读取历史", "Load history")) { app.perform { try await readHistory() } }
+            Button(tr("读取历史", "Load history")) { app.perform { await app.refreshDashboard() } }
             ForEach(history) { item in
                 HStack {
                     Text(labDate(item.created))
                     Text(item.model ?? item.chip).lineLimit(1)
                     Spacer()
                     Text(item.grade ?? checkLabel(item.status))
-                    Button(tr("查看", "View")) { app.perform { try await read(item.run) } }
+                    Button(tr("查看", "View")) { app.openCheckup(item.run) }
                 }
             }
         }.disabled(app.busy)
     }
 
-    private func readHistory() async throws {
-        history = try await app.cli.query([CheckupRecord].self, at: app.executable, args: ["checkup-history"])
-    }
-
-    private func read(_ id: String) async throws {
-        report = try await app.cli.query(CheckupReport.self, at: app.executable, args: ["checkup-show", id])
-    }
-
     private func run() {
         var args = ["checkup", "--events", "--mode", mode]
         if subject != "model" { args.append(subject == "hardware" ? "--hardware-only" : "--hardware") }
+        if ane && subject != "model" { args.append("--ane") }
         if let file = comparison { args += ["--compare", file.path] }
-        if subject != "hardware" {
+        if subject != "hardware", useReference, let referenceModel, referenceModel.verified {
+            args += ["--standard-reference", "--model", referenceModel.path]
+        } else if subject != "hardware" {
             if mode != "quick" {
-                if ceiling > 8192 { args += ["--probe-context", "--context", String(ceiling)] }
-                if scan { args.append("--probe-models") }
+                if explore {
+                    args += ["--explore", "--context", String(ceiling)]
+                } else {
+                    if ceiling > 8192 { args += ["--probe-context", "--context", String(ceiling)] }
+                    if scan { args.append("--probe-models") }
+                }
                 if devices && (backend == "gguf" || backend == "auto") { args.append("--devices") }
                 if portable { args += ["--agent-mode", "portable"] }
             }
             if backend != "auto" { args += ["--backend", backend, "--model", path] }
             if !pin.isEmpty { args += ["--reference", pin] }
         }
-        app.perform {
-            var runID: String?
-            phase = checkLabel("inventory")
-            report = nil
-            app.running = true
-            defer { phase = nil; app.running = false }
-            try await app.cli.invoke(app.executable, args: args) { event in
-                if let id = event.run { runID = id }
-                if let name = event.phase {
-                    var title = checkLabel(name)
-                    if let n = event.context { title += " · \(n / 1024)K" }
-                    if let i = event.completed, let n = event.total { title += " · \(i)/\(n)" }
-                    if let model = event.model { title += " · " + model }
-                    phase = title
-                }
-            }
-            guard let id = runID else { throw CLIError(tr("体检未返回编号", "Missing checkup ID")) }
-            try await read(id)
-            try await readHistory()
-        }
+        app.launchCheckup(args)
     }
 }
 
@@ -349,7 +363,10 @@ private struct CheckupResults: View {
         }
         for item in data.models {
             let size = gib(item.weights / 1073741824.0)
-            lines.append([item.model, size, checkLabel(item.status)].joined(separator: " · "))
+            var fields = [item.model, size, checkLabel(item.status)]
+            if let n = item.verifiedContext { fields.append("\(n / 1024)K") }
+            if let key = item.contextStop { fields.append(checkLabel(key)) }
+            lines.append(fields.joined(separator: " · "))
         }
         if let j = data.telemetry.joulesPerToken {
             let power = data.telemetry.sources?["power_w"] ?? "—"
@@ -445,6 +462,14 @@ private struct HardwareScores: View {
             Text(tr("FFN/s 为固定前馈网络每秒处理的行数。复制带宽和 32K 单查询单头注意力仅代表各自负载。",
                     "FFN/s measures rows through a fixed network. Copy bandwidth and 32K single-head attention are workload-specific."))
                 .font(.caption).foregroundStyle(.secondary)
+            if let neural = hardware.coreml {
+                let rate = neural.rowsPerS.map { String(format: "%.0f FFN/s", $0) } ?? "—"
+                Text("Core ML · " + neural.target + " · " + rate).monospacedDigit()
+                Text(quickText("仅指定计算目标，系统可能使用 CPU，无法验证实际分配。", "Requested target only. CPU fallback is possible. Device placement is unverified.",
+                               "指定先のみ表示。CPU への切り替えがあり、実際の割り当ては未確認です。",
+                               "요청한 대상입니다. CPU로 대체될 수 있으며 실제 할당은 확인되지 않습니다."))
+                    .font(.caption).foregroundStyle(.secondary)
+            }
             if hardware.issues.contains("memory_guard") {
                 let available = hardware.available.map { $0 / 1073741824.0 }
                 let required = hardware.requiredAvailable.map { $0 / 1073741824.0 }

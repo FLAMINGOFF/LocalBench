@@ -13,6 +13,10 @@ struct LabTuningPanel: View {
                     Text(tr("全部", "All")).tag("all")
                     Text("中文").tag("zh")
                     Text("English").tag("en")
+                    if app.labDraft.suites == [.custom] {
+                        Text("日本語").tag("ja")
+                        Text("한국어").tag("ko")
+                    }
                 }
                 Picker(tr("难度", "Difficulty"), selection: $app.labDraft.tuning.difficulty) {
                     Text(tr("全部", "All")).tag("all")

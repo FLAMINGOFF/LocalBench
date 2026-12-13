@@ -2,6 +2,25 @@ import BenchCore
 import XCTest
 
 final class LabTests: XCTestCase {
+    func testConversationSweepAndPowerPair() {
+        var draft = LabDraft()
+        draft.choose(.gguf)
+        draft.add("/tmp/one.gguf")
+        draft.suites = [.stress, .conversation]
+        draft.advanced.autoConcurrency = true
+        draft.advanced.powerSource = "battery"
+        draft.advanced.powerPair = "saved"
+        XCTAssertNil(draft.issue)
+        XCTAssertTrue(draft.arguments.contains("--auto-concurrency"))
+        XCTAssertTrue(draft.arguments.contains("conversation"))
+        XCTAssertTrue(draft.arguments.contains("--power-pair"))
+        draft.experiments.concurrencies = "1,2"
+        XCTAssertNotNil(draft.issue)
+        draft.choose(.mlx)
+        XCTAssertFalse(draft.suites.contains(.conversation))
+        XCTAssertFalse(draft.arguments.contains("--power-pair"))
+    }
+
     func testLocalServiceAndQueueArguments() {
         var draft = LabDraft()
         draft.choose(.lmstudio)

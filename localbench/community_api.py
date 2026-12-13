@@ -28,7 +28,56 @@ RAW = "https://raw.githubusercontent.com/FLAMINGOFF/LocalBench/board-data/api/v2
 PAGE_SIZE = 50
 
 
-def catalog(entries, metadata):
+def device_id(row):
+    """Identify a public configuration, never a particular person's Mac."""
+    return hashlib.sha256(f"{row['chip']}|{row['memory_gib']}".encode()).hexdigest()
+
+
+def reviewed(row, decisions):
+    chain = decisions.get(row["id"])
+    return bool(row["rank"] is not None and chain and chain[-1]["action"] == "reproduced")
+
+
+def _rankings(entries, reviews):
+    """Controlled descriptive comparisons, separate from strict per-score ranks."""
+    by_axis = {axis: defaultdict(lambda: defaultdict(list))
+               for axis in ("chip", "model", "quantization")}
+    for r in entries:
+        if r["rank"] is None:
+            continue
+        # Keep engine, measured token/cache pattern, workload and hardware fixed
+        # for cross-model views. Never pool observations by a display name alone.
+        fixed = [r[k] for k in ("version", "chip", "memory_gib", "backend", "engine_digest",
+                                "generation_source", "length_digest", "workload_digest", *community._WORKLOAD)]
+        label = re.sub(r"[-:.](?:[0-9]{1,2}bit|q[0-9](?:_[0-9kms]){0,2}|f16|bf16|fp16|fp8)$", "", r["model"])
+        weights = (r["model"], r["model_digest"], r["quantization"])
+        by_axis["chip"][r["cohort"]][device_id(r)].append(r)
+        by_axis["model"][community._digest(fixed)[:16]][weights].append(r)
+        by_axis["quantization"][community._digest([*fixed, label])[:16]][weights].append(r)
+    result = {}
+    for axis, groups in by_axis.items():
+        result[axis] = {}
+        for key, values in groups.items():
+            rows = []
+            for records in values.values():
+                rows.append({
+                    "count": len(records),
+                    "scores": [r["id"] for r in records],
+                    "reviewed": sum(reviewed(r, reviews) for r in records),
+                    "median_generation_tps": median(r["generation_tps"] for r in records),
+                    "median_ttft_s": median(r["ttft_s"] for r in records),
+                })
+            rows.sort(key=lambda r: (-r["median_generation_tps"], r["scores"][0]))
+            previous = rank = None
+            for index, row in enumerate(rows, 1):
+                if row["median_generation_tps"] != previous:
+                    previous, rank = row["median_generation_tps"], index
+                row["rank"] = rank
+            result[axis][key] = rows
+    return result
+
+
+def catalog(entries, metadata, reviews=None):
     devices = defaultdict(list)
     models = defaultdict(list)
     comparisons = defaultdict(lambda: defaultdict(list))
@@ -49,7 +98,7 @@ def catalog(entries, metadata):
         }
 
     hardware_rows = [
-        dict(chip=chip, memory_gib=memory, **common(group))
+        dict(chip=chip, memory_gib=memory, device_id=device_id(group[0]), **common(group))
         for (chip, memory), group in sorted(devices.items())
     ]
     model_rows = []
@@ -80,7 +129,14 @@ def catalog(entries, metadata):
             )
             for (chip, memory), group in sorted(by_device.items())
         ]
-    return {"hardware": hardware_rows, "models": model_rows, "comparisons": summaries}
+    history = defaultdict(lambda: defaultdict(list))
+    for row in sorted(entries, key=lambda e: (e["published"] or "", e["id"])):
+        if row["rank"] is not None and row["published"]:
+            history[device_id(row)][row["cohort"]].append(
+                {key: row[key] for key in ("id", "published", "generation_tps", "ttft_s")}
+            )
+    return {"hardware": hardware_rows, "models": model_rows, "comparisons": summaries,
+            "rankings": _rankings(entries, reviews or {}), "history": history}
 
 
 def _page(records, page, size, link):
@@ -167,6 +223,12 @@ def resources(data):
     rows = data["entries"]
     catalog = data["catalog"]
     scope = defaultdict(lambda: defaultdict(list))
+    for device in catalog["hardware"]:
+        label = device_id(device)
+        yield f"devices/{label}.json", {
+            "api_version": 2, "device": device, "url": PUBLIC + "#device=" + label,
+            "history": catalog.get("history", {}).get(label, {}),
+        }
     for row in rows:
         key = row["id"]
         for name in FIELDS:
@@ -176,6 +238,9 @@ def resources(data):
             {
                 "api_version": 2,
                 "entry": row,
+                "device_id": device_id(row),
+                "reviewed": reviewed(row, data["reviews"]),
+                "alias": "Mac-" + key[:10],
                 "reviews": data["reviews"].get(key, []),
                 "url": PUBLIC + "#result=" + key,
                 "badge": RAW + "badges/" + key + ".svg",
@@ -228,6 +293,7 @@ def resources(data):
                 for k in (*catalog, "profiles", "reviews", "stats", "filters")
             },
             "score": "scores/{id}.json",
+            "device": "devices/{device_id}.json",
             "profile": "profiles/{fingerprint}.json",
             "badge": "badges/{id}.svg",
         },
@@ -278,7 +344,8 @@ def server(root: Path, port: int):
         generated=meta["generated"],
         stats=read("stats"),
         reviews=read("reviews"),
-        catalog={k: read(k) for k in ("hardware", "models", "comparisons")},
+        catalog={k: read(k) for k in ("hardware", "models", "comparisons", "history", "rankings")
+                 if k in meta["resources"]},
     )
     for path, value in resources(data):
         assets["/api/v2/" + path] = (

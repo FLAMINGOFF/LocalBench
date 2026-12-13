@@ -13,6 +13,7 @@ from statistics import fmean
 
 from . import advisor_stats, community, lab_models
 
+GOALS = ("throughput", "quality", "efficiency", "context", "balanced", "latency")
 NEEDS = {
     "chat": ("instruction", "memory", "culture"),
     "writing": ("bilingual", "instruction", "structured", "english"),
@@ -58,11 +59,17 @@ def register(command):
     sweep.add_argument("--batches")
     sweep.add_argument("--repeat", type=int, default=3)
     sweep.add_argument("--kv-types")
+    sweep.add_argument(
+        "--verify",
+        action="store_true",
+        help="Retest the first recommendation in an independent Lab session",
+    )
     sweep.add_argument("--quant-sweep", action="store_true")
     sweep.add_argument(
         "--dry-run", action="store_true", help="Preview without loading weights"
     )
     for parser in (history, sweep):
+        parser.add_argument("--goal", choices=GOALS, default="balanced")
         parser.add_argument("--language", choices=_LANGUAGES, default="zh")
         parser.add_argument("--need", choices=tuple(NEEDS), default="chat")
         for key, default in _DEFAULTS.items():
@@ -151,6 +158,7 @@ class Record:
         variant = row.get("variant") or {}
         settings = report["settings"]
         self.run = report["run"]
+        self.index = index
         self.id = f"{self.run}-{index}"
         created = datetime.fromisoformat(report["created"])
         if not created.tzinfo:
@@ -481,7 +489,11 @@ def _models(records, need):
     return results
 
 
-def analyze(reports, *, need="chat", language="zh", **options):
+def analyze(reports, *, need="chat", language="zh", goal="balanced", **options):
+    from .advisor_tuning import recommend
+
+    if goal not in GOALS:
+        raise ValueError("Invalid tuning goal")
     prices = _prices(options)
     if need not in NEEDS or language not in _LANGUAGES:
         raise ValueError("Invalid need or language")
@@ -513,6 +525,8 @@ def analyze(reports, *, need="chat", language="zh", **options):
         "skipped": skipped,
         "need": need,
         "settings": prices,
+        "goal": goal,
+        "recommendations": recommend(records, goal, need, prices["max_p95"]),
         "choices": _choices(records, prices["max_p95"]),
         "costs": cost,
         "models": _models(records, need),
@@ -614,7 +628,25 @@ def _sweep(args, home):
             }
     request._advisor = True
     report = lab_cli.dispatch(request, home)
-    result = analyze([report], need=args.need, language=args.language, **_options(args))
+    result = analyze(
+        [report],
+        need=args.need,
+        language=args.language,
+        goal=args.goal,
+        **_options(args),
+    )
+    if args.verify and result["recommendations"]:
+        from .advisor_tuning import retest
+
+        index = result["recommendations"][0]["row"]
+        label = report["rows"][index]["variant"]["model"]
+        names = lab_models.select(args.backend, args.model, args.url, args.quant_sweep)
+        target = next(
+            (m for m in names if lab_models.label(args.backend, m) == label), None
+        )
+        result["verification"] = retest(
+            report, index, home, target, args.url, args.goal, False, bound=args.max_p95
+        )
     return dict(result, status=report["status"], suites=suites)
 
 
@@ -630,5 +662,6 @@ def handle(args, home):
         _history(home, args.runs),
         need=args.need,
         language=args.language,
+        goal=args.goal,
         **_options(args),
     )

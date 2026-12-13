@@ -9,7 +9,7 @@ private func adviceText(_ zh: String, _ en: String, _ ja: String, _ ko: String) 
     }
 }
 
-private func advisorName(_ key: String) -> String {
+func advisorName(_ key: String) -> String {
     switch key {
     case "batch": return adviceText("批量", "Batch", "バッチ", "배치")
     case "concurrency": return adviceText("并发", "Concurrency", "並列数", "동시 요청")
@@ -32,7 +32,7 @@ private func advisorName(_ key: String) -> String {
     }
 }
 
-private func amount(_ value: Double?) -> String {
+func advisorAmount(_ value: Double?) -> String {
     value.map { String(format: "%.4g", $0) } ?? "—"
 }
 
@@ -49,6 +49,8 @@ struct AdvisorPanel: View {
     @State private var manual = false
     @State private var expanded = false
     @State private var view = 0
+    @State private var section = 0
+    @AppStorage("advisorGoal") private var goal = "balanced"
     @State private var limit = 20
 
     private var title: String {
@@ -57,7 +59,29 @@ struct AdvisorPanel: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 16) {
+            Picker("", selection: $section) {
+                Text(title).tag(0)
+                Text(tr("性能医生", "Performance Doctor")).tag(1)
+                Text(tr("兼容性矩阵", "Compatibility map")).tag(2)
+                Text(tr("选购与升级", "Mac shopping")).tag(3)
+                Text(tr("容量模拟", "Capacity")).tag(4)
+            }.pickerStyle(.segmented).disabled(app.busy)
+            switch section {
+            case 1: PerformanceDoctorPanel()
+            case 2: AdvisorHardwarePanel(mode: "compatibility")
+            case 3: AdvisorHardwarePanel(mode: "shopping")
+            case 4: AdvisorHardwarePanel(mode: "simulate")
+            default: tuning
+            }
+        }
+    }
+
+    private var tuning: some View {
+        VStack(alignment: .leading, spacing: 16) {
             controls
+            if let options = report?.recommendations {
+                TuningActions(options: options, synthetic: report?.synthetic == true)
+            }
             costPanel
             if let result = report {
                 if result.synthetic {
@@ -69,12 +93,15 @@ struct AdvisorPanel: View {
                 results(result)
             }
         }
-        .disabled(app.busy)
         .onAppear { if report == nil { refresh() } }
     }
 
     private var controls: some View {
         Panel(title, icon: "slider.horizontal.3") {
+            Picker(tr("目标", "Goal"), selection: $goal) {
+                ForEach(TuningOption.goals, id: \.self) { Text(TuningOption.title($0)).tag($0) }
+            }.pickerStyle(.segmented)
+                .onChange(of: goal) { _ in refresh() }
             HStack {
                 Picker(tr("用途", "Workload"), selection: $need) {
                     ForEach(AdvisorNeed.allCases) { item in Text(advisorName(item.rawValue)).tag(item) }
@@ -109,7 +136,7 @@ struct AdvisorPanel: View {
                             "モデルと接続先を保持し、他の設定をリセットします。ラボで確認して開始し、完了後に現在のレポートを選択します。",
                             "선택한 모델과 백엔드를 유지하고 나머지 설정을 초기화합니다. 실험실에서 확인 및 시작 후 현재 보고서를 선택하세요."))
                 .font(.caption).foregroundStyle(.secondary)
-        }.textFieldStyle(.roundedBorder)
+        }.textFieldStyle(.roundedBorder).disabled(app.busy)
     }
 
     private func openSetup() {
@@ -131,7 +158,7 @@ struct AdvisorPanel: View {
     }
 
     private func refresh() {
-        var args = ["advisor", "--language", app.language, "--need", need.rawValue]
+        var args = ["advisor", "--language", app.language, "--need", need.rawValue, "--goal", goal]
         let ids = runs.trimmingCharacters(in: .whitespacesAndNewlines)
         if !ids.isEmpty { args += ["--runs", ids] }
         if !p95.isEmpty { args += ["--max-p95", p95.replacingOccurrences(of: ",", with: ".")] }
@@ -196,22 +223,22 @@ struct AdvisorPanel: View {
             }.foregroundStyle(.secondary)
             GridRow {
                 Text("API")
-                Text(amount(costs.api.perMillion))
-                Text(amount(costs.api.monthly))
-                Text(amount(costs.api.annual))
+                Text(advisorAmount(costs.api.perMillion))
+                Text(advisorAmount(costs.api.monthly))
+                Text(advisorAmount(costs.api.annual))
             }
             GridRow {
                 Text(tr("本地", "Local"))
-                Text(amount(costs.local?.perMillion))
-                Text(amount(costs.local?.monthly))
-                Text(amount(costs.local?.annual))
+                Text(advisorAmount(costs.local?.perMillion))
+                Text(advisorAmount(costs.local?.monthly))
+                Text(advisorAmount(costs.local?.annual))
             }
         }.monospacedDigit()
         HStack {
-            Metric("token/J", amount(costs.tokensPerJoule))
-            Metric(adviceText("小时/天", "Hours/day", "時間/日", "시간/일"), amount(costs.hoursPerDay))
-            Metric(adviceText("年节省", "Saved/year", "年間節約額", "연간 절감액"), amount(costs.annualSavings))
-            Metric(adviceText("回本天数", "Break-even days", "回収日数", "회수 일수"), amount(costs.breakEvenDays))
+            Metric("token/J", advisorAmount(costs.tokensPerJoule))
+            Metric(adviceText("小时/天", "Hours/day", "時間/日", "시간/일"), advisorAmount(costs.hoursPerDay))
+            Metric(adviceText("年节省", "Saved/year", "年間節約額", "연간 절감액"), advisorAmount(costs.annualSavings))
+            Metric(adviceText("回本天数", "Break-even days", "回収日数", "회수 일수"), advisorAmount(costs.breakEvenDays))
         }
         if let source = costs.source {
             Text([source, costs.model, costs.run].compactMap { $0 }.joined(separator: " · ")).font(.caption).textSelection(.enabled)
@@ -282,13 +309,13 @@ struct AdvisorPanel: View {
     }
 
     private func comparison(_ row: AdvisorReport.Comparison) -> some View {
-        let delta = row.metric == "accuracy" ? amount(row.difference * 100) + " pp" : amount(row.deltaPct) + "%"
+        let delta = row.metric == "accuracy" ? advisorAmount(row.difference * 100) + " pp" : advisorAmount(row.deltaPct) + "%"
         return VStack(alignment: .leading, spacing: 5) {
             Divider()
             Text([advisorName(row.axis), row.model, row.backend, labTitle(row.suite)].joined(separator: " · ")).bold()
             Text(row.fromVersion + " → " + row.toVersion)
             HStack {
-                Text(row.metric + " · " + amount(row.before) + " → " + amount(row.after))
+                Text(row.metric + " · " + advisorAmount(row.before) + " → " + advisorAmount(row.after))
                 Text(delta).bold()
                 Spacer()
                 if row.regression {
@@ -298,9 +325,9 @@ struct AdvisorPanel: View {
                 }
             }.monospacedDigit()
             Text("\(row.fromDate.prefix(10)) \(row.fromRun.prefix(8)) → \(row.toDate.prefix(10)) \(row.toRun.prefix(8)) · \(row.context) ctx")
-            Text("n=\(row.pairs) · ↑\(row.positive) ↓\(row.negative) =\(row.ties) · p=\(amount(row.p)) · Holm p=\(amount(row.adjustedP))")
+            Text("n=\(row.pairs) · ↑\(row.positive) ↓\(row.negative) =\(row.ties) · p=\(advisorAmount(row.p)) · Holm p=\(advisorAmount(row.adjustedP))")
             if let saved = row.savedGib, saved != 0 {
-                Text(adviceText("节省", "Saved", "節約量", "절감량") + " " + amount(saved) + " GiB")
+                Text(adviceText("节省", "Saved", "節約量", "절감량") + " " + advisorAmount(saved) + " GiB")
             }
         }.textSelection(.enabled)
     }
