@@ -20,3 +20,12 @@ jobs:
           localbench --version
           localbench lab-preview --backend demo --model demo:a --suite prefill --repeat 1
           codesign --verify --deep --strict /Applications/LocalBench.app
+      - name: Convert and import the local video fixture through the installed CLI
+        run: |
+          set -euo pipefail
+          export LOCALBENCH_HOME="$RUNNER_TEMP/cask-test"
+          fixture="$(brew --repo flamingoff/localbench)/tests/fixtures/pattern.mp4"
+          out="$RUNNER_TEMP/frames"
+          localbench media "$fixture" --frames 4 --out "$out" --prompt "How many frames?" --expected 4
+          test "$(shasum -a 256 "$out"/view-*.jpg | cut -d' ' -f1 | sort -u | wc -l)" -eq 4
+          localbench lab --backend demo --model demo:a --suite custom --dataset "$out/dataset.jsonl" --repeat 1
