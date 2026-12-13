@@ -386,6 +386,7 @@ $("refresh").onclick=async()=>{
     const data=JSON.parse(raw);
     if(!validSnapshot(data)) throw Error();
     board=data; items=board.entries; rawJSON=raw;
+    clearDraft(); $("scoreFile").value="";
     rebuild(); catalogPage=0; filters={}; page=0; mode=board.stats.ranked?"ranked":"all";
     cohort=""; left=""; right=""; device="";
     $("source").hidden=true;
@@ -395,7 +396,7 @@ $("refresh").onclick=async()=>{
     status.textContent=t("更新失败，已保留本页快照。","Could not refresh. The current snapshot is still available.");
   } finally { $("refresh").disabled=false; }
 };
-const original="<!doctype html>\n"+document.documentElement.outerHTML;
+const original="<!doctype html>\n"+document.documentElement.outerHTML.replace('id="directory"','id="directory" hidden');
 $("saveHTML").onclick=()=>download("LocalBench.html",original.replace(originalJSON,()=>rawJSON.replaceAll("<","\\u003c").replaceAll(">","\\u003e").replaceAll("&","\\u0026")),"text/html;charset=utf-8");
 $("copyCmd").onclick=e=>copy($("cmd").textContent,e.currentTarget);
 $("language").onclick=()=>{zh=!zh;render();updatePrivacy();route();};

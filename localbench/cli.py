@@ -15,10 +15,10 @@ from pathlib import Path
 from zoneinfo import ZoneInfoNotFoundError
 
 from . import __version__, adapters, capacity, engine, planning, report, simulation, review, advisor, community_api
-from . import extensions, certificate, doctor_tools
+from . import extensions, certificate, doctor_tools, standards
 from .schedule import Window
 
-_PLUGINS = (review, extensions, certificate, doctor_tools)
+_PLUGINS = (review, extensions, certificate, doctor_tools, standards)
 from .storage import Store
 
 

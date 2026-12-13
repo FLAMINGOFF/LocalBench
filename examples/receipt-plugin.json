@@ -1,0 +1,10 @@
+{
+  "schema": "localbench.tasks/1",
+  "id": "receipt",
+  "version": "1.0.0",
+  "license": "MIT",
+  "cases": [
+    {"id": "sum", "language": "en", "prompt": "The invoice includes a $19 notebook, two $4 pens and a $3 discount. Reply only with the total in dollars as an integer.", "expected": 24, "rubric": "number", "tolerance": 0},
+    {"id": "filter", "language": "zh", "prompt": "报销单包含早餐 26 元、公交 7 元和晚餐 35 元。只报销餐饮，请只输出可报销金额的整数。", "expected": "61", "rubric": "exact"}
+  ]
+}

@@ -737,7 +737,7 @@ class Dataset:
         self.has_tools = False
         digests = []
         for row in iter_cases("custom", **self._options):
-            self.has_history |= bool(row.get("history"))
+            self.has_history |= bool(row.get("history") or row.get("turns"))
             self.has_audio |= bool(row.get("audio"))
             self.has_images |= bool(row.get("images"))
             self.has_tools |= bool(row.get("tools"))

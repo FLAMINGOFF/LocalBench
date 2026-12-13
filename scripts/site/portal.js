@@ -122,6 +122,7 @@ const scoreKeys=%%KEYS%%;
 async function inspectScore(raw){
   const r=JSON.parse(raw);
   if(JSON.stringify(Object.keys(r))!==JSON.stringify(scoreKeys)) throw Error();
+  if(!["model","chip","cohort","version","quantization"].every(k=>typeof r[k]==="string"&&r[k].length<=80)) throw Error();
   const parts=scoreKeys.map(k=>{
     const v=r[k];
     if(typeof v==="number"){
@@ -141,6 +142,7 @@ async function inspectScore(raw){
      ![r.total_s,r.ttft_s,r.generation_tps].every(n=>Number.isFinite(n)&&n>0)||
      r.ttft_s>r.total_s||r.generation_tps>100000||r.total_s<.0001||r.repeat!==r.sample_count||r.repeat<1||r.memory_gib<1) throw Error();
   if(r.signature!==null&&(!r.signature||Object.keys(r.signature).join(",")!=="key,sig"||
+    typeof r.signature.key!=="string"||typeof r.signature.sig!=="string"||
     !/^[A-Za-z0-9+/]{43}=$/.test(r.signature.key)||!/^[A-Za-z0-9+/]{86}==$/.test(r.signature.sig))) throw Error();
   const sealed=parts.filter((_,i)=>!["id","signature"].includes(scoreKeys[i]));
   if(await sha256("{"+sealed.join(",")+"}")!==r.id) throw Error();

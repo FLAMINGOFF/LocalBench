@@ -15,7 +15,8 @@ TASKS = {s[0] for s in advisor.NEEDS.values()}
 def recommend(records, goal, need, bound):
     groups = defaultdict(list)
     for r in records:
-        if r.identity.get("draft_digest"):continue
+        if r.identity.get("draft_digest"):
+            continue
         if (bound and (not r.p95 or r.p95 > bound)) or r.repeats < 2:
             continue
         if goal == "quality":
@@ -41,7 +42,8 @@ def recommend(records, goal, need, bound):
         groups[key].append(r)
     result = []
     for rows in groups.values():
-        if len(rows) < 2:
+        variants = {(r.context, r.named, r.revision, r.kv, r.width) for r in rows}
+        if len(rows) < 2 or len(variants) != len(rows):
             continue
 
         def score(r, goal=goal, rows=rows):
@@ -312,7 +314,12 @@ def retest(report, index, home, model, url, goal, dry_run=False, *, bound=None):
             r.input_tokens,
         )
 
-    if report["run"]==new["run"] or not a.signature or key(a) != key(b) or min(a.repeats, b.repeats) < 2:
+    if (
+        report["run"] == new["run"]
+        or not a.signature
+        or key(a) != key(b)
+        or min(a.repeats, b.repeats) < 2
+    ):
         return result
     if bound and (not b.p95 or b.p95 > bound):
         return dict(result, reason="latency_limit")

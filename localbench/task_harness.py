@@ -38,13 +38,13 @@ def _tag(value):
     return value
 
 
-def profile(fmt,task=None,split="test"):
+def profile(fmt,task=None,split=None):
     if fmt not in STANDARDS:
         raise ValueError("Unsupported standard")
     default={"ruler":"niah_single_1","longbench":"hotpotqa","bfcl":"simple_python",
              "mteb":"Banking77Classification.v2","livecodebench":"release_v5"}
     task=_tag(task or _LM.get(fmt,default.get(fmt,fmt)))
-    _tag(split)
+    split=_tag(split or ("validation" if fmt in ("c-eval","mmmu") else "test"))
     if fmt in _LM and task not in ([_LM[fmt]] if fmt!="aime" else ["aime","aime24","aime25"]):
         raise ValueError("Invalid lm-eval task variant")
     mode="predictions"
@@ -424,7 +424,7 @@ def _lm(obj,task):
     return dict(validation="aggregate_only",metrics=metrics,total=n)
 
 
-def _native(raw,plan,preds,files,index,folder):
+def _native(raw,plan,preds,files,index):
     fmt,task=plan["standard"],plan["task"]
     if fmt=="ifeval":
         return _strict(raw,preds,files["input.jsonl"])
@@ -490,6 +490,8 @@ def import_result(args):
     plan,sha,index,preds,files=_bundle(args.bundle,args.manifest_sha256)
     raw=_read(args.report)
     if args.normalized:
+        if not preds:
+            raise ValueError("Item imports require exported predictions")
         obj=task_imports._decode(raw)
         if obj["manifest_sha256"]!=sha or obj["standard"]!=plan["standard"] or obj["revision"]!=plan["revision"]:
             raise ValueError("Result and manifest mismatch")
@@ -502,7 +504,7 @@ def import_result(args):
         if metrics["predictions_sha256"]!=plan["files"][plan["prediction_file"]] or digest(_read(args.report))!=digest(raw):
             raise ValueError("SWE files changed")
     else:
-        metrics=_native(raw,plan,preds,files,index,args.bundle)
+        metrics=_native(raw,plan,preds,files,index)
     result=dict(standard=plan["standard"],task=plan["task"],revision=plan["revision"],split=plan["split"],
                 selected=len(index),manifest_sha256=sha,report_sha256=digest(raw),official_score=False,
                 externally_supplied=True,**metrics)

@@ -18,6 +18,11 @@ struct LabTuningPanel: View {
                         Text("한국어").tag("ko")
                     }
                 }
+                .onChange(of: app.labDraft.suites) { selected in
+                    if selected != [.custom] && ["ja", "ko"].contains(app.labDraft.tuning.taskLanguage) {
+                        app.labDraft.tuning.taskLanguage = "all"
+                    }
+                }
                 Picker(tr("难度", "Difficulty"), selection: $app.labDraft.tuning.difficulty) {
                     Text(tr("全部", "All")).tag("all")
                     Text(tr("简单", "Easy")).tag("easy")

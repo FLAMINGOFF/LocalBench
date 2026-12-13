@@ -167,12 +167,14 @@ def _shopping(home, a, size, bits, device):
                 "recommended": False,
             }
         )
-    base=rows[0]
+    base = rows[0]
     for item in rows:
-        item["net_delta"]=item["net"]-base["net"]
-        item["margin_delta_gib"]=item["projection"]["margin_gib"]-base["projection"]["margin_gib"]
-        if a.runtime in ("mlx","ollama") and a.slots>1:
-            item["candidate"]=False
+        item["net_delta"] = item["net"] - base["net"]
+        item["margin_delta_gib"] = (
+            item["projection"]["margin_gib"] - base["projection"]["margin_gib"]
+        )
+        if a.runtime in ("mlx", "ollama") and a.slots > 1:
+            item["candidate"] = False
     choices = [r for r in rows if r["candidate"]]
     if choices:
         # Ranking is by price subject to headroom. Show both cheapest and future-proof scenarios.
@@ -267,8 +269,8 @@ def calculate(home, a):
     memory = (
         a.memory if a.memory is not None else round((device.get("physical") or 0) / GIB)
     )
-    if a.command=="shopping":
-        memory=_offers(a)[0][1]
+    if a.command == "shopping":
+        memory = _offers(a)[0][1]
     if not (
         8 <= memory <= 4096
         and 1 <= size <= 2048
@@ -308,11 +310,19 @@ def calculate(home, a):
                     {"id": f"{n}B " + ("FP16" if b == 16 else f"Q{b}"), "cells": cells}
                 )
         # These flags describe LocalBench execution paths, independent of memory fit.
-        support=[]
+        support = []
         for name in RUNTIME.values():
-            support.append(dict(runtime=name,managed=name!="lmstudio",parallel=name in ("llama.cpp","lmstudio"),
-                explicit_kv=name=="llama.cpp",slots_supported=a.slots==1 or name in ("llama.cpp","lmstudio"),
-                source="lab_capabilities"))
+            support.append(
+                {
+                    "runtime": name,
+                    "managed": name != "lmstudio",
+                    "parallel": name in ("llama.cpp", "lmstudio"),
+                    "explicit_kv": name == "llama.cpp",
+                    "slots_supported": a.slots == 1
+                    or name in ("llama.cpp", "lmstudio"),
+                    "source": "lab_capabilities",
+                }
+            )
         result.update(
             support=support,
             contexts=contexts,

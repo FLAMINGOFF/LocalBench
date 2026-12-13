@@ -58,6 +58,15 @@ jobs:
       - name: Test SwiftUI protocol against installed CLI
         run: LOCALBENCH_CLI="$(command -v localbench)" LOCALBENCH_HOME="$RUNNER_TEMP/native-test" swift test --package-path macOS
       - run: xcrun swiftc -target arm64-apple-macos15.0 -parse-as-library -O macOS/Packaging/media.swift -o "$RUNNER_TEMP/localbench-media"
+      - name: Render SwiftUI light and dark flows from fixed inputs
+        run: |
+          set -euo pipefail
+          export LOCALBENCH_SCREENSHOTS="$RUNNER_TEMP/ui-qa" LOCALBENCH_HOME="$RUNNER_TEMP/test-profile"
+          export LOCALBENCH_CLI="$(command -v localbench)"
+          swift test --package-path macOS --filter ScreenshotTests
+          for name in home dark lab plan progress focus results charts; do
+            test -s "$LOCALBENCH_SCREENSHOTS/$name.png"
+          done
       - run: ./macOS/build-app.sh
   macos:
     runs-on: macos-15

@@ -26,16 +26,25 @@ final class ScreenshotTests: XCTestCase {
             throw XCTSkip("Run the screenshot test using an empty test preferences domain.")
         }
         app.showGuide = true
+        var sensors = [DashboardReading]()
+        for i in 0..<30 {
+            let t = Double(i)
+            let cpu = 36 + 9 * cos(0.56 * t) + 7 * sin(t)
+            let gpu = 22 + 11 * cos(t) + 48 * exp(-pow(t - 19, 2) / 33)
+            let memory = 40 + t / 3 + 1.5 * sin(t * 0.55)
+            sensors.append(DashboardReading(cpu: cpu, gpu: gpu, memory: memory))
+        }
+        app.dashboardMonitor.setFixture(sensors)
         app.device = try decode(Device.self, from: Data("""
         {"chip":"合成演示 · 示例设备","physical":34359738368,"available":25769803776,
-         "disk_free":274877906944,"metal":23622320128,"version":"0.6.0","os":"macOS · Synthetic demo"}
+         "disk_free":274877906944,"metal":23622320128,"version":"0.7.0","os":"macOS · Synthetic demo"}
         """.utf8))
         app.insights = try decode(Insights.self, from: Data("""
         {"chip":"Synthetic demo","memory_gib":32,"budget_gib":18,"reserve_gib":6,"available_gib":24,
          "families":[],"records":[],"trends":[],"comparisons":[],"recommendations":[],"caveat":""}
         """.utf8))
         let report = try Self.exampleReport()
-        let frames = ["home", "lab", "progress", "results", "charts", "plan"]
+        let frames = ["home", "lab", "progress", "focus", "results", "charts", "plan", "dark"]
         let gif = folder.appendingPathComponent("walkthrough.gif")
         let output = try XCTUnwrap(CGImageDestinationCreateWithURL(
             gif as CFURL, UTType.gif.identifier as CFString, frames.count, nil))
@@ -60,7 +69,7 @@ final class ScreenshotTests: XCTestCase {
         app.busy = false
         app.labPlan = nil
         switch name {
-        case "home": app.page = .home
+        case "home", "dark": app.page = .home
         case "lab":
             app.page = .lab
             app.labTab = .setup
@@ -69,9 +78,11 @@ final class ScreenshotTests: XCTestCase {
             {"models":2,"rows":12,"rounds":36,"cases":90,"requests":98,"soak_seconds":0,
              "warnings":["合成回放使用虚拟时间。"]}
             """.utf8))
-        case "progress":
+        case "progress", "focus":
             app.labLive = try Self.progress()
             app.running = true
+            app.focusRun = name == "focus"
+            app.runStarted = app.labLive.started
             app.busy = true
         case "results":
             app.labReport = report
@@ -94,7 +105,7 @@ final class ScreenshotTests: XCTestCase {
         }
         .environmentObject(app)
         .environment(\.locale, Locale(identifier: "zh-Hans"))
-        .environment(\.colorScheme, .light)
+        .environment(\.colorScheme, name == "dark" ? .dark : .light)
         .tint(.teal)
         .frame(width: size.width, height: size.height)
         .background(Color(nsColor: .windowBackgroundColor))
@@ -102,7 +113,7 @@ final class ScreenshotTests: XCTestCase {
         let window = NSWindow(contentRect: NSRect(origin: .zero, size: size),
                               styleMask: [.borderless], backing: .buffered, defer: false)
         window.isReleasedWhenClosed = false
-        window.appearance = NSAppearance(named: .aqua)
+        window.appearance = NSAppearance(named: name == "dark" ? .darkAqua : .aqua)
         window.contentView = host
         window.orderFront(nil)
         defer { window.orderOut(nil); window.close() }
@@ -170,7 +181,7 @@ final class ScreenshotTests: XCTestCase {
         let curve: [String: Any] = ["kind": "context", "model": "demo:a", "suite": "performance",
                                     "metric": "generation_tps", "points": points]
         let data: [String: Any] = [
-            "run": "synthetic-example", "created": "2026-01-01T12:00:00Z", "version": "0.6.0",
+            "run": "synthetic-example", "created": "2026-01-01T12:00:00Z", "version": "0.7.0",
             "backend": "demo", "status": "complete", "synthetic": true, "rows": rows,
             "settings": ["context": 8192, "repeat": 3, "seed": 42], "curves": [curve]
         ]

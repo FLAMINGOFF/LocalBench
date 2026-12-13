@@ -16,7 +16,7 @@ def register(command):
     export.add_argument("--format",choices=task_harness.STANDARDS,required=True)
     export.add_argument("--dataset",type=Path,required=True)
     export.add_argument("--revision",required=True,help="本地数据和评测器版本标签")
-    export.add_argument("--split",default="test")
+    export.add_argument("--split")
     export.add_argument("--task",help="指定子任务或数据集版本")
     export.add_argument("--limit",type=int)
     export.add_argument("--out",type=Path,required=True)

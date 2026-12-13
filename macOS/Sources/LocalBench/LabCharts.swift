@@ -91,7 +91,9 @@ private struct TelemetryPanel: View {
                 }.font(.callout).monospacedDigit()
                 LazyVGrid(columns: [GridItem(.adaptive(minimum: 182), spacing: 14)], spacing: 14) {
                     ForEach(LabSignal.allCases, id: \.rawValue) { signal in
-                        SignalTile(signal: signal, samples: samples)
+                        if (signal != .meter && signal != .experts) || samples.contains(where: { signal.value($0) != nil }) {
+                            SignalTile(signal: signal, samples: samples)
+                        }
                     }
                 }
                 if let summary {
@@ -125,7 +127,7 @@ private struct SignalTile: View {
         let values = samples.map { signal.value($0) }
         let known = values.compactMap { $0 }
         let times = samples.enumerated().map { $0.element.elapsedS ?? Double($0.offset) }
-        let tint = seriesColors[LabSignal.allCases.firstIndex(of: signal) ?? 0]
+        let tint = seriesColors[(LabSignal.allCases.firstIndex(of: signal) ?? 0) % seriesColors.count]
         VStack(alignment: .leading, spacing: 6) {
             Text(signal.title).font(.caption.bold()).foregroundStyle(.secondary)
             Text(labValue(values.last ?? nil, signal.unit, digits: 1))
