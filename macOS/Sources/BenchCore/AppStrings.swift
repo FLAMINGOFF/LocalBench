@@ -227,7 +227,7 @@ public func tr(_ zh: String, _ en: String) -> String {
         for table in translations {
             if let value = table[en], value.indices.contains(index) { return value[index] }
         }
-        return en
+        return chartsDynamic(en, index) ?? en
     default: return zh
     }
 }

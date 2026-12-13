@@ -65,7 +65,11 @@ extension Workspace {
     }
 
     var appVersion: String {
-        Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? device?.version ?? "0.5.0"
+        if Bundle.main.bundleIdentifier == "com.flamingoff.LocalBench",
+           let version = Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String {
+            return version
+        }
+        return device?.version ?? "0.5.0"
     }
 
     func checkVersion() {

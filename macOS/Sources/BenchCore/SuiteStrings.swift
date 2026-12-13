@@ -164,4 +164,9 @@ let suiteStrings: [String: [String]] = [
     "Check the comparison models and service URLs.": ["比較するモデルとサービスの URL を確認してください。", "비교 모델과 서비스 URL을 확인하세요."],
     "Synthetic and real models require separate runs.": ["模擬モデルと実際のモデルは別々に実行してください。", "시뮬레이션 모델과 실제 모델은 따로 실행하세요."],
     "Enter an absolute path to the local draft model.": ["ローカルドラフトモデルの絶対パスを入力してください。", "로컬 초안 모델의 절대 경로를 입력하세요."],
+    "Suite category": ["スイートの分類", "스위트 분류"],
+    "Speed": ["速度", "속도"],
+    "Skills": ["能力", "역량"],
+    "Media and retrieval": ["メディアと検索", "미디어 및 검색"],
+    "Clear": ["クリア", "지우기"],
 ]
