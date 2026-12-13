@@ -24,6 +24,7 @@ jobs:
       - name: Build disk image and verify installation
         run: ./macOS/build-dmg.sh
         env:
+          LOCALBENCH_VERIFIED_APP: ${{ runner.temp }}/LocalBench.app
           LOCALBENCH_TEST_GUI: '1'
           LB_CERT_P12_BASE64: ${{ github.ref == 'refs/heads/main' && secrets.LB_CERT_P12_BASE64 || '' }}
           LB_CERT_PASSWORD: ${{ github.ref == 'refs/heads/main' && secrets.LB_CERT_PASSWORD || '' }}
@@ -35,12 +36,10 @@ jobs:
           LOCALBENCH_COMMUNITY_TOKEN: ${{ github.token }}
         run: |
           set -euo pipefail
-          volume="$RUNNER_TEMP/board-volume"
-          mkdir -p "$volume" "$RUNNER_TEMP/board-test"
-          hdiutil attach -readonly -nobrowse -mountpoint "$volume" dist/LocalBench-arm64.dmg
-          trap 'hdiutil detach "$volume"' EXIT
           export LOCALBENCH_HOME="$RUNNER_TEMP/board-test"
-          "$volume/LocalBench.app/Contents/MacOS/localbench" community list --sync --json |
+          mkdir -p "$LOCALBENCH_HOME"
+          codesign --verify --deep --strict "$RUNNER_TEMP/LocalBench.app"
+          "$RUNNER_TEMP/LocalBench.app/Contents/MacOS/localbench" community list --sync --json |
             jq -e '.synced == true and (.entries | type == "array")'
       - name: Attest the disk image, inventory and build receipt
         if: github.ref == 'refs/heads/main'

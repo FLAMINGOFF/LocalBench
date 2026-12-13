@@ -13,10 +13,19 @@ python="$runtime/bin/python3.12"
 name=LocalBench-arm64.dmg
 mount="$work/volume"
 source Packaging/release-signing.sh
+# macOS sometimes holds a just-copied volume for a few seconds.
+detach_image() {
+    local delay
+    for delay in 1 2 4 8; do
+        if hdiutil detach "$mount"; then return 0; fi
+        sleep "$delay"
+    done
+    hdiutil detach "$mount"
+}
 cleanup() {
     finish_signing
     if [[ -d "$mount/LocalBench.app" ]]; then
-        hdiutil detach "$mount" || return
+        detach_image || return
     fi
     rm -rf "$work"
 }
@@ -92,7 +101,7 @@ hdiutil attach -readonly -nobrowse -mountpoint "$mount" "$work/$name"
 [[ $(readlink "$mount/Applications") == /Applications ]]
 installed="$work/安装测试 Applications/LocalBench.app"
 ditto "$mount/LocalBench.app" "$installed"
-hdiutil detach "$mount"
+detach_image
 
 echo "Checking the installed copy with isolated user data"
 cli="$installed/Contents/MacOS/localbench"
@@ -116,6 +125,12 @@ fi
 LOCALBENCH_CLI="$cli" LOCALBENCH_HOME="$work/state" PYTHONHOME=/invalid PYTHONPATH=/invalid \
     swift test
 codesign --verify --deep --strict --verbose "$installed"
+# Reuse the relocated copy for the separate network check in CI. The
+# application is never executed from a mounted disk image.
+if [[ -n "${LOCALBENCH_VERIFIED_APP:-}" ]]; then
+    [[ ! -e "$LOCALBENCH_VERIFIED_APP" ]]
+    ditto "$installed" "$LOCALBENCH_VERIFIED_APP"
+fi
 (cd "$work" && shasum -a 256 "$name" > "$name.sha256")
 cp "$resources/LocalBench.cdx.json" "$work/$name.cdx.json"
 cp "$resources/Third-Party Notices.txt" "$work/$name.licenses.txt"
