@@ -36,7 +36,10 @@ curl --fail --silent --show-error --location --retry 3 \
     "https://github.com/astral-sh/python-build-standalone/releases/download/20261211/$archive" \
     -o "$work/python.tar.zst"
 (cd "$work" && echo "$sha  python.tar.zst" | shasum -a 256 -c -)
-zstd -dc "$work/python.tar.zst" | tar -xf - -C "$work" python/install python/licenses python/PYTHON.json
+# BSD tar can finish a selective extraction before zstd writes the trailing
+# padding. Complete decompression first so pipefail cannot race the reader.
+zstd -d "$work/python.tar.zst" -o "$work/python.tar"
+tar -xf "$work/python.tar" -C "$work" python/install python/licenses python/PYTHON.json
 mv "$work/python/install" "$runtime"
 mv "$work/python/licenses" "$work/python/PYTHON.json" "$resources/"
 
