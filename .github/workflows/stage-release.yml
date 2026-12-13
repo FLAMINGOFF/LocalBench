@@ -1,0 +1,55 @@
+name: Attach verified DMG to a release draft
+on:
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: Existing version tag with an unpublished draft (vX.Y.Z)
+        required: true
+        type: string
+      run:
+        description: Successful main-branch Build and test macOS DMG run ID
+        required: true
+        type: string
+permissions:
+  contents: write
+  actions: read
+jobs:
+  attach:
+    if: github.ref == 'refs/heads/main' && github.actor == github.repository_owner
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    env:
+      GH_TOKEN: ${{ github.token }}
+      TAG: ${{ inputs.tag }}
+      RUN_ID: ${{ inputs.run }}
+    steps:
+      - name: Match the tested commit to the release tag
+        run: |
+          set -euo pipefail
+          [[ "$TAG" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ && "$RUN_ID" =~ ^[0-9]+$ ]]
+          repo="repos/$GITHUB_REPOSITORY"
+          sha=$(gh api "$repo/commits/$TAG" --jq .sha)
+          gh api "$repo/actions/runs/$RUN_ID" | jq -e --arg sha "$sha" --arg repo "$GITHUB_REPOSITORY" '
+            .conclusion == "success" and .head_sha == $sha and .head_branch == "main"
+            and .head_repository.full_name == $repo and .path == ".github/workflows/dmg.yml"
+            and (.event == "push" or .event == "workflow_dispatch")'
+          gh release view "$TAG" -R "$GITHUB_REPOSITORY" --json isDraft,assets |
+            jq -e '.isDraft and (.assets | length == 0)'
+      - name: Check both digests and attach the existing build without publishing
+        run: |
+          set -euo pipefail
+          api="repos/$GITHUB_REPOSITORY/actions"
+          artifact=$(gh api "$api/runs/$RUN_ID/artifacts" | jq -ce '
+            [.artifacts[] | select(.name == "LocalBench-arm64" and .expired == false)]
+            | select(length == 1) | .[0]')
+          id=$(jq -r .id <<<"$artifact")
+          digest=$(jq -r '.digest | sub("^sha256:"; "")' <<<"$artifact")
+          [[ "$digest" =~ ^[0-9a-f]{64}$ ]]
+          gh api "$api/artifacts/$id/zip" > build.zip
+          echo "$digest  build.zip" | sha256sum --check -
+          dmg=LocalBench-arm64.dmg
+          unzip -p build.zip "$dmg" > "$dmg"
+          unzip -p build.zip "$dmg.sha256" > "$dmg.sha256"
+          sha256sum "$dmg" | diff -u "$dmg.sha256" -
+          cat "$dmg.sha256"
+          gh release upload "$TAG" "$dmg" "$dmg.sha256" -R "$GITHUB_REPOSITORY"
