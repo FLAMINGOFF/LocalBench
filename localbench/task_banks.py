@@ -67,6 +67,8 @@ def _candidates(suite,r,png,function):
             items=methods[suite](r)
         elif suite in ("chart","ocr","vision"):
             items=getattr(task_images,suite)(r,png)
+            if suite=="vision":
+                items[0],items[1]=items[1],items[0]
         elif suite in ("tools","agent","multitool"):
             items=task_workflow.workflow(r,suite,function)
         elif suite=="english":

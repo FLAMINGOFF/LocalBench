@@ -20,7 +20,7 @@ from decimal import Decimal, InvalidOperation
 from itertools import islice
 from pathlib import Path
 
-from . import task_banks, task_imports, task_quality, task_media
+from . import task_audit, task_banks, task_imports, task_quality, task_media
 from .suites import equal_result
 from .task_banks import BANK_SIZES
 from .task_imports import FORMATS
@@ -34,6 +34,15 @@ _MIB = 1024 * 1024
 _MAX_IMAGE = 4 * _MIB
 _MAX_LINE = 64 * 1024
 _PNG = b"\x89PNG\r\n\x1a\n"
+
+
+def audit(suite, *,seed=42,context=8192,dataset=None,format=None,limit=0,language="all",difficulty="all"):
+    cases=iter_cases(suite,seed=seed,context=context,dataset=dataset,format=format,limit=limit,language=language,difficulty=difficulty)
+    return dict(suite=suite,version=VERSION,**task_audit.inspect_cases(cases))
+
+
+def calibrate(reports):
+    return task_audit.calibrate(reports)
 
 
 def convert_media(source, *, out, prompt, expected, frames=4, page=1):
@@ -159,7 +168,7 @@ def _custom(dataset):
     root = path.parent.resolve()
     data = _read(path, 4 * _MIB)
     cases, seen, image_bytes = [], set(), 0
-    allowed = {"id", "prompt", "expected", "answer", "rubric", "tolerance", "image", "images", "language", "difficulty", "audio", "frames", "history", "pair", "family"}
+    allowed = {"id", "prompt", "expected", "answer", "rubric", "tolerance", "image", "images", "language", "difficulty", "audio", "frames", "history", "pair", "family", "source_type"}
     for line, raw in enumerate(data.splitlines(), 1):
         if not raw.strip():
             continue
@@ -203,6 +212,10 @@ def _custom(dataset):
                     if row[attr] not in choices:
                         raise ValueError
                     case[attr]=row[attr]
+            if "source_type" in row:
+                if row["source_type"] not in ("authored","generated","user_reviewed","imported"):
+                    raise ValueError
+                case["source_type"]=row["source_type"]
             for attr in ("pair","family"):
                 if attr in row:
                     if not isinstance(row[attr],str) or not re.fullmatch(r"[a-zA-Z0-9_-][a-zA-Z0-9_.-]{0,63}",row[attr]):
@@ -332,7 +345,7 @@ def _long(rng, context, count, language, difficulty):
         if language not in ("all",lang) or difficulty not in ("all",level):
             continue
         if lang=="zh":
-            prefix=f"库存台账 {salt}。bin 是货位，crate 是箱，route 是路线，count 是库存。\\n"
+            prefix=f"库存台账 {salt}。bin 是货位，crate 是箱，route 是路线，count 是库存。\n"
             suffix=(
                 f"按顺序给出货位 {targets} 的库存数量，只输出整数 JSON 数组。" if index<2 else
                 f"从订单 {keys[0]} 查找对应的箱号和路线，只写最终的 depot 编号。" if index==2 else

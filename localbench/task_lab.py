@@ -142,17 +142,17 @@ def _engineering(r, level, zh, variation=0):
     if variation%3:
         limit = old+new
         if variation%3==1:
-            initial = {"settings.py":f"CAP = {old}\\n","policy.py":f"def allow(n):\\n    return n < {old}\\n",
-                       "checks.py":f"assert not allow({old})\\n"}
-            target = {"settings.py":f"CAP = {limit}\\n","policy.py":f"def allow(n):\\n    return n <= {limit}\\n",
-                      "checks.py":f"assert allow({limit})\\n"}
+            initial = {"settings.py":f"CAP = {old}\n","policy.py":f"def allow(n):\n    return n < {old}\n",
+                       "checks.py":f"from policy import allow\nassert not allow({old})\n"}
+            target = {"settings.py":f"CAP = {limit}\n","policy.py":f"def allow(n):\n    return n <= {limit}\n",
+                      "checks.py":f"from policy import allow\nassert allow({limit})\n"}
             issue=(f"将所有上限及其边界测试改为 {limit}，使用 <= 并断言等于上限时通过。" if zh else
                    f"Change every limit including its test to {limit}, use <= and assert the boundary passes.")
         else:
-            initial = {"model.py":f"def {key}(n):\\n    return n * {old}\\n",
-                       "examples.txt":f"{key}(2) = {2*old}\\n", "tests.py": f"assert {key}(3) == {3*old}\\n"}
-            target = {"model.py":f"def {key}(n):\\n    return n * {new}\\n",
-                      "examples.txt":f"{key}(2) = {2*new}\\n", "tests.py": f"assert {key}(3) == {3*new}\\n"}
+            initial = {"model.py":f"def {key}(n):\n    return n * {old}\n",
+                       "examples.txt":f"{key}(2) = {2*old}\n", "tests.py": f"from model import {key}\nassert {key}(3) == {3*old}\n"}
+            target = {"model.py":f"def {key}(n):\n    return n * {new}\n",
+                      "examples.txt":f"{key}(2) = {2*new}\n", "tests.py": f"from model import {key}\nassert {key}(3) == {3*new}\n"}
             issue=(f"把乘数修改为 {new}，更新示例和测试中的预期数值。" if zh else
                    f"Set the multiplier to {new}, then correct the numeric example and test expectation.")
     rule = (

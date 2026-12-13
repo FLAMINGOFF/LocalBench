@@ -291,9 +291,9 @@ class Runner:
             self.custom = tasks.Dataset(args.dataset, args.format, args.limit, **self.filters)
             if not self.custom:
                 raise ValueError("没有可用的题目")
-            if (self.custom.has_images or self.custom.has_audio) and any(
+            if (self.custom.has_images or self.custom.has_audio or self.custom.has_history) and any(
                     j.backend not in (*SERVICES, "demo") for j in self.jobs):
-                raise ValueError("图片题集需要本机视觉服务")
+                raise ValueError("媒体或多轮题集需要兼容的本机服务")
         self.dataset_digest = _digest(self.custom.digests if self.custom else [])
         if frozen and (frozen["version"] != __version__ or frozen["dataset"] != self.dataset_digest):
             raise ValueError("版本、题库或本地图片已变化，请新建评测")

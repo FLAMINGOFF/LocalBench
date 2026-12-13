@@ -188,6 +188,7 @@ def evaluate(data):
     data["scores"] = [{"axis": k, "weight": WEIGHTS[k], "value": round(v, 2) if v is not None else None}
                       for k, v in scores.items()]
     data["missing_reasons"] = {k: _missing(data, k) for k, v in scores.items() if v is None}
+    data["missing"] = list(data["missing_reasons"])
     data["model_score"] = None
     if all(scores[k] is not None for k in MODEL_WEIGHTS):
         data["model_score"] = round(sum(scores[k] * w for k, w in MODEL_WEIGHTS.items()) / 100, 2)

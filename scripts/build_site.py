@@ -27,15 +27,24 @@ def digest(b: bytes) -> str:
     return base64.b64encode(hashlib.sha256(b).digest()).decode("ascii")
 
 
-def snapshot(*, sync: bool = False, source: Path | None = None, cache=None, full=False, registry=None) -> dict:
+def snapshot(
+    *,
+    sync: bool = False,
+    source: Path | None = None,
+    cache=None,
+    full=False,
+    registry=None,
+) -> dict:
     """Use the production importer in an isolated, disposable workspace."""
     if sync and source is not None:
         raise ValueError("Choose public GitHub issues or an offline preview")
     if not sync and (cache or full):
         raise ValueError("--cache and --full require --sync")
     with tempfile.TemporaryDirectory(prefix="localbench-site-") as tmp:
-        result = community.board(Path(cache or tmp), source=source, sync=sync, full=full)
-    decisions, metadata = community_review.load(registry or ASSETS/"registry.json")
+        result = community.board(
+            Path(cache or tmp), source=source, sync=sync, full=full
+        )
+    decisions, metadata = community_review.load(registry or ASSETS / "registry.json")
     candidates = []
     profiles = defaultdict(list)
     groups = defaultdict(list)
@@ -53,7 +62,7 @@ def snapshot(*, sync: bool = False, source: Path | None = None, cache=None, full
         if sync and (entry["source"] != "github" or not entry.get("issue")):
             raise ValueError("Expected a validated GitHub issue")
         candidates.append(entry)
-    entries, reviews = community_review.apply(candidates,decisions)
+    entries, reviews = community_review.apply(candidates, decisions)
     for entry in entries:
         if entry.get("signature") and entry["review"] in {"trusted", "signed"}:
             key = base64.b64decode(entry["signature"]["key"], validate=True)
@@ -81,7 +90,7 @@ def snapshot(*, sync: bool = False, source: Path | None = None, cache=None, full
         "generated": datetime.now(UTC).isoformat(timespec="seconds"),
         "source": "github" if sync else "preview" if source else "offline",
         "entries": entries,
-        "catalog": community_api.catalog(entries,metadata),
+        "catalog": community_api.catalog(entries, metadata),
         "reviews": reviews,
         "profiles": dict(profiles),
         "stats": stats,
@@ -94,7 +103,9 @@ def encode(data):
     )
 
 
-def build(out: Path, *, sync=False, source=None, cache=None, full=False, registry=None) -> dict:
+def build(
+    out: Path, *, sync=False, source=None, cache=None, full=False, registry=None
+) -> dict:
     data = snapshot(sync=sync, source=source, cache=cache, full=full, registry=registry)
 
     def read(name):
@@ -122,16 +133,24 @@ def build(out: Path, *, sync=False, source=None, cache=None, full=False, registr
         payload = data if name == "scores" else data[name]
         (api / f"{name}.json").write_text(encode(payload) + "\n", encoding="utf8")
     # Reconcile generated resources so closed issues leave no old badge or detail.
-    version=out/"api"/"v2"
-    written=set()
-    for name,body in community_api.resources(data):
-        path=version/name
-        path.parent.mkdir(parents=True,exist_ok=True)
-        path.write_text((body if name.endswith(".svg") else encode(body))+"\n",encoding="utf8")
+    version = out / "api" / "v2"
+    written = set()
+    for name, body in community_api.resources(data):
+        path = version / name
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(
+            (body if name.endswith(".svg") else encode(body)) + "\n", encoding="utf8"
+        )
         written.add(path)
-    for folder in ("pages","filters","profiles","scores","badges"):
-        for path in (version/folder).rglob("*"):
-            if path not in written and path.is_file() and re.fullmatch(r"(?:[0-9]{1,10}\.json|[a-f0-9]{64}\.(?:json|svg))",path.name):
+    for folder in ("pages", "filters", "profiles", "scores", "badges"):
+        for path in (version / folder).rglob("*"):
+            if (
+                path not in written
+                and path.is_file()
+                and re.fullmatch(
+                    r"(?:[0-9]{1,10}\.json|[a-f0-9]{64}\.(?:json|svg))", path.name
+                )
+            ):
                 path.unlink()
     (out / ".nojekyll").touch()
     (out / "index.html").write_text(page, encoding="utf8")
@@ -148,12 +167,25 @@ def main():
     mode.add_argument(
         "--source", type=Path, help="Private offline preview from a community file"
     )
-    parser.add_argument("--cache",type=Path,help="Dedicated incremental public issue cache")
-    parser.add_argument("--full",action="store_true",help="Reconcile deleted or transferred issues")
-    parser.add_argument("--registry",type=Path,help="Signed review and model metadata registry")
+    parser.add_argument(
+        "--cache", type=Path, help="Dedicated incremental public issue cache"
+    )
+    parser.add_argument(
+        "--full", action="store_true", help="Reconcile deleted or transferred issues"
+    )
+    parser.add_argument(
+        "--registry", type=Path, help="Signed review and model metadata registry"
+    )
     args = parser.parse_args()
     try:
-        data = build(args.out, sync=args.sync, source=args.source,cache=args.cache,full=args.full,registry=args.registry)
+        data = build(
+            args.out,
+            sync=args.sync,
+            source=args.source,
+            cache=args.cache,
+            full=args.full,
+            registry=args.registry,
+        )
     except (ValueError, OSError, RuntimeError) as exc:
         parser.error(str(exc))
     print(

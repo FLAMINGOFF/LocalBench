@@ -163,7 +163,6 @@ def _summary(data):
         if weakest["value"] < 100:
             issues.append(weakest["axis"])
     data["bottlenecks"] = list(dict.fromkeys(issues))
-    data["missing"] = [s["axis"] for s in data["scores"] if s["value"] is None]
     data["regressions"], data["previous"] = [], None
     return data
 

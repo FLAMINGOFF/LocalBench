@@ -189,7 +189,11 @@ def preview(args, db):
     jobs = lab_plan.plan(args)
     counts = {}
     if "custom" in args.suite:
-        counts["custom"] = len(tasks.Dataset(args.dataset, args.format, args.limit, args.task_language, args.difficulty))
+        dataset = tasks.Dataset(args.dataset, args.format, args.limit, args.task_language, args.difficulty)
+        if (dataset.has_images or dataset.has_audio or dataset.has_history) and any(
+                j.backend not in (*lab_plan.SERVICES, "demo") for j in jobs):
+            raise ValueError("媒体或多轮题集需要兼容的本机服务")
+        counts["custom"] = len(dataset)
     estimates = _estimates(db, args)
     rows = cases = requests = soak = 0
     estimate = 0.
