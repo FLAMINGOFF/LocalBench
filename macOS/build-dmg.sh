@@ -48,8 +48,13 @@ codesign --force --timestamp=none --sign - "$app/Contents/MacOS/localbench"
 codesign --force --timestamp=none --sign - "$app"
 codesign --verify --deep --strict --verbose "$app"
 
+# Catch errors in native modules before spending time building the image.
+mkdir "$work/preflight"
+HOME="$work/preflight" "$app/Contents/MacOS/localbench" doctor --json > "$work/preflight.json"
+env -i HOME="$work/preflight" PATH=/usr/bin:/bin HF_HUB_OFFLINE=1 \
+    "$python" -I -B Packaging/verify.py "$app" "$work/preflight.json"
 ln -s /Applications "$stage/Applications"
-hdiutil create -volname LocalBench -format UDZO -fs HFS+ -srcfolder "$stage" "$work/$name"
+hdiutil create -volname LocalBench -format ULFO -fs HFS+ -srcfolder "$stage" "$work/$name"
 hdiutil verify "$work/$name"
 hdiutil attach -readonly -nobrowse -mountpoint "$mount" "$work/$name"
 [[ $(readlink "$mount/Applications") == /Applications ]]

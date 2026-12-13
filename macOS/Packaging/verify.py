@@ -1,32 +1,36 @@
 """Smoke-test the relocated app using its own Python and a clean home."""
 
-from importlib import metadata
 import json
 import os
-from pathlib import Path
 import plistlib
 import subprocess
 import sys
 import time
+from importlib import metadata
+from pathlib import Path
 
-import localbench
 import numpy
 import psutil
 import sentencepiece
 import tokenizers
 
+import localbench
+
 
 def verify():
-    contents = Path(sys.argv[1]) / "Contents"
+    contents = Path(sys.argv[1]).resolve(strict=True) / "Contents"
     manifest = plistlib.loads((contents / "Info.plist").read_bytes())
     gui = contents / "MacOS" / manifest["CFBundleExecutable"]
     cli = contents / "MacOS/localbench"
     runtime = contents / "Resources/runtime"
     assert gui.is_file() and not gui.samefile(cli)
-    assert Path(sys.executable).is_relative_to(runtime)
+    # /var is a symlink to /private/var. The interpreter and imported
+    # modules can legitimately use different spellings of the same path.
+    assert Path(sys.executable).resolve(strict=True).is_relative_to(runtime), sys.executable
     assert sys.flags.isolated and sys.dont_write_bytecode
     for module in (localbench, numpy, psutil, sentencepiece, tokenizers):
-        assert Path(module.__file__).is_relative_to(runtime)
+        location = Path(module.__file__).resolve(strict=True)
+        assert location.is_relative_to(runtime), (module.__name__, location, runtime)
     doctor = json.loads(Path(sys.argv[2]).read_text())
     assert doctor["version"] == manifest["CFBundleShortVersionString"] == localbench.__version__
     assert doctor["mlx_lm"] == metadata.version("mlx") == metadata.version("mlx-metal") == "0.32.2"

@@ -1,11 +1,11 @@
 """Stage a private Python distribution in a fresh app and audit its contents."""
 
-from importlib import metadata
-from pathlib import Path
 import shutil
 import subprocess
 import sys
 import tomllib
+from importlib import metadata
+from pathlib import Path
 
 
 def main():
