@@ -1,8 +1,9 @@
 """Paired tests for repeatable Lab prompts. Each question contributes one vote."""
+
 from __future__ import annotations
 
-from collections import defaultdict
 import math
+from collections import defaultdict
 from statistics import fmean, median
 
 from . import community
@@ -18,13 +19,18 @@ def _sign_p(positive, negative):
     k = min(positive, negative)
     if n < 2:
         return None
-    term = math.exp(math.lgamma(n + 1) - math.lgamma(n - k + 1) - math.lgamma(k + 1) - n * math.log(2))
+    term = math.exp(
+        math.lgamma(n + 1)
+        - math.lgamma(n - k + 1)
+        - math.lgamma(k + 1)
+        - n * math.log(2)
+    )
     tail = term
     while k and term > tail * 1e-16:
         term *= k / (n - k + 1)
         tail += term
         k -= 1
-    return min(1., 2 * tail)
+    return min(1.0, 2 * tail)
 
 
 def paired(left, right):
@@ -34,28 +40,44 @@ def paired(left, right):
     delta = [right[k] - left[k] for k in left]
     a, b = fmean(left.values()), fmean(right.values())
     up, down = sum(d > 0 for d in delta), sum(d < 0 for d in delta)
-    return dict(before=a, after=b, difference=b - a, median_difference=median(delta),
-                delta_pct=(b / a - 1) * 100 if a else None, pairs=len(delta),
-                positive=up, negative=down, ties=len(delta)-up-down,
-                p=_sign_p(up, down), adjusted_p=None)
+    return {
+        "before": a,
+        "after": b,
+        "difference": b - a,
+        "median_difference": median(delta),
+        "delta_pct": (b / a - 1) * 100 if a else None,
+        "pairs": len(delta),
+        "positive": up,
+        "negative": down,
+        "ties": len(delta) - up - down,
+        "p": _sign_p(up, down),
+        "adjusted_p": None,
+    }
 
 
 def adjust(tests):
     """Holm correction across every test in this report, before any display filters."""
     eligible = sorted((r for r in tests if r["p"] is not None), key=lambda r: r["p"])
-    upper = 0.
+    upper = 0.0
     for i, test in enumerate(eligible):
         upper = max(upper, test["p"] * (len(eligible) - i))
-        test["adjusted_p"] = min(1., upper)
+        test["adjusted_p"] = min(1.0, upper)
     for test in tests:
         sign = 1 if test["metric"] == "ttft_s" else -1
-        size = test["difference"] * 100 if test["metric"] == "accuracy" else test["delta_pct"]
+        size = (
+            test["difference"] * 100
+            if test["metric"] == "accuracy"
+            else test["delta_pct"]
+        )
         threshold = 5 if test["metric"] == "accuracy" else 10
         drop = size is not None and sign * size >= threshold - 1e-9
         significant = test["adjusted_p"] is not None and test["adjusted_p"] <= 0.05
         direction = sign * (test["positive"] - test["negative"])
-        test.update(significant=significant, regression=bool(drop and significant and direction > 0),
-                    watch=bool(drop and not (significant and direction > 0)))
+        test.update(
+            significant=significant,
+            regression=bool(drop and significant and direction > 0),
+            watch=bool(drop and not (significant and direction > 0)),
+        )
 
 
 def units(row, repeats):
@@ -84,7 +106,9 @@ def units(row, repeats):
             seen.add((n, slot))
             call = sample["calls"][0]
             tokens = [call.get(k) for k in ("prompt_tokens", "completion_tokens")]
-            if not all(community._integer(t, 1, 2**24) for t in tokens) or call.get("truncated"):
+            if not all(community._integer(t, 1, 2**24) for t in tokens) or call.get(
+                "truncated"
+            ):
                 return None, {}
             source = call.get("generation_source")
             groups[n].append((slot, digest, *tokens, call.get("cache_hits"), source))
@@ -106,7 +130,8 @@ def units(row, repeats):
         if any(len(v) != repeats for v in values["accuracy"].values()):
             return None, {}
         return community._digest(sorted(values["accuracy"])), {
-            "accuracy": {k: fmean(v) for k, v in values["accuracy"].items()}}
+            "accuracy": {k: fmean(v) for k, v in values["accuracy"].items()}
+        }
     signatures = []
     width = len(groups[1])
     for n in range(1, repeats + 1):
@@ -142,9 +167,24 @@ def contrast(a, b, axis):
         key = "kv_estimate_bytes" if axis == "kv" else "weights"
         large, small = a.identity.get(key), b.identity.get(key)
         if all(community._integer(n, 1, 2**46) for n in (large, small)):
-            saved = (large-small) / (1 << 30)
-        results.append(dict(**test, axis=axis, metric=metric, model=b.label, backend=b.backend, suite=b.suite,
-                            context=b.context, from_run=a.run, to_run=b.run, from_date=a.date, to_date=b.date,
-                            from_version=a.version_label(axis), to_version=b.version_label(axis), saved_gib=saved,
-                            id=community._digest([a.id, b.id, axis, metric])))
+            saved = (large - small) / (1 << 30)
+        results.append(
+            dict(
+                **test,
+                axis=axis,
+                metric=metric,
+                model=b.label,
+                backend=b.backend,
+                suite=b.suite,
+                context=b.context,
+                from_run=a.run,
+                to_run=b.run,
+                from_date=a.date,
+                to_date=b.date,
+                from_version=a.version_label(axis),
+                to_version=b.version_label(axis),
+                saved_gib=saved,
+                id=community._digest([a.id, b.id, axis, metric]),
+            )
+        )
     return results

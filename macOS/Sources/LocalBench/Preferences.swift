@@ -26,6 +26,9 @@ struct PreferencesPage: View {
                     if let message = app.notificationMessage { Text(message).foregroundStyle(.secondary) }
                     Button(tr("重新显示入门引导", "Show the getting started guide")) {
                         UserDefaults.standard.set(false, forKey: "guideViewed")
+                        let defaults = UserDefaults.standard
+                        let hidden = HomeTile.hidden(defaults.string(forKey: "dashboardHidden") ?? "")
+                        defaults.set(hidden.subtracting([.guide]).map(\.rawValue).joined(separator: ","), forKey: "dashboardHidden")
                         app.showGuide = true
                         app.page = .home
                     }

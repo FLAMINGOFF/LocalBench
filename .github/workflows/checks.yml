@@ -45,6 +45,8 @@ jobs:
           set -euo pipefail
           hw="$RUNNER_TEMP/localbench-hardware"
           xcrun swiftc -O -target arm64-apple-macos15.0 -framework Accelerate -framework Metal -framework MetalPerformanceShaders macOS/Tools/CheckupHardware.swift -o "$hw"
+          LOCALBENCH_HARDWARE_TOOL="$hw" localbench checkup --hardware-only --mode quick --json |
+            jq -e '.hardware.measured.cpu > 0 and .hardware.measured.attention > 0 and .hardware.measured.copy > 0'
           "$hw" cpu 1 > "$RUNNER_TEMP/cpu.json"
           "$hw" attention 1 > "$RUNNER_TEMP/attention.json"
           if localbench doctor --json | jq -e '.metal > 0' >/dev/null; then

@@ -29,7 +29,7 @@ SUITES = ("math", "logic", "code", "long", "vision", "tools", "agent", "custom",
           "hallucination", "instruction", "structured", "memory") + task_banks.EXTRA
 _DEFAULTS = dict(zip(SUITES, (8,8,8,4,4,4,3,None,8,8,8,6)))
 _DEFAULTS.update(dict.fromkeys(task_banks.EXTRA,6))
-VERSION = "1"
+VERSION = "2"
 _MIB = 1024 * 1024
 _MAX_IMAGE = 4 * _MIB
 _MAX_LINE = 64 * 1024
@@ -159,7 +159,7 @@ def _custom(dataset):
     root = path.parent.resolve()
     data = _read(path, 4 * _MIB)
     cases, seen, image_bytes = [], set(), 0
-    allowed = {"id", "prompt", "expected", "answer", "rubric", "tolerance", "image", "images", "language", "difficulty", "audio", "frames"}
+    allowed = {"id", "prompt", "expected", "answer", "rubric", "tolerance", "image", "images", "language", "difficulty", "audio", "frames", "history", "pair", "family"}
     for line, raw in enumerate(data.splitlines(), 1):
         if not raw.strip():
             continue
@@ -168,7 +168,8 @@ def _custom(dataset):
                 raise ValueError
             row = _parse(raw.decode("utf8"))
             if (not isinstance(row, dict) or row.keys() - allowed
-                    or ("expected" in row) == ("answer" in row)
+                    or ("expected" in row and "answer" in row)
+                    or ("expected" not in row and "answer" not in row and row.get("rubric")!="unscored")
                     or ("image" in row and "images" in row)):
                 raise ValueError
             key = row.get("id", f"custom-{len(cases) + 1:03d}")
@@ -183,7 +184,8 @@ def _custom(dataset):
             tolerance = row.get("tolerance", 0)
             if kind == "contains" and isinstance(expected, str):
                 expected = [expected]
-            if (kind not in ("exact", "contains", "any_of", "json", "number", "local_judge", "transcript")
+            if (kind not in ("exact", "contains", "any_of", "json", "number", "local_judge", "transcript", "unscored")
+                    or (kind=="unscored" and expected not in (None,""))
                     or kind == "transcript" and ("audio" not in row or not task_media.valid_reference(expected))
                     or kind == "local_judge" and not (isinstance(expected, str) and expected.strip())
                     or (kind == "exact" and not (isinstance(expected, str) and expected.strip()))
@@ -201,6 +203,21 @@ def _custom(dataset):
                     if row[attr] not in choices:
                         raise ValueError
                     case[attr]=row[attr]
+            for attr in ("pair","family"):
+                if attr in row:
+                    if not isinstance(row[attr],str) or not re.fullmatch(r"[a-zA-Z0-9_-][a-zA-Z0-9_.-]{0,63}",row[attr]):
+                        raise ValueError
+                    case[attr]=row[attr]
+            if "history" in row:
+                history=row["history"]
+                if not isinstance(history,list) or len(history)%2 or not 2<=len(history)<=16:
+                    raise ValueError
+                for i,msg in enumerate(history):
+                    if (not isinstance(msg,dict) or set(msg)!={"role","content"}
+                        or msg["role"]!=("user","assistant")[i%2] or not isinstance(msg["content"],str)
+                        or not msg["content"].strip()):
+                        raise ValueError
+                case["history"]=history
             if sum(key in row for key in ("audio","frames","image","images"))>1:
                 raise ValueError
             if "audio" in row:
@@ -256,64 +273,19 @@ def _custom(dataset):
     return cases
 
 
-def _math(rng):
-    a, b, n = rng.sample(range(11, 28), 3)
-    x, y = rng.sample(range(3, 10), 2)
-    tasks = [
-        (f"一列等差数列首项为 {x}，公差为 {y}。前 {n} 项之和是多少？", n * (2*x + (n-1)*y) // 2),
-        (f"若 {a}x + {b} = {a*y + b}，求 x。", y),
-        (f"{a} 的 {b} 次方除以 {n} 的余数是多少？", pow(a, b, n)),
-        (f"从 {n} 名志愿者中选三名进入同一个小组，不分顺序。有多少种选法？", math.comb(n, 3)),
-        (f"两台钟分别每 {a} 和 {b} 分钟报时。刚同时响过，几分钟后首次再次同时响？", math.lcm(a, b)),
-        (f"直角三角形两直角边长 {a} 和 {b}。斜边长度的平方是多少？", a*a + b*b),
-        (f"袋中有 {x} 个红球、{y} 个蓝球，依次取两球不放回。恰好一红一蓝的有序取法有多少种？每个球可区分。", 2*x*y),
-        (f"买 {x} 盒单价 {a} 元的茶和 {y} 盒单价 {b} 元的糖，合计满 {n} 元立减 {x+y} 元。实付多少元？", x*a + y*b - x - y),
-    ]
-    return [dict(prompt=p + "只输出一个整数。", expected=v, rubric="number") for p, v in tasks]
-
-
-def _logic(rng):
-    a, b, c, d = rng.sample(list("甲乙丙丁戊己庚辛"), 4)
-    hour = rng.randint(1, 15)
-    return [dict(prompt=p + "只输出答案，不加标点或解释。", expected=v, rubric="exact") for p, v in [
-        (f"{a}先于{b}到，{d}晚于{c}，{b}先于{c}。四人中第三个到的是谁？", c),
-        (f"如果{a}参会，则{b}参会。如果{b}参会，则{c}参会。已知{c}没参会。{a}参会了吗？回答是或否。", "否"),
-        (f"{a}、{b}两人只有一人说真话。{a}说‘我们两人都在说谎’，{b}说‘{a}在说谎’。谁说真话？", b),
-        (f"四人围桌而坐。从{a}开始顺时针依次是{a}{b}{c}{d}。{b}对面是谁？", d),
-        (f"{a}和{b}恰有一人持票，{b}和{c}也恰有一人持票，{a}有票。谁没票？", b),
-        (f"有向边仅有 {a}→{b}、{b}→{d}、{a}→{c}、{c}→{b}。从{a}到{d}的最短路径经过哪个中间点？", b),
-        ("所有蓝色卡都是圆形。有些圆形卡是纸质。能否必然推出存在蓝色纸质卡？回答能或不能。", "不能"),
-        (f"从 {hour} 点起，每隔两小时有一班车。乘客在 {hour+4} 点零一分到站，下班车是几点？只写24小时制小时整数。", str(hour + 6)),
-    ]]
-
-
-def _code(rng):
-    n, k = rng.sample(range(3, 9), 2)
-    return [dict(prompt=p + "\n" + instruction, expected=v, rubric=kind) for p, instruction, v, kind in [
-        (f"Python 3\nx = [[0]] * 3\nx[1].append({n})\nprint(x[0])", "用 JSON 数组表示输出。", [0, n], "json"),
-        (f"Python 3\nfs = [lambda: i for i in range({k})]\nprint(sum(f() for f in fs))", "只写输出整数。", k*(k-1), "number"),
-        (f"Python 3\ndef f(xs):\n    return xs[1::{n}]",
-         "输入 []、[8,2]、list(range(15))，依次返回什么？只写三个数组组成的 JSON 数组。", [[], [2], list(range(1,15,n))], "json"),
-        (f"JavaScript\nconst a = [{n},{k}];\nconsole.log(a.map((x,i) => x+i).reduce((x,y) => x*y));",
-         "只写输出整数。", n*(k+1), "number"),
-        (f"SQL 表 t 的 v 列依次为 NULL、{n}、{n}、{k}、NULL。\nSELECT COUNT(*),COUNT(v),COUNT(DISTINCT v) FROM t",
-         "只写结果行的 JSON 数组。", [5, 3, 2], "json"),
-        ("伪代码 i=1; while i<n: i=i*2，每轮执行常数次操作。",
-         "时间复杂度最紧的渐近界是哪项？ A.常数 B.对数 C.线性 D.平方。只写选项字母。", "B", "exact"),
-        (f"Python 3\ns = '山' * {n} + 'b'\nprint(len(s), len(s.encode('utf-8')))",
-         "只写两个整数构成的 JSON 数组。", [n+1, n*3+1], "json"),
-        ("Python 3\ndef f(a,b):\n    try:\n        return a // b\n    except ZeroDivisionError:\n        return None",
-         f"输入依次为 ({n}, 0)、(-{n}, {k})、(0, {k})。只写输出组成的 JSON 数组。", [None, -n // k, 0], "json"),
-    ]]
-
-
-def _long(rng, context, count):
+def _long(rng, context, count, language, difficulty):
     """Correlate tables across distant paragraphs, avoiding repeated fillers."""
     if type(context) is not int or not 1024 <= context <= 262144:
         raise ValueError("long context must be 1024..262144")
     budget = context - 256
     for position in range(BANK_SIZES['long']):
-        index = position % 8
+        lang="zh" if position%2==0 else "en"
+        index=(0,2,1,3,4,5,6,7)[position//2%8]
+        level=("easy","medium","hard","hard","medium","medium","hard","hard")[index]
+        if not position%2:
+            state=rng.getstate()
+        else:
+            rng.setstate(state)
         salt = f"{rng.getrandbits(64):016x}"
         prefix = f"Ledger {salt}. Independent records marked by type.\n"
         keys = [f"{x:06X}" for x in rng.sample(range(0x1000000), 12)]
@@ -332,7 +304,7 @@ def _long(rng, context, count):
             suffix = f"Follow order {keys[0]} through its crate and route. Only return the depot ID."
             answer, kind = keys[3], "exact"
         elif index < 7 and index > 3:
-            needles = [f"bin {key} count {q}\\n" for key, q in zip(keys, quantities)]
+            needles = [f"bin {key} count {q}\n" for key, q in zip(keys, quantities)]
             targets = ", ".join(keys[:5])
             if index == 4:
                 suffix = f"Which of bins {targets} has the largest count? Return only its ID."
@@ -357,6 +329,18 @@ def _long(rng, context, count):
                       "Return a JSON array [original count, sold, total revenue on units sold].")
             answer, kind = [quantities[0], sold, sold * rate], "json"
             needles.reverse()
+        if language not in ("all",lang) or difficulty not in ("all",level):
+            continue
+        if lang=="zh":
+            prefix=f"库存台账 {salt}。bin 是货位，crate 是箱，route 是路线，count 是库存。\\n"
+            suffix=(
+                f"按顺序给出货位 {targets} 的库存数量，只输出整数 JSON 数组。" if index<2 else
+                f"从订单 {keys[0]} 查找对应的箱号和路线，只写最终的 depot 编号。" if index==2 else
+                f"查订单 {keys[0]} 的箱及其货位，用库存减去已售件数再乘单价。只写整数。" if index==3 else
+                f"货位 {targets} 中哪一个库存最多？只写编号。" if index==4 else
+                f"求货位 {targets} 的总库存，只写整数。" if index==5 else
+                f"将货位 {targets} 按库存升序排列。只写编号组成的 JSON 数组。" if index==6 else
+                f"查订单 {keys[0]} 的箱及其货位，输出 JSON 数组 [原库存, 已售件数, 已售总收入]。")
         rows = []
         def document(n):
             while len(rows) < n:
@@ -410,7 +394,9 @@ def _long(rng, context, count):
         if best is None:
             raise ValueError("context cannot fit long task with output reserve")
         yield dict(prompt=best[1], expected=answer, rubric=kind, context=context,
-                           input_tokens=best[2], group="retrieval" if index < 2 else "reasoning")
+                           input_tokens=best[2], group="retrieval" if index < 2 else "reasoning",
+                           id=f"long-{position+1:02}",language=lang,difficulty=level,pair=f"long-{position//2+1:04d}",
+                           family=f"long-{index+1}")
 
 
 def _chunk(kind, data):
@@ -435,110 +421,28 @@ def _png(shapes):
     return _data_url("png", _PNG + _chunk(b"IHDR", header) + _chunk(b"IDAT", zlib.compress(raw)) + _chunk(b"IEND", b""))
 
 
-def _vision(rng):
-    colors = rng.sample(["red", "blue", "green", "orange"], 4)
-    shapes = [(color, 24 + i * 88, 148, 72, 72, i == 2) for i, color in enumerate(colors)]
-    circle = rng.randrange(4)
-    missing = rng.randrange(9)
-    heights = rng.sample([60, 124, 210, 290], 4)
-    return [
-        dict(prompt="What color is the only circle? Answer red, blue, green or orange. One word only.",
-             images=[_png(shapes)], rubric="exact", expected=colors[2]),
-        dict(prompt="Which position contains a circle, counting from the left starting at 1? Only an integer.",
-             images=[_png([(color, x, y, w, h, i == circle) for i, (color, x, y, w, h, _) in enumerate(shapes)])],
-             rubric="number", expected=circle + 1),
-        dict(prompt="Which cell is empty in the 3 by 3 grid? Only a JSON array [row,column], starting at [1,1] at top left.",
-             images=[_png([(colors[i%4], 24 + 120*(i%3), 24 + 120*(i//3), 90, 90, False)
-                           for i in range(9) if i != missing])],
-             rubric="json", expected=[1 + missing // 3, 1 + missing % 3]),
-        dict(prompt="Order the bars from shortest to tallest by color. Only a JSON array of lowercase strings from red, blue, green, orange.",
-             images=[_png([(color, 24 + i*88, 340-h, 72, h, False)
-                           for i, (color, h) in enumerate(zip(colors, heights))])],
-             rubric="json", expected=[color for _, color in sorted(zip(heights, colors))]),
-    ]
-
-
 def _function(name, description, /, **params):
     schema = {"type": "object", "properties": {k: {"type": v} for k, v in params.items()},
               "required": list(params), "additionalProperties": False}
     return {"type": "function", "function": {"name": name, "description": description, "parameters": schema}}
 
 
-_TOOLS = [
-    _function("find_item", "Look up the SKU of a product by name.", name="string"),
-    _function("stock", "Return available units and unit price for an SKU at a site.", sku="string", site="string"),
-    _function("shipping", "Return a shipping fee for a site and a positive quantity.", site="string", units="integer"),
-    _function("locate", "Look up a tracking ID by order ID.", order="string"),
-    _function("tracking", "Return the scheduled delivery day for a tracking ID.", tracking_id="string"),
-]
-
-
-def _simulated(rng, agent):
-    name = rng.choice(["Opal", "Pine", "Lake", "Cloud"]) + f"-{rng.randrange(100)}"
-    sku = f"S{rng.randrange(1000, 9999)}"
-    site, second = rng.sample(["North", "South", "East", "West"], 2)
-    order, tracking = f"O{rng.randrange(1000,9999)}", f"T{rng.randrange(1000,9999)}"
-    day = rng.choice(["Monday", "Tuesday", "Thursday", "Friday"])
-    units = rng.randint(2, 10)
-    available, other = rng.sample(range(14, 49), 2)
-    price, fee = rng.randint(4, 16), rng.randint(2, 8)
-    lookup = ["find_item", {"name": name}, {"sku": sku}]
-    stock = ["stock", {"sku": sku, "site": site}, {"available": available, "unit_price": price}]
-    stock2 = ["stock", {"sku": sku, "site": second}, {"available": other, "unit_price": price}]
-    shipping = ["shipping", {"site": site, "units": units}, {"fee": fee}]
-    locate = ["locate", {"order": order}, {"tracking_id": tracking}]
-    track = ["tracking", {"tracking_id": tracking}, {"day": day}]
-    if not agent:
-        return [dict(prompt=p + " Make exactly one function call. No prose.",
-                     rubric="call", tools=_TOOLS, steps=[step], expected=None) for p, step in [
-            (f"Find the SKU for product {name}.", lookup),
-            (f"Check inventory of {sku} at {site}.", stock),
-            (f"Request a shipping quote to {site} for {units} units.", shipping),
-            (f"Look up the tracking ID of order {order}.", locate),
-        ]]
-    return [dict(prompt=p + " Make one tool call per turn. Use the returned IDs verbatim. Finish with only the answer.",
-                 tools=_TOOLS, steps=steps, expected=answer, rubric=kind) for p, steps, answer, kind in [
-        (f"Look up order {order}, then check its tracking record. Give the delivery weekday in English.",
-         [locate, track], day, "exact"),
-        (f"Find the SKU of {name}, query stock at {site} then at {second} in that order. Give total available units as an integer.",
-         [lookup, stock, stock2], available + other, "number"),
-        (f"Find the SKU of {name}, check stock at {site}, then request shipping to that site for {units} units. "
-         "Give the cost of that quantity including shipping as an integer.",
-         [lookup, stock, shipping], price * units + fee, "number"),
-    ]]
-
-
-def _bank(suite, rng, context, count):
-    if suite in task_banks.EXTRA:
-        from . import task_lab
-        yield from task_lab.generate(suite,rng,_png)
-        return
+def _bank(suite, rng, context, count, language, difficulty):
     if suite == "long":
-        yield from _long(rng, context, count)
-        return
-    if suite in ("tools", "agent"):
-        yield from _simulated(rng, suite == "agent")
-    elif suite in ("math", "logic", "code", "vision"):
-        yield from {"math": _math, "logic": _logic, "code": _code, "vision": _vision}[suite](rng)
-    yield from task_banks.generated(suite, rng, _png, _function)
+        yield from _long(rng,context,count,language,difficulty)
+    else:
+        yield from task_banks.generated(suite,rng,_png,_function)
 
 
 def _metadata(case,suite,number):
     # Difficulty is a structural planning label, not an empirical model score.
     language = "zh" if re.search(r"[\u3400-\u9fff]",case["prompt"]) else "en"
     case.setdefault("language",language)
-    if "difficulty" not in case:
-        if suite == "long":
-            level = ("easy","medium","hard","hard","medium","medium","hard","hard")[(number-1)%8]
-        elif suite in ("agent","memory"):
-            level = "hard" if len(case.get("steps",[]))>2 or case.get("turns") else "medium"
-        elif suite in ("code","logic","math"):
-            level = "hard" if any(k in case["prompt"] for k in ("closure","divmod","number of","sum(","recursive","coefficient","unordered","cycle","shortest","consecutive","lies")) else "medium" if len(case["prompt"])>75 else "easy"
-        elif suite == "custom":
-            level = "unknown"
-        else:
-            level = "hard" if len(case["prompt"])>180 else "medium" if len(case["prompt"])>100 else "easy"
-        case["difficulty"] = level
+    case.setdefault("difficulty","unknown")
+    case.setdefault("source_type","imported" if suite=="custom" else "authored" if suite=="bilingual" else "generated")
+    case.setdefault("difficulty_basis","supplied" if suite=="custom" else "design")
+    case.setdefault("family",case.get("format",suite))
+    case.setdefault("protocol",f"localbench/{case.get('format',suite)}/v{VERSION}")
 
 
 def count_cases(suite, *, seed=42,context=8192,limit=None,language="all",difficulty="all"):
@@ -547,11 +451,13 @@ def count_cases(suite, *, seed=42,context=8192,limit=None,language="all",difficu
     size = _DEFAULTS[suite] if limit is None else min(limit or BANK_SIZES[suite], BANK_SIZES[suite])
     if language == difficulty == "all":
         return size
-    if suite == "long":
-        if language == "zh":
-            return 0
-        return min(size, sum(1 for i in range(BANK_SIZES[suite]) if difficulty in (
-            "all", ("easy","medium","hard","hard","medium","medium","hard","hard")[i%8])))
+    if suite=="long":
+        levels=("easy","hard","medium","hard","medium","medium","hard","hard")
+        return min(size, sum(difficulty in ("all",levels[i//2%8]) and language in ("all",("zh","en")[i%2]) for i in range(BANK_SIZES[suite])))
+    if suite=="english" and language=="zh":
+        return 0
+    if difficulty=="all":
+        return min(size,BANK_SIZES[suite] if suite=="english" else BANK_SIZES[suite]//2)
     return sum(1 for _ in iter_cases(suite,seed=seed,context=context,limit=limit,language=language,difficulty=difficulty))
 
 
@@ -567,8 +473,6 @@ def iter_cases(suite, *, seed=42, context=8192, dataset=None, count=None, limit=
         raise ValueError("unknown language or difficulty")
     if suite not in SUITES or (limit is not None and (type(limit) is not int or limit < 0)):
         raise ValueError("unknown suite or invalid case limit")
-    if suite == "long" and language == "zh":
-        return
     if suite == "custom":
         fmt = (format or "jsonl").lower()
         if fmt not in FORMATS:
@@ -579,14 +483,7 @@ def iter_cases(suite, *, seed=42, context=8192, dataset=None, count=None, limit=
     else:
         rng = random.Random(f"LocalBench-{VERSION}/{suite}/{seed}")
         size = _DEFAULTS[suite] if limit is None else min(limit or BANK_SIZES[suite], BANK_SIZES[suite])
-        def unique():
-            seen = set()
-            for case in _bank(suite, rng, context, count):
-                ident = hashlib.sha256(case["prompt"].encode()).digest()
-                if ident not in seen:
-                    seen.add(ident)
-                    yield case
-        yield_from = islice(unique(), BANK_SIZES[suite])
+        yield_from=islice(_bank(suite,rng,context,count,language,difficulty),BANK_SIZES[suite])
     chosen = 0
     for i, case in enumerate(yield_from, 1):
         _metadata(case,suite,i)
@@ -618,8 +515,10 @@ class Dataset:
         self._options = dict(dataset=dataset, format=format, limit=limit,language=language,difficulty=difficulty)
         self.has_images = False
         self.has_audio = False
+        self.has_history = False
         digests = []
         for row in iter_cases("custom", **self._options):
+            self.has_history |= bool(row.get("history"))
             self.has_audio |= bool(row.get("audio"))
             self.has_images |= bool(row.get("images"))
             digests.append(row["digest"])
@@ -710,7 +609,7 @@ def _evaluate(case, chat, max_tokens, seed, synthetic):
             {"type": "image_url", "image_url": {"url": image}} for image in case["images"]]
     if case.get("audio"):
         content=[dict(type="text",text=content),dict(type="input_audio",input_audio=dict(format="wav",data=case["audio"]))]
-    messages = [{"role": "user", "content": content}]
+    messages = list(case.get("history",[])) + [{"role": "user", "content": content}]
     if case["rubric"] in ("ranking","sts"):
         return task_quality.vector(case,chat,synthetic)
     calls, used = [], set()
@@ -728,6 +627,8 @@ def _evaluate(case, chat, max_tokens, seed, synthetic):
         if not isinstance(reply, dict):
             raise ValueError("invalid chat response")
         calls.append(reply)
+        if case["rubric"]=="unscored":
+            return result(False,"workload_only",unknown=True)
         if reply.get("text") is not None and not isinstance(reply["text"], str):
             return result(False, "invalid_text")
         if reply.get("finish_reason") in ("length", "max_tokens", "limit"):
@@ -821,7 +722,9 @@ def demo(case):
     if kind == "bfcl":
         replies.append(("", task_imports.example_calls(case)))
     elif kind != "call":
-        if kind in ("contains", "ruler"):
+        if kind=="unscored":
+            text=""
+        elif kind in ("contains", "ruler"):
             text = " ".join(expected)
         elif kind in ("any_of", "ocr", "qa", "anls"):
             text = expected[0]
@@ -846,8 +749,8 @@ def demo(case):
 def judge_code(case, text, image, register):
     """Second phase for supported HumanEval/MBPP tests, after releasing all models."""
     from . import judge
-    if case.get("rubric") != "python_tests" or case.get("format") not in ("humaneval", "mbpp", "evalplus", "livecodebench"):
-        raise ValueError("expected a HumanEval or MBPP case")
+    if case.get("rubric") != "python_tests" or case.get("format") not in ("humaneval", "mbpp", "evalplus", "livecodebench","coding"):
+        raise ValueError("expected a supported Python test case")
     if "inputs" in case:
         outcome = judge.grade_examples(case,text,image,register)
     else:

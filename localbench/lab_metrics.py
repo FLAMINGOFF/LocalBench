@@ -255,12 +255,13 @@ def compare(rows, row):
 
     def matches(r):
         return (r.get("workload") and r["workload"] == row.get("workload")
+                and r.get("telemetry", {}).get("power_source") == row.get("telemetry", {}).get("power_source")
                 and all(r.get("variant", {}).get(k) == variant.get(k) for k in ("context", "concurrency", "batch", "input_tokens", "output_tokens")))
 
     base = next((r for r in eligible if matches(r)), eligible[0])
     same = bool(matches(base))
     deltas = {}
-    if same and row["suite"] in ("performance", "stress", "startup", "prefill", "decode", "mixed", "resident"):
+    if same and row["suite"] in ("prefix", "performance", "stress", "startup", "prefill", "decode", "mixed", "resident"):
         def observed(record):
             return [(c.get("prompt_tokens"), c.get("completion_tokens"), c.get("cache_hits"))
                     for s in record["samples"] for c in s["calls"]]

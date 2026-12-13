@@ -1,8 +1,8 @@
 """Freeze explicit user choices before running a serial matrix of experiments."""
 from __future__ import annotations
 
-from concurrent.futures import ThreadPoolExecutor
 import math
+from concurrent.futures import ThreadPoolExecutor
 from dataclasses import asdict, dataclass
 from itertools import product
 from pathlib import Path
@@ -202,14 +202,14 @@ def plan(args):
         drafts.append(str(Path(args.draft).expanduser().absolute()))
     inputs = _values(args.input_sizes, "input_tokens", args.input_tokens)
     outputs = _values(args.output_sizes, "output_tokens", args.output_tokens)
-    output = max(outputs) if set(args.suite) != {"prefill"} else 1
-    required = 32 if args.contexts and not args.input_sizes else max(inputs)
-    if set(args.suite) == {"decode"}:
-        required = min(128, required)
-    if args.input_sizes and set(args.suite) <= {"prefill", "decode"}:
-        required = max(inputs[-1] + 1 - output, min(args.input_tokens, 128))
-    if output >= min(contexts) or (SPEED.intersection(args.suite) and required + output > min(contexts)):
-        raise ValueError("输入和输出超出上下文预算")
+    # Group only suites with identical active axes. In a mixed plan,
+    # quality tasks keep their configured cap and run once per model.
+    matrix = {}
+    for suite in dict.fromkeys(args.suite):
+        sizes = inputs if args.input_sizes and suite in ("performance", "prefill", "prefix") else [None]
+        caps = outputs if args.output_sizes and suite in ("performance", "decode") else [None]
+        for point in product(sizes, caps):
+            matrix.setdefault(point, []).append(suite)
     targets = _targets(args)
     if "resident" in args.suite:
         if not 2 <= len(targets) <= 8 or len(set(targets)) != len(targets):
@@ -219,12 +219,10 @@ def plan(args):
         _supported(backend, args)
         if backend in SERVICES:
             endpoints._address(backend, url)
-        for context, kv, draft, width, batch, size, cap in product(
-                contexts, kv_types, drafts, widths, batches, inputs, outputs):
-            suites = tuple(s for s in dict.fromkeys(args.suite)
+        for context, kv, draft, width, batch, (size, cap) in product(
+                contexts, kv_types, drafts, widths, batches, matrix):
+            suites = tuple(s for s in matrix[size, cap]
                            if (s in PARALLEL or width == widths[0])
-                           and (s in ("prefill", "performance", "prefix") or size == inputs[0])
-                           and (s in ("decode", "performance") or cap == outputs[0])
                            and (s in BATCHED or batch == batches[0])
                            and (s != "resident" or targets[0][:2] == (backend, model)))
             if not suites:
@@ -233,9 +231,9 @@ def plan(args):
             if args.peer or args.auto_runtime:
                 name = f"{backend} · {name}"
             parts = [name]
-            if args.input_sizes:
+            if size is not None:
                 parts.append(f"in {size}")
-            if args.output_sizes:
+            if cap is not None:
                 parts.append(f"out {cap}")
             if args.contexts:
                 parts.append(f"{context} ctx")
@@ -251,10 +249,21 @@ def plan(args):
             if display in names:
                 raise ValueError("模型或运行框架显示名称重复，请为不同入口指定唯一名称")
             names.add(display)
-            target = max(1, context - output - 32) if args.contexts and not args.input_sizes else size
+            output = cap or args.output_tokens
+            reserve = max(outputs) if cap else args.output_tokens
+            if suites == ("prefill",):
+                reserve = 1
+            target = size or (max(1, context - reserve - 32) if args.contexts else args.input_tokens)
+            for suite in suites:
+                requested = target if suite in SPEED else 0
+                if suite == "decode":
+                    requested = min(args.input_tokens if args.input_sizes else target, 128)
+                limit = 1 if suite == "prefill" else output
+                if limit >= context or requested + limit > context:
+                    raise ValueError("输入和输出超出上下文预算")
             residents = tuple(targets) if "resident" in suites else ()
             jobs.append(Job(backend, model, url, automatic, context, width, kv, draft, suites, display,
-                            target, batch, residents, cap))
+                            target, batch, residents, output))
             if len(jobs) > 512:
                 raise ValueError("请缩小扫描范围，单次上限 512 行")
     if sum(len(j.suites) for j in jobs) > 512:

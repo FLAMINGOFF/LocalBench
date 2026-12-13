@@ -3,7 +3,7 @@ import Foundation
 public struct LabExtensions: Codable, Equatable {
     public var inputSizes = ""
     public var outputSizes = ""
-    public var passK = 1
+    public var passK = 0
     public var judges: [LabPeer] = []
     public var priorities = [String: Int]()
 
@@ -21,10 +21,21 @@ public struct LabExtensions: Codable, Equatable {
         if !valid(inputSizes, maximum: 65536) || !valid(outputSizes, maximum: 8192) {
             return tr("输入或输出扫描值无效。", "Check the input and output sweep values.")
         }
-        if !(1...max(1, draft.repeats)).contains(passK) {
+        if !inputSizes.isEmpty && draft.suites.isDisjoint(with: [.performance, .prefill, .prefix]) {
+            return tr("扫描输入需要性能、预填充或前缀测试。", "Input sweeps require Performance, Prefill or Prefix.")
+        }
+        if !outputSizes.isEmpty && draft.suites.isDisjoint(with: [.performance, .decode]) {
+            return tr("扫描输出需要性能或解码测试。", "Output sweeps require Performance or Decode.")
+        }
+        if !(0...max(1, draft.repeats)).contains(passK) {
             return tr("Pass@k 的 k 不能超过重复次数。", "Pass@k cannot exceed repetitions.")
         }
-        if draft.tuning.judge && judges.contains(where: { !$0.valid }) {
+        if passK > 0 && draft.suites.isSubset(of: [.performance, .stress, .prefill, .decode, .soak, .resident,
+                                                    .mixed, .prefix, .startup, .embedding, .reranker]) {
+            return tr("请选择需要评分的套件。", "Select a graded suite for Pass@k.")
+        }
+        let ids = judges.map { $0.model + "\n" + $0.endpoint } + [draft.tuning.judgeModel + "\n" + draft.tuning.judgeURL]
+        if draft.tuning.judge && (judges.count > 4 || judges.contains(where: { !$0.valid }) || Set(ids).count != ids.count) {
             return tr("请检查其他评委的名称和本机地址。", "Check the additional judges and local URLs.")
         }
         return nil
@@ -34,13 +45,13 @@ public struct LabExtensions: Codable, Equatable {
         var args: [String] = []
         if !inputSizes.isEmpty { args += ["--input-sizes", inputSizes.replacingOccurrences(of: " ", with: "")] }
         if !outputSizes.isEmpty { args += ["--output-sizes", outputSizes.replacingOccurrences(of: " ", with: "")] }
-        if passK > 1 { args += ["--pass-k", String(passK)] }
+        if passK > 0 { args += ["--pass-k", String(passK)] }
         if draft.tuning.judge {
             for judge in judges {
                 args += ["--judge-peer", judge.model, "--judge-peer-url", judge.endpoint]
             }
         }
-        if draft.suites.contains(.coding), !draft.experiments.judgeImage.isEmpty, !args.contains("--judge-image"),
+        if draft.suites.contains(.coding), !draft.experiments.judgeImage.isEmpty,
            !(draft.suites.contains(.custom) && LabExperiments.sandboxFormats.contains(draft.experiments.format)) {
             args += ["--judge-image", draft.experiments.judgeImage]
         }

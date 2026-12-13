@@ -18,7 +18,7 @@ struct AdditionalJudges: View {
         }
         Button(tr("添加其他评委", "Add another judge")) {
             app.labDraft.advanced.judges.append(LabPeer(backend: .openai))
-        }
+        }.disabled(app.labDraft.advanced.judges.count >= 4)
     }
 }
 
@@ -34,8 +34,8 @@ struct LabAdvancedSettings: View {
                 Text(tr("输出长度", "Output sizes"))
                 TextField("32,64,128", text: $app.labDraft.advanced.outputSizes)
             }.textFieldStyle(.roundedBorder)
-            Stepper("Pass@k  ·  k = \(app.labDraft.advanced.passK)",
-                    value: $app.labDraft.advanced.passK, in: 1...max(1, app.labDraft.repeats))
+            Stepper("Pass@k  ·  " + (app.labDraft.advanced.passK == 0 ? tr("关闭", "Off") : "k = \(app.labDraft.advanced.passK)"),
+                    value: $app.labDraft.advanced.passK, in: 0...max(1, app.labDraft.repeats))
                 .onChange(of: app.labDraft.repeats) { count in
                     if app.labDraft.advanced.passK > count { app.labDraft.advanced.passK = max(1, count) }
                 }

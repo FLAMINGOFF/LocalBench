@@ -111,6 +111,9 @@ class SiteTests(unittest.TestCase):
             self.assertIn("/board-data/api/v1/scores.json", seen[0])
             self.assertEqual(tab.locator("#results tbody tr").count(), 4)
             self.assertEqual(tab.locator(".trend circle").count(), 3)
+            self.assertEqual(tab.locator(".deviceScore").count(), 2)
+            tab.locator("[data-catalog=models]").click()
+            self.assertEqual(tab.locator("#catalog tbody tr").count(),1)
             for width in (1420, 390):
                 tab.set_viewport_size({"width": width, "height": 940})
                 self.assertTrue(
@@ -124,6 +127,8 @@ class SiteTests(unittest.TestCase):
             self.assertEqual(tab.locator("#results tbody tr").count(), 1)
             tab.locator("#results .textLink").click()
             tab.locator("dialog").wait_for()
+            self.assertEqual(tab.locator("[data-badge]").count(),1)
+            self.assertEqual(tab.locator("[data-social]").count(),1)
             self.assertIn("#result=", tab.url)
             tab.locator("[data-action=close]").click()
             with tab.expect_download() as dl:
@@ -135,3 +140,62 @@ class SiteTests(unittest.TestCase):
             self.assertEqual(another.locator("#results tbody tr").count(), 4)
             self.assertFalse(errors)
             browser.close()
+
+    def test_versioned_pages_badges_filters_and_loopback_server(self):
+        import http.client
+        from threading import Thread
+        from localbench import community_api
+
+        with patch.object(community_api,"PAGE_SIZE",2):
+            data=self.synced()
+        root=self.out/"api"/"v2"
+        def read(name):
+            return json.loads((root/name).read_text())
+        self.assertEqual(read("index.json")["pages"],2)
+        self.assertEqual(read("pages/1.json")["next"],"2.json")
+        self.assertEqual(read("pages/2.json")["previous"],"1.json")
+        key=data["entries"][0]["id"]
+        self.assertEqual(len(read(read("filters.json")["backend"]["mlx"])["scores"]),4)
+        self.assertEqual(len(read("hardware.json")),2)
+        self.assertEqual(read("models.json")[0]["license"],None)
+        self.assertEqual(len(next(iter(read("comparisons.json").values()))),2)
+        self.assertIn("token/s",(root/f"badges/{key}.svg").read_text())
+        self.assertIn("#result="+key,read(f"scores/{key}.json")["url"])
+        with community_api.server(self.out,0) as httpd:
+            worker=Thread(target=httpd.serve_forever,daemon=True)
+            worker.start()
+            try:
+                conn=http.client.HTTPConnection(*httpd.server_address,timeout=3)
+                def get(path,**headers):
+                    conn.request("GET",path,headers=headers)
+                    reply=conn.getresponse()
+                    return reply.status,reply.read(),reply.getheader("ETag")
+                status,body,etag=get("/api/v2/scores?chip=Apple+M4+Max&per_page=2")
+                self.assertEqual(status,200)
+                page=json.loads(body)
+                self.assertEqual((page["total"],len(page["entries"])),(3,2))
+                self.assertEqual(len(json.loads(get(page["next"])[1])["entries"]),1)
+                self.assertEqual(get("/api/v2/scores?chip=Apple+M4+Max&per_page=2",**{"If-None-Match":etag})[0],304)
+                self.assertEqual(get("/api/v2/scores?page=0")[0],400)
+                self.assertEqual(get("/api/v2/scores?unknown=x")[0],400)
+                self.assertEqual(get("/index.html")[0],404)
+                self.assertEqual(get("/api/v2/index.json",Host="external.invalid")[0],400)
+                conn.close()
+            finally:
+                httpd.shutdown()
+                worker.join()
+        build_site.build(self.out)
+        self.assertFalse((root/f"badges/{key}.svg").exists())
+        self.assertFalse((root/"pages/2.json").exists())
+        self.assertFalse((root/f"scores/{key}.json").exists())
+
+    def test_catalog_license_is_bound_to_digest_and_public_evidence(self):
+        registry=self.home/"registry.json"
+        record=community.export(fixture(),self.path)["entry"]
+        meta={"digest":record["model_digest"],"version":"1.2.1","license":"Apache-2.0","issue":124}
+        registry.write_text(json.dumps({"v":1,"models":[meta],"reviews":[]}))
+        data=build_site.build(self.out,source=self.path,registry=registry)
+        self.assertEqual(data["catalog"]["models"][0]["license"],"Apache-2.0")
+        registry.write_text(json.dumps({"v":1,"models":[meta|{"issue":None}],"reviews":[]}))
+        with self.assertRaises(ValueError):
+            build_site.build(self.out,source=self.path,registry=registry)

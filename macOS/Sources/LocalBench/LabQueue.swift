@@ -127,7 +127,11 @@ extension Workspace {
         var args = ["--power-source", source]
         if defaults.bool(forKey: "usePeakBandwidth") {
             let peak = defaults.double(forKey: "peakBandwidth")
-            if peak.isFinite && peak > 0 { args += ["--peak-gbps", String(peak)] }
+            if peak.isFinite && peak > 0 && peak <= 1_000_000 { args += ["--peak-gbps", String(peak)] }
+        }
+        if defaults.bool(forKey: "usePeakCompute") {
+            let peak = defaults.double(forKey: "peakCompute")
+            if peak.isFinite && peak > 0 && peak <= 1_000_000 { args += ["--peak-tflops", String(peak)] }
         }
         return args
     }
@@ -172,6 +176,8 @@ struct PowerPreferences: View {
     @AppStorage("wakeDisplay") private var wake = false
     @AppStorage("benchmarkPower") private var source = "auto"
     @AppStorage("usePeakBandwidth") private var calibrate = false
+    @AppStorage("usePeakCompute") private var useCompute = false
+    @AppStorage("peakCompute") private var compute = 0.0
     @AppStorage("peakBandwidth") private var bandwidth = 0.0
 
     var body: some View {
@@ -193,8 +199,17 @@ struct PowerPreferences: View {
                     Text("GB/s")
                 }
             }
-            if calibrate && !(bandwidth > 0 && bandwidth.isFinite) {
-                Text(tr("请输入正数，否则忽略带宽覆盖值。", "Enter a positive value to override peak bandwidth."))
+            HStack {
+                Toggle(tr("指定峰值算力", "Set peak compute"), isOn: $useCompute)
+                if useCompute {
+                    TextField("TFLOPS", value: $compute, format: .number)
+                        .textFieldStyle(.roundedBorder).frame(width: 100)
+                    Text("TFLOPS")
+                }
+            }
+            if (calibrate && !(bandwidth > 0 && bandwidth <= 1_000_000)) ||
+                (useCompute && !(compute > 0 && compute <= 1_000_000)) {
+                Text(tr("仅使用不超过 1,000,000 的正数。", "Only positive values up to 1,000,000 are used."))
                     .font(.caption).foregroundStyle(.orange)
             }
         }

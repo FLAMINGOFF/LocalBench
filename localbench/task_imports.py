@@ -14,6 +14,7 @@ from .task_formats import convert
 
 FORMATS = (
     "jsonl",
+    "rag",
     "mmlu-pro",
     "c-eval",
     "cmmlu",
@@ -344,7 +345,11 @@ def load(dataset, fmt, image, png_check, jpeg_check):
             for index, row in enumerate(_rows(file, ext), 1):
                 if not isinstance(row, dict) or index > 250000:
                     raise ValueError
-                case = _convert(row, fmt)
+                if fmt=="rag":
+                    from .task_retrieval import imported
+                    case=imported(row,root)
+                else:
+                    case = _convert(row, fmt)
                 if fmt in ("ocrbench", "mmbench"):
                     case["images"] = [_visual(row, root, image, png_check, jpeg_check)]
                 if fmt in ("mmmu","mathvista","docvqa"):

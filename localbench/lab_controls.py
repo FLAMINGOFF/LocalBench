@@ -23,8 +23,12 @@ class Control:
             return None
         with os.fdopen(fd, "rb") as file:
             info = os.fstat(fd)
-            if (not stat.S_ISREG(info.st_mode) or info.st_uid != os.getuid()
-                    or info.st_size > 32 or info.st_mode & 0o022):
+            if (
+                not stat.S_ISREG(info.st_mode)
+                or info.st_uid != os.getuid()
+                or info.st_size > 32
+                or info.st_mode & 0o022
+            ):
                 raise ValueError("Use a private, user-owned control file")
             key = info.st_dev, info.st_ino, info.st_mtime_ns, info.st_ctime_ns
             if self.seen == key:
@@ -43,7 +47,7 @@ class Control:
         command = self._read()
         if command == b"pause":
             emit(phase="paused", **fields)
-            while not cancelled.wait(.15):
+            while not cancelled.wait(0.15):
                 command = self._read()
                 if command in (b"resume", b"skip"):
                     emit(phase="resumed", **fields)
@@ -67,15 +71,16 @@ class Reviews:
     """Create one non-overwriting owner-only file, apart from the Lab database."""
 
     def __init__(self, home, run):
-        folder = Path(home) / "reviews"
+        folder = Path(home or os.getenv("LOCALBENCH_HOME", "~/.localbench")).expanduser() / "reviews"
         folder.mkdir(mode=0o700, parents=True, exist_ok=True)
         fd = os.open(folder, os.O_DIRECTORY | os.O_RDONLY | os.O_NOFOLLOW)
         try:
             info = os.fstat(fd)
             if info.st_uid != os.getuid() or info.st_mode & 0o022:
                 raise ValueError("Expected a private review directory")
-            self.fd = os.open(f"{run}.jsonl", os.O_CREAT | os.O_EXCL | os.O_WRONLY | os.O_NOFOLLOW,
-                              0o600, dir_fd=fd)
+            self.fd = os.open(
+                f"{run}.jsonl", os.O_CREAT | os.O_EXCL | os.O_WRONLY | os.O_NOFOLLOW, 0o600, dir_fd=fd
+            )
         finally:
             os.close(fd)
         self.run = run
@@ -86,8 +91,15 @@ class Reviews:
     def record(self, row, job, case, sample, answer):
         info = {k: sample[k] for k in ("id", "digest", "repeat", "seed", "status", "reason", "details")}
         info.update({k: case.get(k) for k in ("rubric", "language", "difficulty")})
-        info.update(run=self.run, row=row, model=job.display, suite=case["suite"],
-                    prompt=_text(case["prompt"]), reference=_text(case.get("expected")), response=_text(answer))
+        info.update(
+            run=self.run,
+            row=row,
+            model=job.display,
+            suite=case["suite"],
+            prompt=_text(case["prompt"]),
+            reference=_text(case.get("expected")),
+            response=_text(answer),
+        )
         raw = memoryview((json.dumps(info, ensure_ascii=False, allow_nan=False) + "\n").encode())
         while raw:
             count = os.write(self.fd, raw)

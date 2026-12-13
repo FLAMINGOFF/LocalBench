@@ -308,6 +308,8 @@ def main(argv=None):
                 else:
                     return execute(args, store, home)
         print(encode(data, args.json))
+        if args.command == "optimize" and data.get("status") not in ("complete", "preview"):
+            return 130 if data.get("status") == "stopped" else 2
         return 0
     except KeyboardInterrupt:
         return 130

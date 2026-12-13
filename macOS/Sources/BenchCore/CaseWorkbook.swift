@@ -70,7 +70,8 @@ public struct CaseDraft: Identifiable {
         let info = try file.resourceValues(forKeys: [.fileSizeKey, .isRegularFileKey])
         guard file.isFileURL, file.pathExtension.lowercased() == "jsonl", info.isRegularFile == true,
               let size = info.fileSize, size <= 4 * 1024 * 1024 else { throw invalid }
-        let lines = try String(contentsOf: file, encoding: .utf8).split(whereSeparator: \.isNewline)
+        let text = try String(contentsOf: file, encoding: .utf8)
+        let lines = text.split(whereSeparator: { $0.isNewline })
         guard (1...256).contains(lines.count) else { throw invalid }
         return try lines.map { line in
             guard let obj = try JSONSerialization.jsonObject(with: Data(line.utf8)) as? [String: Any],
@@ -97,7 +98,8 @@ public struct CaseDraft: Identifiable {
             draft.sequence = obj["frames"] != nil
             let single = obj["image"] as? String ?? obj["audio"] as? String
             let list = obj["images"] as? [String] ?? obj["frames"] as? [String] ?? []
-            draft.assets = try (single.map { [$0] } ?? list).map { name in
+            let attachments = single.map { [$0] } ?? list
+            draft.assets = try attachments.map { name in
                 let item = root.appendingPathComponent(name).standardizedFileURL
                 guard !name.hasPrefix("/"), !name.contains(".."), !name.contains(":"),
                       item.resolvingSymlinksInPath().path == item.path, item.path.hasPrefix(root.path + "/"),

@@ -365,3 +365,110 @@ private struct CheckupResults: View {
         }
     }
 }
+
+private func checkupDetail(_ key: String) -> String {
+    switch key {
+    case "cpu", "offload_cpu": return "CPU"
+    case "gpu", "offload_gpu": return "GPU"
+    case "hardware": return tr("硬件", "Hardware")
+    case "copy": return tr("内存复制", "Memory copy")
+    case "attention": return tr("32K 注意力", "32K attention")
+    case "energy": return tr("能源效率", "Energy efficiency")
+    case "sustained": return tr("持续负载", "Sustained load")
+    case "quick": return tr("快速", "Quick")
+    case "standard": return tr("标准", "Standard")
+    case "pro": return tr("专业", "Pro")
+    case "native": return tr("原生调用", "Native calls")
+    case "portable": return tr("文本 JSON", "Text JSON")
+    case "no_tokenizer": return tr("缺少独立分词", "No independent tokenizer")
+    case "unverified_length": return tr("长度未核实", "Length unverified")
+    case "power_incomplete": return tr("功耗数据不完整", "Incomplete power coverage")
+    case "native_timing_missing": return tr("缺少原生计时", "Native timing unavailable")
+    case "tools_unsupported": return tr("工具协议不可用", "Tool protocol unavailable")
+    case "quick_excluded": return tr("快速模式略过", "Skipped in Quick")
+    case "cache_hit": return tr("缓存命中", "Cache hit")
+    case "short_output": return tr("输出长度不足", "Short output")
+    case "native_helper_unavailable": return tr("需要原生硬件工具", "Native hardware helper required")
+    case "memory_guard": return tr("内存保护", "Memory safeguard")
+    case "thermal_guard": return tr("温控保护", "Thermal safeguard")
+    case "hardware_mismatch": return tr("硬件协议不同", "Hardware protocol mismatch")
+    case "model_mismatch": return tr("模型配置不同", "Model configuration mismatch")
+    case "invalid_reference": return tr("对照文件无效", "Invalid comparison file")
+    case "model_unverified": return tr("额外试载未通过", "Additional load unverified")
+    case "retained_pct": return tr("速度保持率", "Speed retention")
+    case "speed_cv": return "CV"
+    case "joules_per_row": return "J/FFN"
+    default:
+        if key.hasSuffix("_failed") {
+            return checkLabel(String(key.dropLast(7))) + " · " + tr("未完成", "Incomplete")
+        }
+        return key
+    }
+}
+
+@MainActor
+private struct HardwareScores: View {
+    let hardware: CheckupReport.Hardware
+
+    private func measurement(_ key: String) -> String {
+        let values = hardware.measured
+        switch key {
+        case "memory": return values["copy"].map { String(format: "%.1f GB/s", $0) } ?? "—"
+        case "energy": return values["joules_per_row"].map { String(format: "%.3f mJ/FFN", 1000 * $0) } ?? "—"
+        case "attention": return values[key].map { String(format: "%.0f Q/s", $0) } ?? "—"
+        case "sustained": return values["retained_pct"].map { String(format: "%.1f%%", $0) } ?? "—"
+        default: return values[key].map { String(format: "%.0f FFN/s", $0) } ?? "—"
+        }
+    }
+
+    var body: some View {
+        Panel(tr("硬件实测", "Hardware measurements"), icon: "cpu") {
+            HStack {
+                Metric(tr("硬件总分", "Hardware score"), hardware.overall.map { String(format: "%.1f", $0) } ?? "—")
+                Metric(tr("功耗", "Power"), hardware.power?.meanW.map { String(format: "%.1f W", $0) } ?? "—",
+                       hardware.power?.source)
+                Metric(tr("速度保持率", "Speed retention"),
+                       hardware.measured["retained_pct"].map { String(format: "%.1f%%", $0) } ?? "—")
+            }
+            ForEach(hardware.scores) { score in
+                HStack {
+                    Text(score.axis == "memory" ? tr("内存与带宽", "Memory and bandwidth") : checkLabel(score.axis))
+                        .frame(width: 150, alignment: .leading)
+                    Text("\(score.weight)%").foregroundStyle(.secondary)
+                    Text(measurement(score.axis)).monospacedDigit()
+                    Spacer()
+                    Text(score.value.map { String(format: "%.1f / 100", $0) } ?? "—").monospacedDigit()
+                }
+            }
+            Text(tr("FFN/s 为固定前馈网络每秒处理的行数。复制带宽和 32K 单查询单头注意力仅代表各自负载。",
+                    "FFN/s measures rows through a fixed network. Copy bandwidth and 32K single-head attention are workload-specific."))
+                .font(.caption).foregroundStyle(.secondary)
+            if !hardware.issues.isEmpty {
+                Text(hardware.issues.map(checkLabel).joined(separator: " · ")).foregroundStyle(.orange)
+            }
+        }
+    }
+}
+
+@MainActor
+private struct CheckupComparison: View {
+    let comparison: CheckupReport.Comparison
+
+    var body: some View {
+        Panel(tr("外部对照（未核实）", "External comparison (unverified)"), icon: "rectangle.split.2x1") {
+            Text([comparison.chip ?? "—", gib(comparison.physical.map { $0 / 1073741824.0 })].joined(separator: " · "))
+            Text(tr("变化值以所选报告为基准。", "Changes are relative to the selected report."))
+            ForEach(comparison.changes) { row in
+                HStack {
+                    Text(checkLabel(row.metric))
+                    Spacer()
+                    Text(String(format: "%.4g → %.4g  (%+.1f%%)", row.before, row.after, row.change))
+                }.monospacedDigit()
+            }
+            if comparison.changes.isEmpty { Text(tr("缺少证据", "Insufficient evidence")) }
+            if !comparison.issues.isEmpty {
+                Text(comparison.issues.map(checkLabel).joined(separator: " · ")).foregroundStyle(.secondary)
+            }
+        }
+    }
+}

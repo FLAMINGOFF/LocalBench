@@ -12,7 +12,7 @@ import wave
 from collections import Counter
 from pathlib import PurePosixPath
 
-from .parallel_text import cases as parallel_cases
+
 
 
 def _patch(before, after):
@@ -102,7 +102,7 @@ def apply_patch(files, patch):
     return result
 
 
-def _engineering(r, level, zh):
+def _engineering(r, level, zh, variation=0):
     old, new = r.sample(range(10, 100), 2)
     key = r.choice(["batch", "window", "quota", "pages", "retry"])
     if level == "easy":
@@ -139,6 +139,22 @@ def _engineering(r, level, zh):
             if zh
             else f"Rename {key}_v{old} to {key}_v{new}, including callers and exports."
         )
+    if variation%3:
+        limit = old+new
+        if variation%3==1:
+            initial = {"settings.py":f"CAP = {old}\\n","policy.py":f"def allow(n):\\n    return n < {old}\\n",
+                       "checks.py":f"assert not allow({old})\\n"}
+            target = {"settings.py":f"CAP = {limit}\\n","policy.py":f"def allow(n):\\n    return n <= {limit}\\n",
+                      "checks.py":f"assert allow({limit})\\n"}
+            issue=(f"将所有上限及其边界测试改为 {limit}，使用 <= 并断言等于上限时通过。" if zh else
+                   f"Change every limit including its test to {limit}, use <= and assert the boundary passes.")
+        else:
+            initial = {"model.py":f"def {key}(n):\\n    return n * {old}\\n",
+                       "examples.txt":f"{key}(2) = {2*old}\\n", "tests.py": f"assert {key}(3) == {3*old}\\n"}
+            target = {"model.py":f"def {key}(n):\\n    return n * {new}\\n",
+                      "examples.txt":f"{key}(2) = {2*new}\\n", "tests.py": f"assert {key}(3) == {3*new}\\n"}
+            issue=(f"把乘数修改为 {new}，更新示例和测试中的预期数值。" if zh else
+                   f"Set the multiplier to {new}, then correct the numeric example and test expectation.")
     rule = (
         "只返回统一 diff，路径以 a/ 和 b/ 开头，不要调整其他格式。"
         if zh
@@ -207,64 +223,6 @@ def _lexical(query, documents):
         )
 
     return sorted(docs, key=score, reverse=True)
-
-
-def _rag(r, level, zh):
-    primary, secondary = r.sample(range(100, 990), 2)
-    year = 2020 + r.randrange(10)
-    names = r.sample(range(100, 999), 10)
-    docs = {}
-    where = {}
-    for i, n in enumerate(names):
-        key = f"D{r.randrange(1000, 9999)}-{i}"
-        location = primary if i == 0 else secondary if i == 1 else n + 1000
-        where[location] = (key, n)
-        docs[key] = (
-            f"{year} 年，站点 {location} 的储备量为 {n}。"
-            if zh
-            else f"Station {location} logged reserve {n} for {year}."
-        )
-    docs["D-old"] = (
-        f"{year - 1} 年，站点 {primary} 的储备量为 0。"
-        if zh
-        else f"Station {primary} logged reserve 0 for {year - 1}."
-    )
-    keys = [where[primary][0]]
-    value = where[primary][1]
-    if level == "easy":
-        query = (
-            f"{year} 年站点 {primary} 的储备量是多少？"
-            if zh
-            else f"What was the reserve of station {primary} for {year}?"
-        )
-    else:
-        left, right = where[primary][1], where[secondary][1]
-        value = left + right if level == "medium" else abs(left - right)
-        keys.append(where[secondary][0])
-        op = (
-            ("总和" if level == "medium" else "绝对差")
-            if zh
-            else ("sum" if level == "medium" else "absolute difference")
-        )
-        query = (
-            f"{year} 年站点 {primary} 与 {secondary} 的储备量{op}是多少？"
-            if zh
-            else f"What is the {op} of reserves of stations {primary} and {secondary} for {year}?"
-        )
-    ids = list(docs)
-    r.shuffle(ids)
-    matches = _lexical(query, {k: docs[k] for k in ids})
-    rule = (
-        "只输出 JSON，answer 为整数，sources 为支持结论的文档 ID 数组。"
-        if zh
-        else "Only JSON with integer answer and sources, an array of supporting document IDs."
-    )
-    return dict(
-        prompt=query + "\n" + rule + "\n" + "\n".join(f"[{k}] {docs[k]}" for k in matches[:4]),
-        expected={"answer": value, "sources": keys},
-        rubric="rag",
-        retrieval=ranking(matches, dict.fromkeys(keys, 1), 4),
-    )
 
 
 def _probe(r, level, zh, contamination):
@@ -486,28 +444,3 @@ def _document(r, level, zh, table):
     )
 
 
-def generate(suite, rng, png):
-    if suite == "bilingual":
-        yield from parallel_cases()
-        return
-    i = 0
-    while True:
-        zh = i % 2 == 1
-        level = ("easy", "medium", "hard")[(i // 2) % 3]
-        if suite == "engineering":
-            item = _engineering(rng, level, zh)
-        elif suite in ("consistency", "contamination"):
-            item = _probe(rng, level, zh, suite == "contamination")
-        elif suite == "rag":
-            item = _rag(rng, level, zh)
-        elif suite == "audio":
-            item = _audio(rng, level, zh)
-        elif suite in ("chart", "video"):
-            item = _visual(rng, level, zh, png, suite == "video")
-        elif suite in ("document", "table"):
-            item = _document(rng, level, zh, suite == "table")
-        else:
-            raise ValueError("unknown task")
-        item.update(language="zh" if zh else "en", difficulty=level)
-        yield item
-        i += 1

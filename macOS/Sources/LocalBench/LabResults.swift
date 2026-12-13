@@ -381,6 +381,20 @@ func labMetricTitle(_ key: String) -> String {
     case "accepted_tokens": return tr("接受的 token", "Accepted tokens")
     case "draft_acceptance": return tr("草稿接受率", "Draft acceptance")
     case "recall_at_1": return tr("首位召回率", "Recall@1")
+    case "pass_at_k": return "Pass@k"
+    case "prefix_first_s": return tr("首次前缀（秒）", "First prefix (s)")
+    case "prefix_replay_s": return tr("重复前缀（秒）", "Repeated prefix (s)")
+    case "prefix_hit_fraction": return tr("前缀命中占比", "Prefix hit fraction")
+    case "weight_rate_gbps": return tr("估算权重带宽（GB/s）", "Estimated weight rate (GB/s)")
+    case "weight_peak_pct": return tr("估算峰值带宽利用率（%）", "Estimated bandwidth share (%)")
+    case "compute_peak_pct": return tr("估算峰值算力利用率（%）", "Estimated compute share (%)")
+    case "estimated_tflops": return tr("估算算力（TFLOPS）", "Estimated compute (TFLOPS)")
+    case "load_disk_read_bytes": return tr("加载读取（字节）", "Load reads (bytes)")
+    case "load_disk_write_bytes": return tr("加载写入（字节）", "Load writes (bytes)")
+    case "load_disk_read_mbps": return tr("加载读取速度（MB/s）", "Load reads (MB/s)")
+    case "kv_tokens": return "KV tokens"
+    case "kv_loss_pp": return tr("KV 精度损失（百分点）", "KV accuracy loss (pp)")
+    case "weights_loss_pp": return tr("权重精度损失（百分点）", "Weight accuracy loss (pp)")
     case "mrr": return tr("平均倒数排名", "Mean reciprocal rank")
     case "items_s": return tr("每秒处理项数", "Items/s")
     default: return key
