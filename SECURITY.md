@@ -1,5 +1,7 @@
 # Security · 安全
 
+[Verify the package / 核验发行包](docs/distribution.md) · [Privacy / 隐私](PRIVACY.md)
+
 ## English
 
 Use the latest stable release. Compare the DMG checksum with the SHA-256 in the release notes. The current ad hoc build lacks Apple notarization. Keep macOS security protections enabled.

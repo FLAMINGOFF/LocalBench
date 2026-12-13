@@ -6,7 +6,7 @@
 
 **[Download for Apple Silicon / 下载 macOS 安装包](https://github.com/FLAMINGOFF/LocalBench/releases/latest/download/LocalBench-arm64.dmg)** · [SHA-256](https://github.com/FLAMINGOFF/LocalBench/releases/latest/download/LocalBench-arm64.dmg.sha256) · [Releases / 历史版本](https://github.com/FLAMINGOFF/LocalBench/releases)
 
-[Public leaderboard / 公开榜单](https://flamingoff-localbench.fizzy-sage-8314.chatgpt.site) · [Scores API / 成绩数据](https://raw.githubusercontent.com/FLAMINGOFF/LocalBench/board-data/api/v1/scores.json) · [API guide / 接口说明](docs/web.md)
+[Public leaderboard / 公开榜单](https://flamingoff-localbench.fizzy-sage-8314.chatgpt.site) · [Scores API / 成绩数据](https://raw.githubusercontent.com/FLAMINGOFF/LocalBench/board-data/api/v2/index.json) · [API guide / 接口说明](docs/web.md)
 
 | Home / 首页 | Synthetic walkthrough / 合成回放演示 |
 | --- | --- |
@@ -16,7 +16,7 @@
 
 LocalBench tests local AI models on Apple Silicon. Check what your Mac can run, compare runtimes and quantizations, and see how speed, accuracy, retrieval and energy use change across repeatable workloads.
 
-### Install v0.5.0
+### Install v0.6.0
 
 **Apple Silicon · macOS 15 or later.** Download the DMG and its SHA-256 file above. The app includes the SwiftUI interface, command-line tool, CPython, psutil, cryptography, llama.cpp b13171, MLX-LM 0.32.2 and its MLX dependencies. No Python setup is required.
 
@@ -58,6 +58,14 @@ In **Checkup & chips**, start a supervised checkup with installed GGUF, MLX or O
 - `localbench checkup --probe-context --context 32768` loads a local model and tries larger windows only after lower tiers pass. Keep it in the foreground. `--probe-models` allows additional installed models to be tried one at a time.
 - `localbench insights` screens sizes for chat, writing, coding, reasoning, long documents, vision, RAG and agents. Estimates include illustrative F16 KV storage. Preflight the actual files. Speed and efficiency changes require matching measurements. Upgrade cost per extra token/s requires a positive speed gain and an explicit price.
 
+### Find a configuration that fits
+
+1. Use `localbench checkup --hardware-only --mode quick` to try the CPU and Metal tests without model weights. For a longer run choose `standard` or `pro`. Hardware and model scores are separate. Missing measurements remain blank.
+2. Preview a tuning run with `localbench optimize --backend demo --model demo:a --need coding --dry-run`. For measurements select a real model and remove `--dry-run`. Set `--max-p95` in seconds to filter configurations by latency.
+3. Open `localbench advisor --need coding --language en --json` to inspect prior runs. [Model selection and costs](docs/insights.md) explains how to compare versions, check regressions and estimate local electricity and API expense.
+
+The [Mac workspace](macOS/README.md) adds dashboard controls, queue priorities, chart zoom, a task editor and keyboard navigation. Both classic and Lab HTML reports accept `--language en`, `zh`, `ja` or `ko`. Some diagnostics keep their original language.
+
 ### Benchmark Lab
 
 Choose a backend, add models in order, select suites and click **Preview workload**. Review rows, rounds, cases and the minimum request count. Multi-step and sustained tasks may issue additional requests. Historical duration estimates depend on previous matching measurements.
@@ -68,9 +76,10 @@ Choose a backend, add models in order, select suites and click **Preview workloa
 | Check startup and endurance | `startup` tests a freshly started managed backend. Use `--suite soak --duration 28800 --repeat 1` for eight hours. Long tests retain bounded samples and request totals. |
 | Study parallel work | `stress` and `mixed` accept `--concurrencies 1,2,4` up to 16. `mixed` staggers multiple workloads. `resident` probes 2–8 explicitly selected models on existing services. `--batches` varies concurrent requests or embedding array size. The server controls GPU scheduling. |
 | Compare configurations | Repeat `--model` for a queue. Use `--quant-sweep`, `--peer BACKEND=MODEL` or `--auto-runtime`. Check weights and workloads before attributing a difference. `--contexts` varies target input length. Managed GGUF supports `--kv-types` and `--draft` with a no-draft baseline. |
+| Investigate bottlenecks | Combine `--input-sizes` and `--output-sizes` in `performance`. Test repeated prefixes with `--suite prefix`. Inspect per-round cache evidence and distinguish measured rates from hardware estimates. |
 | Tune generation | Set `--temperature`, `--top-p`, `--top-k` and `--think`. Services may ignore unsupported settings. Reasoning token counts and MoE configuration are displayed where available. |
-| Test skills | The 2,592 built-in cases include math, logic, code, engineering, long-context retrieval, 54 Chinese–English pairs, consistency and contamination checks, instruction following, structured JSON, grounding, memory, tools and agents. Filter tagged tasks with `--task-language` and `--difficulty`. Start with the default subset or request complete selected banks with `--limit 0`. |
-| Test multimodal and retrieval models | Try `vision`, `document`, `table`, `chart`, WAV tones in `audio` and four ordered images in `video`. `rag` tests BM25 retrieval and cited answers. `embedding` and `reranker` measure Recall@1, mean reciprocal rank and speed. |
+| Test skills | The 27 built-in banks contain 14,868 cases, including 6,894 Chinese–English pairs and 1,080 English tasks. Try reading, reasoning, code generation, OCR, tool selection and multi-step tasks. 54 pairs are individually written. Template variants account for the rest. Filter tagged tasks with `--task-language` and `--difficulty`. Start with the default subset or request complete selected banks with `--limit 0`. |
+| Test multimodal and retrieval models | Try `vision`, `document`, `table`, `chart`, WAV tones in `audio` and four ordered images in `video`. `rag` compares BM25, character trigrams and rank fusion on local text and checks citations. `embedding` and `reranker` measure Recall@1, mean reciprocal rank and speed. |
 | Bring a dataset | Use `--suite custom --dataset examples/sample.jsonl` with the [sample](examples/sample.jsonl). `--format` supports 32 additional local formats including MMLU-Pro, C-Eval, GPQA, LiveCodeBench, BFCL, MTEB and DocVQA. Local rubrics differ from official evaluations. SWE-bench Verified supports local diff comparison, [prediction export and external report checks](docs/swe.md#english). Executable Python checks require an isolated Docker judge and `--judge-image`. |
 
 Use managed MLX-LM, Ollama or GGUF, or connect to loopback LM Studio, llama.cpp, oMLX, Ollama API or another OpenAI-compatible service. Start LM Studio for its model list and substitute your installed GGUF file for the remaining commands.
@@ -88,6 +97,9 @@ Managed MLX and Ollama handle serial single-turn text. Multimedia, embeddings an
 See [media preparation](docs/tasks.md#prepare-local-media) for PDF pages, MP4 or MOV frames and WAV transcription scoring.
 
 ### Inspect, recover and share
+
+- [Replay, review and transfer](docs/transfer.md) covers importing your own prompts, comparing answers with `--retain-cases`, adding manual notes and restoring a private backup. Raw review is opt-in. Treat exported answers and archives as confidential.
+- Audit a full bank with `localbench lab-audit --suite math --json`. Use `lab-calibrate` with real runs for empirical difficulty. The default subset is intended for quick trials.
 
 - **Results.** Use `localbench lab-show RUN_ID --language en --out reports` for offline HTML, CSV and JSON. The app also exports PDF, PNG and share cards. Use `localbench telemetry --json` for a device sample. CPU, GPU, memory, thermals, power and bandwidth depend on available sensors. Missing readings stay unknown.
 - **History.** `localbench lab-compare RUN_A RUN_B` compares saved runs on the same device. `localbench lab-resume RUN_ID` keeps completed rows. Add `--retry-rows 1,3` to retry specific unfinished rows, counting from zero. Use `lab-manage archive` or `restore` with run IDs and `lab-history --all` to include archives. Deletion is permanent.
@@ -214,7 +226,7 @@ See the [macOS build guide](macOS/README.md#english), [design](LocalBench_Design
 
 LocalBench 在 Apple Silicon 上评测本地 AI 模型。用可重复的任务检查这台 Mac 能运行哪些模型，比较不同推理框架和量化版本的速度、准确率、检索表现与能耗。
 
-### 安装 v0.5.0
+### 安装 v0.6.0
 
 **仅适用于 Apple Silicon，需 macOS 15 或更新版本。** 下载 [LocalBench-arm64.dmg](https://github.com/FLAMINGOFF/LocalBench/releases/latest/download/LocalBench-arm64.dmg) 和同一版本的 [SHA-256 校验文件](https://github.com/FLAMINGOFF/LocalBench/releases/latest/download/LocalBench-arm64.dmg.sha256)。安装包内含 SwiftUI 客户端、命令行、CPython、psutil、cryptography、llama.cpp b13171、MLX-LM 0.32.2 及其 MLX 依赖，无需另装或配置 Python。
 
@@ -256,6 +268,14 @@ localbench insights --need coding --context 8192 --upgrade-cost 1200 --language 
 - `localbench checkup --probe-context --context 32768` 加载本机模型，低档通过后才逐级提高上下文。请保持前台值守。`--probe-models` 可依次试载其他已安装模型。
 - `localbench insights` 为日常对话、写作、编程、推理、长文、视觉、检索增强和多步工具调用初筛模型规模。估算包含示例 F16 KV，实际权重仍须预检。速度和能效变化仅根据可比实测计算，单位增速成本还需提供价格且速度有正增长。
 
+### 给自己的 Mac 选配置
+
+1. 用 `localbench checkup --hardware-only --mode quick` 在没有模型权重的情况下测试 CPU 与 Metal。需要更长测试可选 `standard` 或 `pro`。硬件与模型分开计分，缺失数据留空。
+2. 用 `localbench optimize --backend demo --model demo:a --need coding --dry-run` 预览自动调优计划。实测时换成真实模型并去掉 `--dry-run`。用 `--max-p95` 设定延迟上限，单位为秒。
+3. 用 `localbench advisor --need coding --language zh --json` 查看历史实测建议。[选型与成本指南](docs/insights.md#简体中文)介绍了如何比较版本、识别性能回退、估算本地电费和 API 支出。
+
+[Mac 工作区](macOS/README.md#简体中文)增加了首页布局、队列优先级、图表缩放、题目编辑与键盘导航。经典与实验室 HTML 报告均可选择 `--language zh`、`en`、`ja` 或 `ko`。部分诊断信息保留原始语言。
+
 ### 评测实验室
 
 选择后端，按顺序添加模型，勾选套件后点击**预览工作量**。核对结果行数、总轮数、题量和最低请求数。多步与持续任务可能追加请求。估时需要已有的同配置实测记录。
@@ -267,8 +287,9 @@ localbench insights --need coding --context 8192 --upgrade-cost 1200 --language 
 | 并行负载 | `stress` 和 `mixed` 支持 `--concurrencies 1,2,4`，最大并发 16。`mixed` 交错发起不同负载。`resident` 探测已有服务上明确选中的 2 至 8 个模型。`--batches` 改变并行请求数或向量输入数组大小，GPU 调度由服务决定。 |
 | 比较配置 | 重复指定 `--model` 建立队列。用 `--quant-sweep`、`--peer BACKEND=MODEL` 或 `--auto-runtime` 寻找对照，归因前请核对权重与负载。`--contexts` 改变目标输入长度。受管 GGUF 支持 `--kv-types` 和 `--draft`，后者包括无草稿模型基线。 |
 | 调整生成 | 可设置 `--temperature`、`--top-p`、`--top-k` 和 `--think`。服务可能忽略不支持的选项。有数据时显示思考 token 计数和 MoE 配置。 |
-| 专项能力 | 内置 2,592 题，覆盖数学、逻辑、代码、工程、长文、54 组中英对照题、一致性、污染检测、指令遵循、结构化 JSON、事实依据、记忆、工具与智能体。用 `--task-language`、`--difficulty` 筛选带标签的题目。默认使用小样本，`--limit 0` 可运行所选题库全部题目。 |
-| 多模态与检索 | 可试视觉 `vision`、文档 `document`、表格 `table`、图表 `chart`、WAV 音调 `audio` 和四张有序帧 `video`。`rag` 检查 BM25 检索和引用作答。`embedding` 与 `reranker` 测量 Recall@1、平均倒数排名和速度。 |
+| 定位瓶颈 | 用 `performance` 组合扫描 `--input-sizes` 和 `--output-sizes`。用 `--suite prefix` 重复测试相同前缀，核对缓存命中证据和吞吐量，单独查看硬件估算值。 |
+| 专项能力 | 27 个内置题库共 14,868 题，含 6,894 对中英平行题和 1,080 道英语专项题。可测阅读、推理、代码生成、OCR、工具选择和多步任务等。54 对逐题编写，其余为模板变体。用 `--task-language`、`--difficulty` 筛选带标签的题目。默认使用小样本，`--limit 0` 可运行所选题库全部题目。 |
+| 多模态与检索 | 可试视觉 `vision`、文档 `document`、表格 `table`、图表 `chart`、WAV 音调 `audio` 和四张有序帧 `video`。`rag` 比较 BM25、字符三元组与排名融合在本地文档上的检索及引用表现。`embedding` 与 `reranker` 测量 Recall@1、平均倒数排名和速度。 |
 | 自备题库 | `--suite custom --dataset examples/sample.jsonl` 可运行[示例](examples/sample.jsonl)。`--format` 另支持 MMLU-Pro、C-Eval、GPQA、LiveCodeBench、BFCL、MTEB 和 DocVQA 等 32 种本地格式。本地判分与官方评测有差异，SWE-bench Verified 支持本地补丁比对、[预测导出与外部报告核对](docs/swe.md#简体中文)。Python 执行判题需隔离的 Docker 环境与 `--judge-image`。 |
 
 实测可选受管 MLX-LM、Ollama、GGUF，或连接本机 LM Studio、llama.cpp、oMLX、Ollama API 和其他 OpenAI 兼容服务。查询 LM Studio 模型列表需先启动服务，其余命令请换成本机已有的 GGUF 路径。
@@ -286,6 +307,9 @@ localbench lab --backend gguf --model "$HOME/Models/Example-8B-Q4_K_M.gguf" \
 [本地媒体指南](docs/tasks.md#准备本地媒体)介绍了 PDF 转图、MP4 或 MOV 抽帧和 WAV 听写评分。
 
 ### 查看、恢复与分享
+
+- [回放、复核与迁移](docs/transfer.md#简体中文)介绍如何导入自己的多轮对话，用 `--retain-cases` 保留答卷、并排比较、人工标注和恢复备份。默认关闭原文留存。导出的原文和备份可能含敏感数据。
+- 用 `localbench lab-audit --suite math --json` 审计完整题库。`lab-calibrate` 可用真实运行结果校准难度。默认小样本适合快速试用。
 
 - **结果**　用 `localbench lab-show RUN_ID --language zh --out reports` 导出离线 HTML、CSV 和 JSON。客户端还支持 PDF、PNG 和分享卡。`localbench telemetry --json` 查看一次设备采样。CPU、GPU、内存、温度、功耗与带宽依赖设备和传感器，缺失读数保留为未知。
 - **历史**　`localbench lab-compare RUN_A RUN_B` 比较同设备的历史记录。`localbench lab-resume RUN_ID` 保留已完成行，附加 `--retry-rows 1,3` 重试指定的未完成行，行号从零开始。`lab-manage archive` 或 `restore` 配合运行编号可以归档或恢复。`lab-history --all` 包含已归档记录。删除操作不可撤销。
@@ -411,7 +435,7 @@ python -m scripts.replay --check
 [MIT](LICENSE) covers the original LocalBench code. Bundled components and imported datasets retain their own licenses.
 LocalBench 原创代码采用 [MIT 许可证](LICENSE)。随包组件和外部数据集沿用各自许可。
 
-[Changelog / 更新记录](CHANGELOG.md) · [Security / 安全说明](SECURITY.md) · [Validation / 验证范围](docs/validation.md)
+[Privacy / 隐私](PRIVACY.md) · [Verify a release / 验证安装包](docs/distribution.md) · [Changelog / 更新记录](CHANGELOG.md) · [Security / 安全说明](SECURITY.md) · [Validation / 验证范围](docs/validation.md)
 
 ## Contributors
 

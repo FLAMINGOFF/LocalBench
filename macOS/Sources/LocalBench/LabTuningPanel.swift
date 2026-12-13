@@ -69,6 +69,7 @@ struct LabTuningPanel: View {
         if app.labDraft.tuning.judge {
             TextField(tr("评委模型名称", "Judge model ID"), text: $app.labDraft.tuning.judgeModel)
             TextField(tr("本机评委服务地址", "Local judge URL"), text: $app.labDraft.tuning.judgeURL)
+            AdditionalJudges()
             Text(tr("题目和作答将发送至指定的本机服务。请确认服务不会转发内容。模型评分仅作参考。",
                     "Questions and responses go to this local service. Check that it does not forward them. Judge scores are advisory."))
                 .font(.caption).foregroundStyle(.orange)

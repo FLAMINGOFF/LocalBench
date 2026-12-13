@@ -216,10 +216,11 @@ class CommunityTests(unittest.TestCase):
     @patch.object(community.http.client, "HTTPSConnection")
     def test_only_fixed_public_https_origin_size_pages_and_no_redirect(self, connection):
         response = MagicMock(status=200)
-        response.read.return_value = json.dumps([{}] * community._PAGE_SIZE).encode()
+        response.read.side_effect = [json.dumps([{"number": i} for i in range(community._PAGE_SIZE)]).encode(),b"[]"]
         connection.return_value.getresponse.return_value.__enter__.return_value = response
         community.board(self.home, sync=True)
-        self.assertEqual(connection.call_count, community._PAGES)
+        self.assertEqual(connection.call_count, 2)
+        response.read.side_effect = None
         self.assertEqual(connection.call_args.args, ("api.github.com",))
         self.assertEqual(connection.call_args.kwargs["timeout"], 6)
         response.read.assert_called_with(community._LIMIT + 1)

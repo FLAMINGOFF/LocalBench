@@ -40,6 +40,52 @@ The current budget uses one available-memory reading minus the [default system r
 
 Supply an optional positive net upgrade price in your preferred currency. The calculator needs matching measurements for your current chip and RAM and another configuration from the same source, with the same workload, model, runtime and selected context. It compares median generation speeds and physical RAM. Efficiency compares medians of tokens per joule only when every reading has full coverage and matching power source. Cost per additional token/s divides the supplied price by the positive difference between median speeds. No positive gain or no price leaves cost blank. A blank comparison means there is no matching pair.
 
+### Automatic tuning
+
+In the Mac app, select your backend and models in Lab, open **Toolbox → Optimization**, choose a workload and click **Prepare sweep**. This resets other draft settings, including judges and live preview. Review the plan before starting. After completion, return here and select **Current report**. Use **Refresh** to recompute recommendations after changing the workload or P95 limit.
+
+```sh
+localbench optimize --backend demo --model demo:a --need coding --dry-run --language en
+localbench optimize --backend demo --model demo:a --need coding --max-p95 5 --language en --json
+localbench advisor --runs RUN_ID --need coding --language en --json
+```
+
+Replace `RUN_ID` with a Lab ID from `localbench lab-history`. The demo exercises the interface without measuring hardware. Real runs require installed weights or a trusted loopback service. The next example loads a local model. Substitute your actual file, preview with `--dry-run` and supervise the test.
+
+```sh
+localbench optimize --backend gguf --model "$HOME/Models/target.gguf" \
+  --contexts 2048,4096,8192 --batches 1,2,4 --concurrencies 1,2,4 \
+  --need coding --repeat 3 --max-p95 12 --language en --json
+```
+
+- `optimize` runs Lab performance, stress and one selected skill test. The default three contexts, three batches and three concurrency levels produce 21 rows per fully supported model, including the three skill rows. Managed MLX and Ollama run serially, so only context and skill tests apply. Vision and agent tasks need suitable backends. Use repeated `--model` flags for a queue. The normal Lab safeguards, checkpointing and history apply.
+- Batch and concurrency each select the highest observed aggregate output tokens/s among complete tested levels satisfying the optional P95 end-to-end latency limit in seconds. They use separate experiments. Text batches are concurrent requests and expose no GPU scheduling information. Context chooses the largest completed tier within the same limit at each batch size. Longer windows use longer inputs. An unbounded sweep reports the largest observed tier, with no guarantee of maximum capacity or equal quality.
+- Recommendations require at least two distinct completed settings and reported measurements. Invalid or missing timing evidence and unverified rows can leave a section empty. A winner applies only to the recorded workload. The tool never changes system limits or production settings.
+- `advisor` reads the latest 64 completed real Lab runs, including archived history, without launching models. Use `--runs RUN_A,RUN_B` to select up to 64 IDs. Synthetic runs require explicit selection and cannot be combined with real ones. Results include local model labels and run IDs. Review them before sharing.
+- The workload tab uses the listed `--need` to select relevant scored suites. Each distinct question has equal weight after averaging repeats. A star marks the highest observed accuracy, including ties, among at least two configurations tested on matching questions and settings. This descriptive result does not establish a statistically significant advantage or general model quality.
+
+### Precision and version history
+
+Add `--quant-sweep` for matching quantization names or `--kv-types f16,q8_0,q4_0` for managed GGUF cache comparisons. In **Weights & KV**, the highest available bit width is the baseline. Compare generation speed, first-text latency and accuracy by suite. Storage savings use reported weight bytes or estimated KV allocations. Only verified cache settings with matching weights qualify for a KV comparison. Weight comparisons use the same family name after stripping precision markers. Different artifacts may also differ in training or conversion.
+
+**AI time machine** compares successive matching observations that differ in one recorded dimension, such as the OS, runtime, model revision under the same name or LocalBench version. Multiple changes do not support single-factor attribution. Model and runtime fingerprints, chip and memory, context, sampling, cache policy, task fingerprints and settings constrain the comparisons. Only identified managed runs qualify. Timing also requires aligned wave slots, reported token counts, matching cache-hit evidence and timing source. A different load, cooling state or background process can still explain a change.
+
+The two-sided paired sign test uses one mean per distinct prompt wave for timing or per question for accuracy. The table shows increases, decreases, ties, raw `p` and Holm-adjusted `p` across all paired tests in the request. Ties are excluded from the test. Fewer than two nonzero differences leave `p` blank. A regression requires adjusted `p` ≤ 0.05 and matching direction, plus a speed decline or latency increase of at least 10%, or an accuracy drop of at least 5 percentage points. A large change without that evidence prompts a retest. Small repeated samples and related questions can limit inference. Check the raw counts before drawing conclusions.
+
+### Electricity and API costs
+
+```sh
+localbench advisor --tokens-per-day 100000 --input-share 0.75 \
+  --electricity 0.30 --api-input 2 --api-output 8 --purchase 1200 \
+  --watts 60 --tps 30 --language en --json
+```
+
+Prices are examples in one currency. Enter your own daily combined input and output tokens, input share in [0, 1), price per kWh, API input and output prices per million and incremental hardware price. No request goes to a billing service. Manual mode uses average watts divided by end-to-end output tokens/s. In the app, expand **Prices in one currency**, edit the fields and click **Calculate**.
+
+Without `--watts` and `--tps`, the latest eligible serial performance row supplies a continuous power measurement. Incomplete coverage leaves local cost blank. Check the source. Chip readings cover only part of wall power. The estimate assumes the observed joules per output token hold at your input mix. Tokens per joule equal tokens/s per watt.
+
+Local cost per million total tokens equals joules per output token × output share × electricity price ÷ 3.6. API cost weights its two rates by token share. A year uses 365 days and a month uses 1/12 of a year. Break-even days divide purchase price by positive daily savings. Over 24 processing hours per day suppresses savings and payback. Costs exclude idle time, cooling, taxes, discounts and any differences in model quality.
+
 ### Add an offline reviewed bundle
 
 No scores or trusted bundle hashes ship by default. Reviewers should inspect the model identity, environment, raw numeric evidence, repeated samples and workload. Publish the evidence digest and review date on a public `FLAMINGOFF/LocalBench` issue. Keep prompts, replies and local identifiers out of the evidence. A reviewer can prepare a bundle from a v3 entry using the following example. Replace the issue number and date with the actual review details.
@@ -101,6 +147,52 @@ localbench insights --need coding --context 16384 --upgrade-cost 1200 --language
 ### 计算升级收益
 
 按所用货币输入正数升级净成本，此项可选。仅在本机芯片和内存、对照配置都有同来源、同负载、同模型、同运行引擎和所选上下文的实测记录时，比较生成速度中位数及物理内存。仅在各次功耗采样完整且来源相同时，比较每焦耳生成 token 数的中位数。单位增速成本为输入的价格除以速度中位数的正增量，未提供成本或无正增量时留空。没有可比数据时不推断升级收益。
+
+### 自动调优
+
+在 Mac 客户端的实验室选好后端和模型，打开**工具箱 → 优化建议**，选择用途，点击**准备参数扫描**。这会重置其余草稿选项，包括评委和实时预览。核对工作量后手动开始。完成后回到这里点击**当前报告**。切换用途或 P95 限制后点击**刷新**重新计算。
+
+```sh
+localbench optimize --backend demo --model demo:a --need coding --dry-run
+localbench optimize --backend demo --model demo:a --need coding --max-p95 5 --json
+localbench advisor --runs RUN_ID --need coding --json
+```
+
+用 `localbench lab-history` 返回的实验室编号替换 `RUN_ID`。演示只验证流程。实测需要本机权重或可信回环服务。下例会加载模型，换成本机文件后先加 `--dry-run` 预览，运行时请保持前台值守。
+
+```sh
+localbench optimize --backend gguf --model "$HOME/Models/target.gguf" \
+  --contexts 2048,4096,8192 --batches 1,2,4 --concurrencies 1,2,4 \
+  --need coding --repeat 3 --max-p95 12 --json
+```
+
+- `optimize` 调用实验室执行性能、压力和一项对应用途的专项测试。完整支持的后端默认扫描三档上下文、批量和并发，每个模型产生 21 行结果，其中三行是专项测试。受管 MLX 与 Ollama 只做串行上下文和专项测试。视觉与智能体需要兼容后端。可重复指定 `--model` 建立队列。沿用实验室的保护、恢复和历史记录机制。
+- 批量与并发分别选出满足 P95 端到端延迟上限的最高实测总吞吐量，延迟单位为秒。文本批量表示同时发出的请求数，无法据此判断 GPU 内部调度。每个批量下，上下文取符合延迟约束的最大完成档。窗口越大，测试输入也越长。未设上限时只表示已测到的最大档，不能证明容量极限或质量不变。
+- 至少要有两个不同档位和有效测量值才能推荐。计时证据缺失、未核实的结果可能使列表为空。结果只适用于所测负载，不自动改动系统限制或生产配置。
+- `advisor` 离线读取最近 64 次完整实测，包含已归档记录，不加载模型。用 `--runs 编号甲,编号乙` 选择最多 64 个实验室编号。合成数据需显式选择，不能和实测混合。结果包含本机模型标签和运行编号，分享前请检查。
+- 用途页按 `--need` 筛选相关专项。先对同题重复作答取均值，再按独立题目等权计算。至少两组配置在相同问题和设置下完成测试时，星标表示最高实测正确率，并列时同时标注。星标不代表统计显著或模型的通用能力。
+
+### 量化、缓存与版本回溯
+
+加 `--quant-sweep` 按名称寻找量化版本，或对受管 GGUF 使用 `--kv-types f16,q8_0,q4_0`。**量化与 KV**以可用的最高位宽为基准，按套件对比生成速度、首段等待和正确率。节省空间按权重字节数或 KV 分配估算计算。KV 对比要求权重一致且缓存设置已核实。权重量化对照使用去除精度标记后的同家族名称，不同文件仍可能存在训练或转换差异。
+
+**AI 时光机**在系统、推理框架、同名模型修订版或 LocalBench 版本中只有一个可观察维度变化时，比较相邻的匹配记录。多项同时变化时不做单因素归因。仅纳入身份明确的受管实测，核对模型和框架指纹、芯片与内存、上下文、采样、缓存策略、题目摘要和配置。计时还需逐轮请求位置、实际 token 数、缓存命中证据和测速来源匹配。系统负载、散热和后台进程也可能造成差异。
+
+双侧配对符号检验对计时使用每个不同提示词组的均值，对正确率使用每道题的均值。表中列出上升、下降、持平数量，以及原始 `p` 和本次请求全部检验的 Holm 校正 `p`。持平项不参加检验，非零差值不足两个时留空。回退提示要求校正后 `p` ≤ 0.05，变化方向一致，且速度降低或延迟增加至少 10%，或正确率降低至少 5 个百分点。变化较大但证据不足时建议复测。小样本及同源题目可能限制推断，解读前请核对数量。
+
+### 本地电费与 API 成本
+
+```sh
+localbench advisor --tokens-per-day 100000 --input-share 0.75 \
+  --electricity 0.30 --api-input 2 --api-output 8 --purchase 1200 \
+  --watts 60 --tps 30 --json
+```
+
+示例价格使用同一货币。请按实际情况填写每日输入与输出 token 总量、输入占比 [0, 1)、每 kWh 电价、每百万输入和输出 token 的 API 单价以及购机增量成本。无需访问计费接口。手动模式用平均瓦数除以端到端每秒输出 token 数。客户端展开**费用参数**，编辑后点**计算**。
+
+未提供 `--watts` 和 `--tps` 时，使用最近一条合格串行实测的连续功耗数据。覆盖不完整时本地成本留空。请核对功耗来源，芯片读数仅覆盖部分整机用电。估算假定当前输入比例下每输出 token 能耗保持不变。每焦耳 token 数等于每瓦的每秒生成 token 数。
+
+每百万总 token 的本地电费为每输出 token 焦耳数 × 输出占比 × 电价 ÷ 3.6。API 成本按输入输出占比加权。每年按 365 天，月均为全年除以 12。仅每日节省为正时，用购机价除以每日节省得出回本天数。每日需要超过 24 小时则不计算节省与回本。估算不含空闲功耗、制冷、税费、折扣与模型质量差异。
 
 ### 加入离线复核包
 

@@ -17,6 +17,7 @@ struct LabSetup: View {
                     LabOptions()
                     LabTuningPanel()
                     ExperimentControls()
+                    LabAdvancedSettings()
                     SleepToggle()
                 }.padding(22)
             }
@@ -44,7 +45,14 @@ struct LabSetup: View {
                 .keyboardShortcut(.return, modifiers: .command)
             }.padding()
         }.disabled(app.busy)
-        .onDisappear { if !app.running { app.sleepAfterRun = false } }
+        .onDisappear {
+            if !app.running {
+                app.sleepAfterRun = false
+                app.retainCases = false
+                app.sweOutput = nil
+            }
+        }
+        .sheet(isPresented: $app.taskEditor) { TaskEditor() }
         .sheet(item: $app.labModelInfo) { info in LabModelDetails(info: info) }
     }
 }
@@ -104,6 +112,7 @@ private struct LabModels: View {
                     Button(tr("全部添加", "Add all")) { for model in app.labDiscovered { app.labDraft.add(model) } }
                 }
             }
+            ModelDropZone()
             queue
             Toggle(tr("自动加入同系列量化版本", "Include matching quantizations"), isOn: $app.labDraft.sweep)
                 .help(tr("搜索本机已经存在的量化版本，不下载或转换权重。", "Find existing local quantizations without downloading or converting weights."))
@@ -147,35 +156,7 @@ private struct LabModels: View {
         if !models.isEmpty {
             VStack(spacing: 6) {
                 ForEach(models.indices, id: \.self) { i in
-                    HStack {
-                        Text("\(i + 1)").font(.caption.monospacedDigit().bold())
-                            .foregroundStyle(.teal).frame(width: 24)
-                        Image(systemName: "line.3.horizontal").foregroundStyle(.secondary)
-                            .draggable(models[i])
-                            .help(tr("拖动到其他模型上方排序", "Drag before another model to reorder"))
-                        Text(models[i]).lineLimit(1).truncationMode(.middle).help(models[i])
-                        Spacer()
-                        Button { app.readModelDetails(models[i]) } label: {
-                            Label(tr("模型详情", "Model details"), systemImage: "info.circle")
-                        }.disabled(app.labDraft.endpointError != nil)
-                        FavoriteButton(name: models[i])
-                        Button { app.labDraft.models.swapAt(i, i - 1) } label: {
-                            Label(tr("上移", "Move up"), systemImage: "chevron.up")
-                        }.disabled(i == 0)
-                        Button { app.labDraft.models.swapAt(i, i + 1) } label: {
-                            Label(tr("下移", "Move down"), systemImage: "chevron.down")
-                        }.disabled(i == models.count - 1)
-                        Button { app.labDraft.models.remove(at: i) } label: {
-                            Label(tr("从队列移除", "Remove from queue"), systemImage: "minus.circle")
-                        }
-                    }
-                    .dropDestination(for: String.self) { names, _ in
-                        guard let name = names.first, models.contains(name) else { return false }
-                        app.labDraft.move(name, before: models[i])
-                        return true
-                    }
-                    .buttonStyle(.borderless).labelStyle(.iconOnly)
-                    .padding(8).background(.teal.opacity(0.065), in: RoundedRectangle(cornerRadius: 7))
+                    LabQueueRow(name: models[i], index: i, total: models.count)
                 }
             }
         }
@@ -205,10 +186,10 @@ private struct LabSuites: View {
 
     private var suiteList: [LabSuite] {
         switch group {
-        case 1: return [.performance, .prefill, .decode, .startup, .soak, .resident, .stress, .mixed]
+        case 1: return [.performance, .prefill, .decode, .startup, .soak, .resident, .stress, .mixed, .prefix]
         case 2: return [.math, .logic, .code, .bilingual, .consistency, .contamination, .hallucination,
-                         .engineering, .instruction, .structured, .memory, .tools, .agent]
-        case 3: return [.vision, .audio, .video, .chart, .table, .document, .long, .rag, .embedding, .reranker, .custom]
+                         .engineering, .instruction, .structured, .memory, .tools, .agent, .reading, .english, .culture, .coding, .multitool]
+        case 3: return [.vision, .audio, .video, .ocr, .chart, .table, .document, .long, .rag, .embedding, .reranker, .custom]
         case 4: return LabSuite.allCases.filter { app.labDraft.suites.contains($0) }
         default: return LabSuite.allCases
         }
@@ -266,6 +247,13 @@ private struct LabSuites: View {
                         value: $app.labDraft.concurrency, in: 1...16)
             }
             if app.labDraft.suites.contains(.custom) { custom }
+            if app.labDraft.suites.contains(.coding) || (app.labDraft.suites.contains(.custom)
+                && LabExperiments.sandboxFormats.contains(app.labDraft.experiments.format)) {
+                TextField(tr("隔离判题镜像（本机 @sha256 摘要）", "Isolated judge image (local @sha256 digest)"), text: $app.labDraft.experiments.judgeImage)
+                    .textFieldStyle(.roundedBorder)
+                Text(tr("仅用本机已有 Docker 镜像。执行生成代码仍有风险。", "Uses a local Docker image only. Executing generated code still carries risks."))
+                    .font(.caption).foregroundStyle(.orange)
+            }
         }
     }
 
@@ -290,12 +278,12 @@ private struct LabSuites: View {
                 Text(tr("请使用已获授权并下载到本机的题库。不会自动下载。", "Use authorized datasets saved on this Mac. Files are never downloaded automatically."))
                     .font(.caption).foregroundStyle(.secondary)
             }
-            if LabExperiments.sandboxFormats.contains(app.labDraft.experiments.format) {
-                TextField(tr("隔离判题镜像（本机 @sha256 摘要）", "Isolated judge image (local @sha256 digest)"), text: $app.labDraft.experiments.judgeImage)
-                    .textFieldStyle(.roundedBorder)
-                Text(tr("仅用本机已有 Docker 镜像。执行生成代码仍有风险。", "Uses a local Docker image only. Executing generated code still carries risks."))
-                    .font(.caption).foregroundStyle(.orange)
+            if app.labDraft.experiments.format == "jsonl" {
+                Button { app.taskEditor = true } label: {
+                    Label(tr("创建或编辑题集", "Create or edit dataset"), systemImage: "square.and.pencil")
+                }
             }
+            if app.labDraft.experiments.format == "swe-bench-verified" { SWEPanel() }
         }
     }
 
@@ -315,6 +303,13 @@ private struct LabSuites: View {
         case .rag: return tr("基于提供的证据回答", "Grounded answers")
         case .audio: return tr("音频问答", "Audio questions")
         case .video: return tr("视频问答", "Video questions")
+        case .prefix: return tr("重复前缀与缓存", "Shared prompt cache")
+        case .reading: return tr("篇章与语义", "Passage comprehension")
+        case .culture: return tr("语境与背景知识", "Context and knowledge")
+        case .english: return tr("英文理解", "English comprehension")
+        case .ocr: return tr("提取图片文字", "Extract text from images")
+        case .coding: return tr("Python 代码判题", "Python grading")
+        case .multitool: return tr("连续调用工具", "Chained tool calls")
         case .performance: return tr("首段等待与生成速度", "TTFT and generation speed")
         case .math: return tr("数值与计算", "Arithmetic")
         case .logic: return tr("条件与推理", "Deductive reasoning")

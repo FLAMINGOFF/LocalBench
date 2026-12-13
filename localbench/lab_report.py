@@ -6,9 +6,16 @@ from datetime import datetime
 from html import escape
 from itertools import groupby
 
-_ENGLISH = ContextVar("lab_report_english", default=False)
+_LANGUAGE = ContextVar("lab_report_language", default="zh")
 
 _SUITES = {
+    "reading": ("阅读理解", "Reading"),
+    "culture": ("文化理解", "Culture"),
+    "english": ("英文理解", "English"),
+    "coding": ("代码生成", "Python generation"),
+    "multitool": ("多步工具调用", "Tool chains"),
+    "ocr": ("文字识别", "OCR"),
+    "prefix": ("前缀缓存", "Prefix cache"),
     "prefill": ("提示预填充", "Prefill"),
     "decode": ("解码速度", "Decoding"),
     "mixed": ("混合负载", "Mixed load"),
@@ -55,6 +62,25 @@ _STATES = {
     "ok": ("正常完成", "OK"),
 }
 _ADDITIONAL = {
+    "grading_coverage": ("判题覆盖率", "Grading coverage"),
+    "pass_at_k": ("Pass@k", "Pass@k"),
+    "prefix_hit_fraction": ("重放缓存命中率", "Replay cache hit rate"),
+    "prefix_first_s": ("首次首段正文 · 秒", "First request TTFT · s"),
+    "prefix_replay_s": ("重放首段正文 · 秒", "Replay TTFT · s"),
+    "reference_match_rate": ("参考补丁匹配率", "Reference patch matches"),
+    "load_disk_read_bytes": ("加载读取 · 字节", "Load reads · bytes"),
+    "load_disk_write_bytes": ("加载写入 · 字节", "Load writes · bytes"),
+    "load_disk_read_mbps": ("加载读取速度 · MB/s", "Load reads · MB/s"),
+    "battery_pct": ("电池电量 · %", "Battery level · %"),
+    "estimated_tflops": ("稠密计算估算 · TFLOPS", "Dense estimate · TFLOPS"),
+    "compute_peak_pct": ("理论算力占比估算 · %", "Estimated compute / peak · %"),
+    "weight_rate_gbps": ("权重读取估算 · GB/s", "Estimated weight rate · GB/s"),
+    "weight_peak_pct": ("理论带宽占比估算 · %", "Estimated weight rate / peak · %"),
+    "weights_loss_pp": ("权重量化通过率损失 · 百分点", "Weight pass-rate loss · pp"),
+    "kv_loss_pp": ("KV 通过率损失 · 百分点", "KV pass-rate loss · pp"),
+    "wer": ("词错误率", "WER"),
+    "cer": ("字符错误率", "CER"),
+    "anls": ("ANLS", "ANLS"),
     "prefill_power_w": ("预填充功耗 · W", "Prefill power · W"),
     "decode_power_w": ("解码功耗 · W", "Decode power · W"),
     "kv_tokens": ("KV 缓存 token", "KV tokens"),
@@ -98,6 +124,7 @@ _METRICS = {
     "bandwidth_pct": ("带宽占用 · %", "Bandwidth used · %"),
 }
 _RATIOS = {
+    "grading_coverage", "pass_at_k", "prefix_hit_fraction", "reference_match_rate", "wer", "cer",
     "active_expert_fraction",
     "reasoning_fraction",
     "recall_at_10",
@@ -108,6 +135,8 @@ _RATIOS = {
     "hallucination_rate",
 }
 _AXES = {
+    "input": ("目标输入", "Target input"),
+    "output": ("输出上限", "Output limit"),
     "batch": ("批大小", "Batch size"),
     "context": ("上下文", "Context"),
     "concurrency": ("并发", "Concurrency"),
@@ -118,7 +147,11 @@ _AXES = {
 
 
 def _t(zh, en):
-    return en if _ENGLISH.get() else zh
+    language = _LANGUAGE.get()
+    if language in ("ja", "ko"):
+        from .lab_translations import LABELS
+        return LABELS.get(en, (en, en))[int(language == "ko")]
+    return en if language == "en" else zh
 
 
 def _label(key, catalog=_METRICS):
@@ -244,6 +277,8 @@ def _timings(rows, complete, suite):
         if suite == "startup"
         else "generation_tps"
     )
+    if suite == "prefix":
+        main = "prefix_hit_fraction"
     if suite == "prefill":
         main = (
             "input_tps"
@@ -336,6 +371,9 @@ def _quality(rows, complete, suite):
     extra = (
         ["items_s", "recall_at_1", "mrr"] if suite in ("embedding", "reranker") else []
     )
+    for key in ("grading_coverage", "pass_at_k", "reference_match_rate", "kv_loss_pp", "weights_loss_pp"):
+        if any(key in row["metrics"] for row in rows):
+            extra.append(key)
     if any("judge_score" in row["metrics"] for row in rows):
         extra.append("judge_score")
     if suite == "hallucination":
@@ -715,6 +753,10 @@ def _evidence(rows):
         memory = identity.get("memory") or {}
         variant = row.get("variant") or {}
         meta = [
+            (_t("电源", "Power source"), row.get("telemetry", {}).get("power_source")),
+            (_t("目标输入", "Target input"), variant.get("input_tokens")),
+            (_t("输出上限", "Output limit"), variant.get("output_tokens")),
+            ("Pass@k", row.get("pass_at_k", {}).get("k")),
             (_t("引擎", "Engine"), identity.get("engine")),
             (_t("版本", "Version"), identity.get("version")),
             (_t("缓存策略", "Cache policy"), identity.get("cache_policy")),
@@ -819,6 +861,7 @@ def _section(suite, rows, index):
         "resident",
         "prefill",
         "decode",
+        "prefix",
     ):
         body = _timings(rows, complete, suite)
     else:
@@ -872,11 +915,11 @@ tr,details{break-inside:avoid}h2{break-after:avoid}.scroll{overflow:visible}td,t
 
 def render(report: dict, language: str = "zh") -> str:
     """Select only UI labels. Model names, identifiers and recorded reasons stay intact."""
-    token = _ENGLISH.set(language == "en")
+    token = _LANGUAGE.set(language)
     try:
         return _render(report)
     finally:
-        _ENGLISH.reset(token)
+        _LANGUAGE.reset(token)
 
 
 def _render(report):
@@ -912,8 +955,8 @@ def _render(report):
     settings_grid = [
         (_t("模型 / 配置", "Configurations"), len(models)),
         (_t("上下文", "Context"), settings.get("contexts") or settings.get("context")),
-        (_t("目标输入", "Target input"), settings.get("input_tokens")),
-        (_t("输出上限", "Output limit"), settings.get("output_tokens")),
+        (_t("目标输入", "Target input"), settings.get("input_sizes") or settings.get("input_tokens")),
+        (_t("输出上限", "Output limit"), settings.get("output_sizes") or settings.get("output_tokens")),
         (_t("重复次数", "Repetitions"), settings.get("repeat")),
         (_t("预热次数", "Warmups"), settings.get("warmup")),
     ]
@@ -945,6 +988,10 @@ def _render(report):
             "Pass counts pool graded tasks. The mean pass rate weights rounds equally. Unverified tasks and errors are separate. Completed runs can include wrong answers.",
         ),
     ]
+    if settings.get("format") == "swe-bench-verified":
+        notes.append(_t("参考补丁匹配不代表通过官方测试。", "Matching the reference patch does not establish a harness pass."))
+    if settings.get("pass_k"):
+        notes.append(f'Pass@k · k={_text(settings.get("pass_k"))}')
     if report.get("quant_sweep"):
         notes.append(
             _t(
@@ -965,6 +1012,8 @@ def _render(report):
         f"{len(suites)} 项评测",
         "1 suite" if len(suites) == 1 else f"{len(suites)} suites",
     )
+    if _LANGUAGE.get() in ("ja", "ko"):
+        count = str(len(suites)) + _t("", " suites")
     return f"""<!doctype html>
 <html lang="{_t("zh-CN", "en")}"><head><meta charset="utf-8">
 <meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; base-uri 'none'; form-action 'none'">

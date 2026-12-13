@@ -7,13 +7,14 @@ import SwiftUI
 @MainActor
 struct UpdateInstaller: View {
     let release: PublishedVersion
+    var rollback = false
     @EnvironmentObject private var app: Workspace
     @State private var downloading = false
     @State private var message: String?
 
     var body: some View {
         VStack(alignment: .leading, spacing: 5) {
-            Button(tr("下载并安装更新…", "Download and install…")) {
+            Button(rollback ? tr("下载旧版本…", "Download earlier version…") : tr("下载并安装更新…", "Download and install…")) {
                 Task { await download() }
             }.disabled(downloading || app.busy)
             if downloading { ProgressView().controlSize(.small) }
@@ -22,8 +23,16 @@ struct UpdateInstaller: View {
     }
 
     private func download() async {
-        guard !downloading, release.isNewer(than: app.appVersion),
+        guard !downloading, rollback || release.isNewer(than: app.appVersion),
               release.releaseURL != nil else { return }
+        if rollback {
+            let dialog = NSAlert()
+            dialog.messageText = tr("恢复较早版本？", "Restore an earlier release?") + " " + release.tagName
+            dialog.informativeText = tr("请先备份数据。旧版本可能无法读取新格式或包含已修复的问题。", "Back up your data first. Older releases may not read newer data and can contain resolved issues.")
+            dialog.addButton(withTitle: tr("取消", "Cancel"))
+            dialog.addButton(withTitle: tr("继续", "Continue"))
+            guard dialog.runModal() == .alertSecondButtonReturn else { return }
+        }
         downloading = true
         message = nil
         defer { downloading = false }
@@ -75,6 +84,24 @@ enum Updater {
     }
 
     enum Failure: Error { case invalid }
+
+    static func earlier(than version: String) async throws -> [PublishedVersion] {
+        let api = URL(string: "https://api.github.com/repos/FLAMINGOFF/LocalBench/releases?per_page=50")!
+        let session = URLSession(configuration: .ephemeral)
+        defer { session.finishTasksAndInvalidate() }
+        let (data, response) = try await session.data(from: api)
+        guard (response as? HTTPURLResponse)?.statusCode == 200, response.url == api,
+              data.count < 4_000_000 else { throw Failure.invalid }
+        let releases = try JSONDecoder().decode([Metadata].self, from: data)
+        let decoder = JSONDecoder()
+        decoder.keyDecodingStrategy = .convertFromSnakeCase
+        let current = try decoder.decode(PublishedVersion.self,
+                                         from: JSONEncoder().encode(["tag_name": version]))
+        return try releases.filter { meta in
+            !meta.draft && !meta.prerelease && current.isNewer(than: meta.tag_name)
+                && meta.assets.contains { $0.name == "LocalBench-arm64.dmg" && $0.digest != nil }
+        }.map { try decoder.decode(PublishedVersion.self, from: JSONEncoder().encode(["tag_name": $0.tag_name])) }
+    }
 
     static func download(_ tag: String) async throws -> URL {
         guard tag.range(of: #"^v[0-9]+\.[0-9]+\.[0-9]+$"#, options: .regularExpression) != nil else {
@@ -160,5 +187,39 @@ enum Updater {
         try run("/usr/bin/codesign", ["--verify", "--deep", "--strict", copy.path])
         try run("/usr/sbin/spctl", ["--assess", "--type", "execute", copy.path])
         _ = try fm.replaceItemAt(app, withItemAt: copy)
+    }
+}
+
+@MainActor
+struct RollbackPanel: View {
+    @EnvironmentObject private var app: Workspace
+    @State private var versions = [PublishedVersion]()
+    @State private var selected = ""
+    @State private var checked = false
+
+    var body: some View {
+        Panel(tr("版本回退", "Earlier releases"), icon: "arrow.uturn.backward.circle") {
+            Text(tr("从 GitHub 获取历史正式版。下载时会核对 SHA-256。请先备份本机历史。", "List stable releases from GitHub. Downloads are checked against SHA-256. Back up local history first."))
+                .foregroundStyle(.secondary)
+            HStack {
+                Button(tr("查看旧版本", "Find earlier releases")) {
+                    app.perform {
+                        versions = try await Updater.earlier(than: app.appVersion)
+                        selected = versions.first?.tagName ?? ""
+                        checked = true
+                    }
+                }
+                if !versions.isEmpty {
+                    Picker(tr("版本", "Version"), selection: $selected) {
+                        ForEach(versions, id: \.tagName) { item in Text(item.tagName).tag(item.tagName) }
+                    }.frame(maxWidth: 200)
+                    if let version = versions.first(where: { $0.tagName == selected }) {
+                        UpdateInstaller(release: version, rollback: true)
+                    }
+                } else if checked {
+                    Text(tr("暂无旧版本", "No previous releases available"))
+                }
+            }
+        }
     }
 }

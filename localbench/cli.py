@@ -14,7 +14,7 @@ import time
 from pathlib import Path
 from zoneinfo import ZoneInfoNotFoundError
 
-from . import __version__, adapters, capacity, engine, planning, report, simulation
+from . import __version__, adapters, capacity, engine, planning, report, simulation, review, advisor, community_api
 from .schedule import Window
 from .storage import Store
 
@@ -94,10 +94,10 @@ def arguments(argv):
     lab_cli.register(command)
     from . import checkup
     checkup.register(command)
-    parsed = root.parse_args(argv)
-    if parsed.command != "insights" and getattr(parsed, "language", "") in ("ja", "ko"):
-        parsed.language = "en"
-    return parsed
+    review.register(command)
+    advisor.register(command)
+    community_api.register(command)
+    return root.parse_args(argv)
 
 
 def encode(obj, compact=False):
@@ -260,10 +260,16 @@ def main(argv=None):
         if args.command.startswith("checkup"):
             from . import checkup
             return checkup.dispatch(args, home)
-        if args.command.startswith("lab") or args.command in ("community", "insights", "telemetry", "diagnostics"):
+        if args.command in review.COMMANDS:
+            data = review.handle(args, home)
+        elif args.command in ("advisor", "optimize"):
+            data = advisor.handle(args, home)
+        elif args.command == "board-serve":
+            return community_api.serve(args)
+        elif args.command.startswith("lab") or args.command in ("community", "insights", "telemetry", "diagnostics"):
             from . import lab_cli
             return lab_cli.dispatch(args, home)
-        if args.command == "swe-summary":
+        elif args.command == "swe-summary":
             from . import swe
             data = swe.summary(args.report.expanduser(), args.predictions.expanduser())
         elif args.command == "media":
@@ -302,6 +308,8 @@ def main(argv=None):
                 else:
                     return execute(args, store, home)
         print(encode(data, args.json))
+        if args.command == "optimize" and data.get("status") not in ("complete", "preview"):
+            return 130 if data.get("status") == "stopped" else 2
         return 0
     except KeyboardInterrupt:
         return 130

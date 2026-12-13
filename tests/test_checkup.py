@@ -146,7 +146,7 @@ class Checkup(unittest.TestCase):
         self.inventory.return_value = MODEL, [MODEL, other], 0
         data = self.run_check()
         self.assertEqual(data["largest_model"]["model"], "second.gguf")
-        self.assertEqual(Client.opened[1], (8192, 0))
+        self.assertEqual(Client.opened[-1], (8192, 0))
 
     def test_matching_regression_only(self):
         data = self.run_check()
@@ -173,7 +173,83 @@ class Checkup(unittest.TestCase):
             self.assertEqual(query("checkup-history")[0]["run"], data["run"])
             self.assertEqual(query("checkup-show", data["run"]), data)
 
+    def test_quick_and_pro_separate_cohorts(self):
+        self.args.probe_context = False
+        self.args.mode = "quick"
+        quick = self.run_check()
+        self.assertEqual(len(quick["samples"]), 3)
+        self.assertEqual(len(quick["quality"]), 3)
+        self.assertIsNone(quick["model_score"])
+        self.assertIsNone(quick["overall"])
+        self.assertEqual(quick["missing_reasons"]["agent"], "quick_excluded")
+        self.assertIsNone(quick["verified_context"])
+        self.args.mode = "pro"
+        pro = self.run_check()
+        self.assertEqual(len(pro["samples"]), 20)
+        self.assertEqual(len(pro["contexts"][0]["cases"]), 9)
+        self.assertEqual(pro["model_score"], 100)
+        self.assertNotEqual(quick["cohort"], pro["cohort"])
+
+    def test_secondary_empty_reply_does_not_hide_primary_context(self):
+        self.args.probe_models = True
+        other = dict(MODEL, digest="b"*64, model="/secret/second.gguf", weights=400)
+        self.inventory.return_value = MODEL, [MODEL, other], 0
+        chat = Client.chat
+
+        def empty_extra(client, *args, **kwargs):
+            reply = chat(client, *args, **kwargs)
+            if client.identity["weights"] == 400:
+                reply["text"] = ""
+            return reply
+
+        with patch.object(Client, "chat", empty_extra):
+            row = self.run_check()
+        self.assertEqual(row["verified_context"], 32768)
+        self.assertTrue(row["probe_stopped"])
+        self.assertEqual(row["probe_reason"], "model_unverified")
+        self.assertEqual(row["models"][-1]["status"], "unverified")
+
+    def test_no_fake_offload(self):
+        self.args.devices = True
+        self.args.probe_context = False
+        data = self.run_check()
+        self.assertEqual(len(data["devices"]), 2)
+        self.assertTrue(all(d["status"] == "unverified" for d in data["devices"]))
+        self.assertNotIn("gpu_speedup", data)
+
+    def test_agent_method_is_part_of_identity(self):
+        self.args.probe_context = False
+        native = self.run_check()
+        self.args.agent_mode = "portable"
+        portable = self.run_check()
+        self.assertTrue(all(item["method"] == "portable" for item in portable["agent"]))
+        self.assertNotEqual(native["cohort"], portable["cohort"])
+        self.assertEqual(portable["model_score"], 100)
+        portable["agent"][0]["method"] = "native"
+        spec.evaluate(portable)
+        self.assertIsNone(portable["model_score"])
+        self.assertIn("agent", portable["missing"])
+
+    def test_missing_tokenizer_preserves_agent_and_quality(self):
+        model = dict(MODEL, backend="ollama")
+        self.inventory.return_value = model, [model], 0
+        def chat(self, messages, **options):
+            return dict(text="real reply", completion_tokens=128, prompt_tokens=513,
+                        context=8192, generation_tps=20.0, generation_source="native")
+        with (patch.object(module.lab_local, "Client", Client), patch.object(Client, "chat", chat),
+              patch.object(Client, "count", side_effect=NotImplementedError)):
+            data = self.run_check()
+        self.assertEqual(data["agent_mode"], "portable")
+        self.assertEqual(data["missing_reasons"]["inference"], "no_tokenizer")
+        self.assertEqual(data["missing_reasons"]["long_context"], "unverified_length")
+        self.assertNotIn("agent", data["missing"])
+        self.assertNotIn("quality", data["missing"])
+        self.assertIsNone(data["overall"])
+        self.assertTrue(data["probe_stopped"])
+
     def test_machine_verification_scope(self):
+        self.args.backend = "gguf"
+        self.args.model = "test.gguf"
         self.args.memory_gib = 24
         self.args.chip = HOST["chip"]
         self.args.reference = MODEL["digest"]

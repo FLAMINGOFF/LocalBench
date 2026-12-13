@@ -76,6 +76,14 @@ An independent local logger can instead publish a timestamped JSON object. The f
 
 The monitor integrates adjacent valid power samples using trapezoids and a monotonic clock. Equal meter timestamps, missing readings and gaps longer than twice the requested interval leave gaps in coverage. For an otherwise complete span the latest reading is held through at most one final partial period. A change of power source suppresses integration. `energy_j` covers only the observed span indicated by `energy_coverage_pct`. `joules_per_token` requires complete coverage, at least two distinct readings and a known positive total of completion tokens. Short tests may have no result. This is energy within the monitored window, including prompt processing and other activity. It does not isolate decoding or subtract idle consumption.
 
+### Power state, startup I/O and peak references
+
+Record matched runs on AC and battery by repeating an identical plan with `--power-source ac` and `--power-source battery`. The default `auto` records available observations. A requested state must be confirmed before loading and remain confirmed across samples. A change or missing reading invalidates the strict comparison. The battery percentage is a charge level. Only a power meter can supply watts.
+
+For `startup`, host disk counters bracket opening the managed backend, including its preflight and model inspection. Read and write byte deltas cover all processes. Read MB/s uses decimal units and the measured load interval. OS page caching, unrelated disk activity or unavailable counters can change or suppress these readings.
+
+For serial dense performance and decode tests, supply `--peak-gbps` in decimal GB/s and `--peak-tflops` for the precision being compared. With decode rate R, approximate weight traffic is `weight bytes × R / 10⁹` GB/s. With a known stored parameter count P, estimated compute is `2 × P × R / 10¹²` TFLOPS. The percentages divide by the supplied peaks. These proxies omit cache traffic, attention, quantization overhead and device scheduling. They can exceed 100% and cannot establish GPU occupancy. MoE, draft and multi-request runs omit the proxies.
+
 ## 简体中文
 
 `telemetry` 读取一次整机状态。将开头第二条命令的路径替换为已有的本机模型目录。实验室在真实测试的预热结束后约每秒发出一条 `lab_telemetry` 事件，合成演示不记录本机遥测。完整 JSON 报告的每行结果包含 `telemetry.samples`。比较前请核对 `sources`、`limitations`、时间间隔和各项 `stats.n`。读取不到的值保留为 `null`。[200 毫秒资源保护](capacity.md)独立运行。
@@ -118,3 +126,11 @@ macmon 可提供整机或芯片功耗、温度及 GPU 活跃时间。需要带�
 受管 GGUF 独占单槽空闲后，`kv_tokens` 记录服务实际保留的逻辑 token 数。`kv_occupancy_pct` 以当前槽容量为分母。`kv_growth_tokens` 在计数一致时扣除后端报告的输入数量。末次采样的 token 可能没有写入缓存。以上指标无法确定实际分配字节或物理可用内存。
 
 在 `telemetry.trend` 中，`swap_growth_bytes` 是交换空间相对首个样本的峰值增量。至少五个内存样本且跨度达到 30 秒后，才计算每秒字节数的线性斜率以及末尾和开头各五分之一样本的中位数差值。整机趋势受缓存和其他应用影响，无法单独诊断泄漏。长时间测试会增大遥测间隔，每行保留约 4096 个观测点。独立的内存保护继续运行。
+
+### 供电状态、启动读写与峰值参考
+
+用完全相同的方案分别指定 `--power-source ac` 和 `--power-source battery`，对比接电与电池运行。默认 `auto` 会记录可用观测。指定状态时须在加载前核实，并在所有采样点保持一致。状态变化或缺失时无法严格比较。电量百分比表示剩余电量，功耗瓦数须由仪表提供。
+
+`startup` 在打开受管后端前后读取系统磁盘计数，范围含容量预检和模型检查。读写字节增量包含其他进程的活动。读取速率按十进制 MB 与实际加载时间换算，系统缓存、其他磁盘活动及计数缺失均会影响结果。
+
+在稠密模型的串行性能和解码测试中，可用 `--peak-gbps` 输入十进制内存带宽 GB/s，用 `--peak-tflops` 输入相应精度的理论算力。设解码速率为 R，估计权重流量为 `权重字节数 × R / 10⁹` GB/s。已知存储参数总数 P 时，计算量近似为 `2 × P × R / 10¹²` TFLOPS。各自除以输入峰值得到参考比例。此估算忽略缓存流量、注意力计算、量化开销与调度，可能超过 100%，不能用来判断 GPU 实际占用。混合专家、草稿模型及并行请求不提供这两项估算。

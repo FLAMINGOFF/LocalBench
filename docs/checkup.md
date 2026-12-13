@@ -1,6 +1,62 @@
 # Mac AI 体检 · Mac AI checkup
 
-## 中文
+## v0.6 体检范围 · Checkup scope
+
+在 Mac 界面选择模式和范围。默认按标准模式顺序测硬件、主模型和可选探测。不安装模型也能单独测硬件。命令行默认只测模型，可显式添加硬件。选择「对照报告」后运行会比较同协议实测。「导出体检」保存 JSON，包含本机芯片、系统、模型标签和测量数据。导入文件按未经独立核实的外部证据展示，不参与本机趋势或榜单。
+
+Choose the mode and scope in the Mac app. The default runs hardware before the selected model. Hardware-only works without installed models. The CLI defaults to model-only. Select a prior report before starting to compare a matching device workload. Exported JSON includes chip, OS, model labels and measurements. External files remain unverified, separate from local trends and leaderboards.
+
+| 模式 / Mode | 定时请求 / Calls | 质量题 / Quality | 检索 / Retrieval | 工具 / Tools | 硬件每段 / Per hardware phase | 持续 GPU / Sustained GPU |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| 快速 / quick | 3 | 3 | — | — | 1 s | — |
+| 标准 / standard | 10 | 6 | 3 | 4 | 3 s | 60 s |
+| 专业 / pro | 20 | 12 | 9 | 4 | 5 s | 300 s |
+
+~~~sh
+localbench checkup --hardware-only --mode quick
+localbench checkup --hardware-only --mode standard --out first-mac.json
+localbench checkup --hardware-only --mode standard --compare first-mac.json --out second-mac.json
+localbench checkup --mode pro --hardware --probe-context --context 32768
+localbench checkup --backend gguf --model /absolute/reference.gguf --devices --agent-mode portable
+localbench checkup-protocol --hardware --mode standard --json
+~~~
+
+### 分开理解三组分数 · Three different scores
+
+**模型能力 / Model capability** — LocalBench-Checkup-2 的 model_score 为回答质量 50%、长度核实后的长文正确率 30%、工具与智能体 20%。三项须齐备。工具在本地模拟环境中核对函数、参数、顺序和最终答案。GGUF 默认请求原生工具调用。MLX 与 Ollama 默认使用文本协议，每轮提交工具定义和对话，要求生成一个严格 JSON 调用，逐步反馈已验证的模拟结果。文本调用只衡量调用决策，不能证明原生 API 集成。协议签名区分两者。Ollama 尚无独立模板计数，保留质量、工具、速度原始数据，但不计长文、固定长度测速分或模型总分。缺项原因见 missing_reasons。
+
+LocalBench-Checkup-2 requires 50% quality, 30% verified long-context accuracy and 20% agent/tool accuracy for model_score. GGUF defaults to native tool requests. MLX and Ollama use a portable transcript with schemas and strict JSON decisions. Matching calls receive simulated tool outputs. No generated request can execute system tools. Portable results assess decisions only. Native and portable protocols have different fingerprints. Ollama lacks independent template counts, so its measured speed, quality and tool results remain visible while length-dependent scores and the model total stay unavailable. See missing_reasons for each exclusion.
+
+**联合成绩 / Joint grade** — overall 和 grade 继续按下表计算六项联合成绩。快速模式不计算总分。主模型先探测上下文，之后才试载其他模型。GGUF 发现仅读取头和分片大小，加载前核实完整摘要。只有按摘要反查模型时可能提前读取全部权重。选择 --devices 会在独立会话中比较同一个 GGUF 模型的 CPU 和 GPU 配置，每次预热后测三个固定提示词。只有日志核实零 GPU 层或完整卸载、长度和计时齐全才计入倍率。GPU 卸载仍可能涉及 CPU 工作。
+
+The existing six-axis overall and grade are joint model/runtime measurements. Quick runs have no totals. Primary context probes now precede additional model probes. Discovery reads GGUF headers and sizes, with full digest verification at launch. A search by digest alone may still read all weights. The optional --devices path compares separate CPU and GPU sessions for the same GGUF using one warmup and three fixed prompts each. Speedup requires logged zero GPU layers or complete layer offload, matching prompt digests, exact lengths and native timing. GPU offload can involve CPU operations.
+
+**独立硬件分 / Independent hardware score** — LocalBench-Hardware-1 固定 LB-FFN-1 输入和网络权重，SHA-256 为 91824e8311a0ecef8fe2697c6574943121bebc65b9ddd2dcca481a894e3a4f47。使用固定种子的 FP32 前馈网络，64 行，512→2048→512，ReLU。CPU 用 Accelerate，GPU 用 Metal Performance Shaders 与 Metal，计时包含提交与等待，运行前逐元素对照 CPU。FFN/s 是每秒输入行数。32K 注意力为 CPU 单头、维度 256、单查询的计算吞吐，不能证明模型理解长文。复制带宽是 64 MiB 内存复制的读写总量，缓存可能影响结果。持续阶段能效含辅助进程启动和其他同时活动，按采样来源说明，跨来源不比较。完整硬件分要求全部六项及连续功耗。缺少传感器时保留空值，不会提权。
+
+LocalBench-Hardware-1 pins both generated FP32 weights and input to the LB-FFN-1 digest above. It measures 64-row batches through 512→2048→512 with ReLU. Accelerate runs the CPU workload. Metal Performance Shaders and a Metal activation run on GPU with synchronized host timing and CPU readback checks. FFN/s counts processed rows. The 32K CPU attention benchmark uses a single 256-dimensional query and head. It cannot validate model comprehension. The transfer measurement sums read and write bytes of 64 MiB copies and may include cache effects. Energy includes helper startup and concurrent activity in the measured domain. Percent changes use the supplied file as baseline. Compare energy only across matching sources. All six hardware components and continuous power are required. Missing sensors remain unscored. No automatic privilege elevation occurs.
+
+| 硬件分项 / Hardware | 权重 / Weight | 达到满分的协议目标 / Fixed full-scale targets |
+| --- | ---: | --- |
+| CPU | 20% | 100,000 FFN/s |
+| GPU | 25% | 300,000 FFN/s |
+| 内存 / Memory | 15% | 40% at 64 GiB + 60% at 150 GB/s copy |
+| 长上下文计算 / Attention | 15% | 1,500 queries/s |
+| 能效 / Energy | 15% | 0.05 mJ per sustained FFN row |
+| 稳定 / Sustained | 10% | min(1, median last 10 s / median first 10 s) × max(0, 1 − CV / 0.30) |
+
+各吞吐量取每秒样本的中位数，按目标比例封顶，能效取目标除以实测。协议目标不是芯片厂商指标。Throughput uses median one-second windows and saturates at the target. Energy scales inversely. These targets are scoring conventions.
+
+硬件测试开始前须在系统保留量之外留出 512 MiB。8 GiB 和 16 GiB 机器共需至少 4.5 GiB 可用内存。内存压力过高时请关闭闲置应用再试。The hardware probe requires 512 MiB above the system reserve, or 4.5 GiB free on 8 and 16 GiB machines. Close unused apps and wait for normal pressure before retrying.
+
+DMG 内置工具。从源码运行可编译同一工具。The DMG includes the helper. To build it for a source checkout on Apple Silicon, run
+
+~~~sh
+xcrun swiftc -O -framework Accelerate -framework Metal -framework MetalPerformanceShaders \
+  macOS/Tools/CheckupHardware.swift -o /tmp/localbench-hardware
+export LOCALBENCH_HARDWARE_TOOL=/tmp/localbench-hardware
+~~~
+
+## 中文 · 标准模型协议
 
 在「AI 体检与芯片」按「一键 AI 体检」。默认使用可识别的最小本地模型，按权重字节数排序。也可指定 GGUF 文件、MLX 目录或本地 Ollama 标签。需要相应的本地运行时。GGUF 自动发现读取环境变量 `LOCALBENCH_GGUF_PATH`，多个目录以冒号分隔。全程本地串行运行，体检不下载模型，不接入公共服务或模拟数据。额外探测可能历时数分钟到数小时，前台可随时停止。命令行需显式开启额外探测。
 
@@ -32,7 +88,7 @@ localbench checkup-show RUN_ID --json
 | 短时稳定 / Stability | 10% | 100 × max(0, 1 − CV ÷ 0.30), CV 为速度总体标准差除以平均值 / population SD of throughput divided by mean. 交换增长记零 / Swap growth scores zero |
 | 智能体与工具 / Agent & tools | 10% | 两道函数调用和两道多步任务通过率 × 100 / Pass percentage across two tool and two multi-step agent cases |
 
-## English
+## English · Standard model protocol
 
 Open **Checkup & chips → Run AI checkup**. Automatic selection uses the smallest recognized local model by weight size. Alternatively choose an existing GGUF file, MLX directory or local Ollama tag. Install its runtime first. Set `LOCALBENCH_GGUF_PATH` to a colon-separated list of directories for automatic GGUF discovery. The checkup runs one managed local session at a time. No model downloads, hosted endpoints or synthetic substitutions occur. Extra probes can take minutes to hours. Stop in the app or use Ctrl-C. The CLI opts into the two optional probes separately.
 
@@ -69,3 +125,12 @@ python3 -m scripts.verify_mac --chip "Apple M4 Pro" --memory-gib 24 \
 - **T08** 脚本另跑 30 对固定管道样例，目标中位偏差绝对值小于 1%。The separate controlled pipe fixture runs 30 alternating pairs, targeting absolute median paired overhead below 1%. Model safeguards stay enabled.
 - **T09** 用独立计划运行两次夜间窗口，核对计分、截止时间和残留进程。Complete two distinct scheduled windows and verify scoring, deadlines and cleanup from their histories.
 - **T12** 以唯一标记核对数据库、日志及导出，再做浏览器断网检查。Inspect the database, logs and exports for a unique marker, then run `python3 scripts/check_report.py examples/studio.html` with Playwright and Chromium installed.
+
+### M1–M5 覆盖核对 · Hardware coverage audit
+
+在各目标机分别保存含硬件的标准或专业验收结果，再收集到本地核对。脚本会报告缺少的系列与被拒绝的文件。文件检查不能替代独立的设备认证。Run the first command separately on each device with its actual chip and memory. Audit the collected local files together. The matrix reports absent families and rejected files. It cannot attest to authenticity.
+
+~~~sh
+python3 -m scripts.verify_mac --chip "Apple M4 Pro" --memory-gib 24 --hardware-only --out m4.json
+python3 -m scripts.verify_mac --matrix m1.json m2.json m3.json m4.json m5.json --out coverage.json
+~~~

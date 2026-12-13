@@ -1,5 +1,23 @@
 # Changelog · 更新记录
 
+## [0.6.0](https://github.com/FLAMINGOFF/LocalBench/releases/tag/v0.6.0) · 2026-12-13
+
+### English
+
+- Measure the same fixed neural workload on Accelerate and Metal without downloading weights. Choose quick, standard or pro. Model checkups score the model separately and label simulated tool use.
+- Sweep input and output sizes, compare cache reuse, inspect power sources and review latency, quality and cost by configuration. The advisor checks comparable history for regressions.
+- The Lab now offers 39 suites including custom tasks. Its 27 built-in banks contain 14,868 tasks, including 6,894 Chinese–English pairs. Most are generated variants. Compare retrieval on local documents, audit banks and calibrate difficulty on measured runs.
+- Preview personal workloads, compare retained answers, record manual verdicts and transfer local history. The Mac app adds queue controls, dashboard customization, chart zoom and a task editor. Classic and Lab HTML reports support Chinese, English, Japanese and Korean.
+- Browse the public board by hardware or model, check review history and use the v2 API. Releases include a CycloneDX inventory, license notices, build receipt and GitHub provenance attestations.
+
+### 简体中文
+
+- 无需下载模型即可在 Accelerate 和 Metal 上测试同一固定神经网络。体检提供快速、标准、专业三种模式，模型单独计分，模拟工具调用会明确标注。
+- 增加输入与输出长度扫描、前缀缓存复用测试和供电状态记录。按配置比较延迟、质量与成本，选型助手会从可比历史中识别性能回退。
+- 实验室共 39 类测试，含自定义任务。27 个内置题库共 14,868 题，包含 6,894 对中英平行题，主要来自模板变体。支持本地文档检索对比、题库审计和基于实测的难度校准。
+- 支持个人工作负载预览、答卷对照、人工标注和历史迁移。Mac 客户端增加队列控制、可定制首页、图表缩放与题目编辑器。经典和实验室 HTML 报告均支持中英日韩四种语言。
+- 公开榜单增加硬件与模型视图、复核记录和 v2 接口。发布物附带 CycloneDX 组件清单、第三方许可、构建记录和 GitHub 构建来源证明。
+
 ## [0.5.0](https://github.com/FLAMINGOFF/LocalBench/releases/tag/v0.5.0) · 2026-12-13
 
 ### English

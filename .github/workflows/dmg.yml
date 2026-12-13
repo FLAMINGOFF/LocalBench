@@ -11,6 +11,8 @@ on:
 permissions:
   contents: read
   issues: read
+  attestations: write
+  id-token: write
 jobs:
   package:
     runs-on: macos-15
@@ -40,6 +42,11 @@ jobs:
           export LOCALBENCH_HOME="$RUNNER_TEMP/board-test"
           "$volume/LocalBench.app/Contents/MacOS/localbench" community list --sync --json |
             jq -e '.synced == true and (.entries | type == "array")'
+      - name: Attest the disk image, inventory and build receipt
+        if: github.ref == 'refs/heads/main'
+        uses: actions/attest-build-provenance@v3
+        with:
+          subject-path: dist/LocalBench-arm64.dmg*
       - uses: actions/upload-artifact@v4
         with:
           name: LocalBench-arm64

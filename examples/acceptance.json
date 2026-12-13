@@ -1,5 +1,5 @@
 {
-  "version": "0.5.0",
+  "version": "0.6.0",
   "command": "python -m scripts.acceptance",
   "scope": "第 15 节编号测试的自动化证据。实机验收和独立脚本的结果另行保存。",
   "status": "partial",

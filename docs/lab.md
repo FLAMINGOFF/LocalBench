@@ -22,6 +22,16 @@ localbench lab --backend gguf --model /models/target.gguf --suite soak --duratio
 localbench lab-discover --json
 localbench lab --backend gguf --model /models/target.gguf --auto-runtime --suite performance
 localbench lab --backend mlx --model /models/target-4bit --peer gguf=/models/target-Q4_K_M.gguf
+localbench lab --backend demo --model demo:a --suite prefill --suite decode \
+  --input-sizes 256,1024,4096 --output-sizes 32,128 --repeat 3
+localbench lab --backend gguf --model /models/target.gguf --suite prefix \
+  --input-sizes 512,2048 --output-tokens 16 --repeat 3
+localbench lab --backend gguf --model /models/target.gguf --suite math \
+  --kv-types f16,q8_0,q4_0 --repeat 5 --pass-k 3 --temperature 0.7
+localbench lab --backend openai --model target --suite custom --dataset examples/sample.jsonl \
+  --judge-model first --judge-url http://127.0.0.1:8101/v1 \
+  --judge-peer second --judge-peer-url http://127.0.0.1:8102/v1 \
+  --judge-peer third --judge-peer-url http://127.0.0.1:8103/v1
 localbench insights --language en --json
 ```
 
@@ -42,7 +52,21 @@ Run the JSONL example from the repository root. Replace `my-model` with a local 
 - **Load and sustained speed** — `startup` starts a fresh managed session for each repetition. Cold time includes capacity checks, model load and one response. Warm time uses the same prompt again and may benefit from caching. This does not flush the macOS file cache. `soak` sends serial requests for at least `--duration` seconds per round, finishing the last request. At five or more measured speeds it compares the first and last fifths. Positive decline indicates slowing. Check [sensor coverage](telemetry.md) before attributing changes to heat.
 - **Concurrency** — `stress` measures a wave at every requested width from 1 to 16. The knee is the smallest tested width reaching 90% of peak error-free throughput, with at least two valid widths. A missing point signals insufficient evidence. Inspect tail latency before choosing a limit.
 - **Frameworks** — `--auto-runtime` checks known directories and default loopback services for names in the same model family. It may contact local servers and send them your selected workloads. Auto-discovered endpoints receive no API key. Use `--peer BACKEND=MODEL` for explicit mappings, and `--peer-url BACKEND=URL` for one alternate loopback address per backend. Confirm the weights and templates. Charts show raw measurements. Deltas require matching workloads and, for timing comparisons, matching observed token counts. Limit a plan to 512 rows. Demos are separate from real inference.
-- **Export** — Choose a report language with `--language en` or `--language zh`. `--out` writes offline HTML, JSON and UTF-8 CSV. In the Mac app, select a model for a share card or export the report as PNG or PDF. Review the device and model details before sharing.
+- **Export** — Choose a report language with `--language en`, `zh`, `ja` or `ko`. `--out` writes offline HTML, JSON and UTF-8 CSV. In the Mac app, select a model for a share card or export the report as PNG or PDF. Review the device and model details before sharing.
+
+### Controlled experiments
+
+- **Input and output lengths.** The first sweep above creates five rows. Each prefill row varies input length with a one-token response cap. Decode varies the response cap with a prompt of at most 128 tokens. Selecting `performance` with both lists adds all six combinations. Other tasks retain their original output budget. Check the observed token counts, since a generation can finish before the cap.
+- **Prefix reuse.** Each `prefix` pair shares the prompt except for its last character. The managed GGUF server enables caching for these requests. Existing services choose their caching policy. Compare the two first-token times and the replay's cached-token fraction. Missing counters leave reuse unverified. Earlier requests or a service's unrelated traffic can influence either timing.
+- **Quality loss.** Include `f16` as a control for a KV sweep. A real comparison requires matching weight digests and evidence of active cache precision. A weight sweep compares against the first eligible model at the same KV setting. Confirm the variants share the same underlying checkpoint. Loss equals baseline minus candidate judged accuracy in percentage points. Only fully graded identical workloads with matching execution dimensions qualify.
+- **Coverage and Pass@k.** Coverage is judged attempts divided by all recorded attempts. SWE-bench patch equality is shown separately. Only the [external harness](swe.md) can establish issue resolution. With `--pass-k K --repeat N`, the requested seed increments each round and wraps at 2³¹. Choose a sampling temperature above zero and check that the backend honors seeds. For each case with C passes, the estimate is `1 − choose(N−C,K)/choose(N,K)`. The reported value averages cases equally and requires N distinct, fully graded trials on every case. Demo values illustrate the protocol only.
+- **Multiple judges.** Pair up to four additional local models with their loopback URLs in the same order. Each judge receives eligible question, reference and response text independently. A strict majority of all configured judges decides `local_judge` cases. Ties and insufficient votes remain unverified. Other objective grades are unchanged. Invalid votes are excluded from the mean judge score. Confirm that the local servers keep prompts private.
+
+### Run controls and private records
+
+Supply `--control-file PATH` to `lab` or `lab-resume` and atomically replace that user-owned file with `pause`, `resume` or `skip`. Use a new path in a private directory for every run. The runner consumes each update once at a case, round or sustained-request boundary. A skip marks the pending unit unverified. Pause can keep models resident and sensors running, so avoid pauses during comparative timing or energy measurements.
+
+Raw answers stay out of normal reports and checkpoints. **Opting into `--retain-cases` writes sensitive plain text** to `$LOCALBENCH_HOME/reviews/RUN_ID.jsonl` (default home `~/.localbench`). Each owner-only record includes the prompt, reference, final response, row number, seed and grade. Media attachments are omitted. Retention is disabled on resume. Protect this file and keep it out of shared exports. Use `--language en|zh|ja|ko` for HTML interface labels. Saved model names and original failure messages retain their source language.
 
 ## 简体中文
 
@@ -62,3 +86,17 @@ JSONL 示例从仓库根目录运行。请将 `my-model` 替换为服务返回�
 - **并发拐点**　`stress` 可扫描 1 至 16 路。至少有两档无错误数据时，选取达到无错峰值吞吐量 90% 的最小实测并发数。证据不足时曲线保留空缺，选用并发上限时也要参考高分位延迟。
 - **跨框架**　`--auto-runtime` 按模型家族名检查默认目录和回环服务，可能将选定任务发送给这些本机服务。自动发现的服务不接收 API 密钥。也可用 `--peer BACKEND=MODEL` 显式配对，每个对照框架可用一次 `--peer-url BACKEND=URL` 指定地址。请核对权重与模板。曲线展示原始读数，差值需要任务一致，测速还要求实际输入输出 token 数相符。单个计划最多 512 行。合成回放不能与真实推理混跑。
 - **导出**　`--language en` 或 `--language zh` 选择语言，`--out` 同时生成离线 HTML、JSON 和 UTF-8 CSV。Mac 客户端还能为选定模型生成分享卡或导出 PNG、PDF 报告。分享前请检查设备和模型信息。
+
+### 控制变量实验
+
+- **输入和输出长度**　上方预填充与解码示例会产生五行。预填充逐档改变输入长度，输出上限固定为 1 个 token。解码使用不超过 128 个 token 的短提示，逐档改变生成上限。同时选中 `performance` 可再测试输入和输出的六种组合。其他任务仍使用原先的生成预算。模型可能提前结束，请核对实际 token 数。
+- **前缀复用**　每组 `prefix` 的两条请求仅末字符不同。受管 GGUF 会为这对请求启用缓存，已有服务按自身策略处理。对照两次首字耗时，以及第二次命中的 token 占比。缺少缓存计数时标记为未核实。先前请求和其他用户的流量均可能影响结果。
+- **量化损失**　KV 扫描请包含 `f16` 对照组。真实测试要求权重摘要相同且两种缓存精度都有生效证据。权重量化扫描以相同 KV 设置下首个合格模型为基线，请另行确认它们来自同一原始权重。损失以百分点表示，等于基线正确率减去候选正确率。只有全部可判定、题集一致、运行维度匹配的数据才参与计算。
+- **覆盖率与 Pass@k**　覆盖率为已判定次数占所有记录次数的比例。SWE-bench 仅单列补丁参考匹配率，问题是否解决须由[外部评测器](swe.md)判定。指定 `--pass-k K --repeat N` 后，每轮请求的种子加一，达到 2³¹ 后回绕。建议使用正温度，并核实后端支持种子。单题通过 C 次时，估计值为 `1 − choose(N−C,K)/choose(N,K)`。所有题都须完成 N 次不同种子且可判定的尝试，再按题等权求平均。演示模式仅用于展示流程。
+- **多裁判**　最多可添加四个本地裁判，按顺序分别传入模型和回环地址。每位裁判独立接收适用题目的问题、参考文本和回答。`local_judge` 题须获全部配置裁判的严格多数票，平票或票数不足时标记为未核实。其他客观题保留原判，无效票不参与裁判均分。请确认本地服务对这些文本的隐私处理符合要求。
+
+### 控制运行与私密记录
+
+对 `lab` 或 `lab-resume` 传入 `--control-file PATH`，在私有目录下为每次运行分配独立路径。用内容为 `pause`、`resume` 或 `skip` 的当前用户文件原子替换该路径。每次更新只在题目、轮次或持续请求的边界处理一次。跳过的单元会标记为未核实。暂停时模型和传感器可能仍在运行，测速和能耗对比时建议避免暂停。
+
+常规报告和检查点不保存回答原文。**主动开启 `--retain-cases` 会将敏感文本以明文写入** `$LOCALBENCH_HOME/reviews/RUN_ID.jsonl`，默认主目录为 `~/.localbench`。仅当前用户可读写，包含题目、参考答案、最后一次回答、行号、种子与判定，不保存媒体附件。恢复运行时不会自动继续记录。请妥善保管，分享时排除此文件。HTML 界面可用 `--language en|zh|ja|ko` 选择语言，模型名与原始故障描述保留原文。

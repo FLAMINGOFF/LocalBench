@@ -259,6 +259,11 @@ assert "--offline" in sys.argv and "--no-webui" in sys.argv and "--jinja" in sys
 assert arg("--host") == "127.0.0.1" and arg("--ctx-size") == "16384" and arg("--parallel") == "2"
 assert "HTTP_PROXY" not in os.environ and "LOCALBENCH_API_KEY" not in os.environ
 Path(arg("-m")).with_suffix(".pid").write_text(str(os.getpid()))
+if arg("-ngl") == "0":
+    assert arg("--device") == "none"
+    print("load_tensors: offloaded 0/4 layers to GPU", file=sys.stderr)
+elif arg("-ngl") == "all":
+    print("load_tensors: offloaded 3/4 layers to GPU", file=sys.stderr)
 if "--cache-type-k" in sys.argv:
     assert arg("--cache-type-k") == arg("--cache-type-v") == "q8_0"
     assert arg("--flash-attn") == "on" and arg("--verbosity") == "4"
@@ -367,6 +372,22 @@ class ManagedGGUF(unittest.TestCase):
             self.assertEqual(reply["context"], 8192)
             self.assertNotIn("secret", str(client.identity))
         self.assertFalse(psutil.pid_exists(pid))
+
+    def test_placement_evidence_and_stored_shape(self):
+        header = self.blob.removesuffix(b"weights")
+        tensor = struct.pack("<Q", 1) + b"w" + struct.pack("<IQQIQ", 2, 16, 64, 0, 0)
+        self.model.write_bytes(header + tensor + bytes(4096))
+        for placement, verified in (("cpu", True), ("gpu", False)):
+            client = endpoints.Client("gguf", str(self.model), concurrency=2, timeout=3)
+            client.offload = placement
+            with (
+                patch("localbench.lab_local.gguf_preflight", return_value=({}, {}, {})),
+                patch("localbench.capacity.Monitor"),
+                client,
+            ):
+                self.assertEqual(client.identity["parameters"], 1024)
+                self.assertEqual(client.identity["offload"], placement)
+                self.assertIs(client.identity["offload_verified"], verified)
 
     def test_variant_activation_and_draft_accounting(self):
         draft = self.model.with_name("draft.gguf")

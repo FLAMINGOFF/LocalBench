@@ -26,7 +26,7 @@ public struct LabExperiments: Equatable, Codable {
                                  "humaneval", "mbpp", "longbench", "ruler", "bfcl", "mmbench", "ocrbench",
                                  "gpqa-diamond", "bbh", "arc", "hellaswag", "aime", "imo", "olympiadbench",
                                  "evalplus", "livecodebench", "swe-bench-verified", "ifeval", "longbench-v2",
-                                 "infinitebench", "mmmu", "mathvista", "docvqa", "mteb", "beir", "truthfulqa", "halueval"]
+                                 "infinitebench", "mmmu", "mathvista", "docvqa", "mteb", "beir", "truthfulqa", "halueval", "rag"]
     public static let sandboxFormats = ["humaneval", "mbpp", "evalplus", "livecodebench"]
     public static let caches = ["f16", "q8_0", "q4_0"]
 

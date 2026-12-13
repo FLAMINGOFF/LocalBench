@@ -12,8 +12,8 @@ from contextlib import ExitStack
 from datetime import datetime, timezone
 from pathlib import Path
 
-from . import __version__, capacity, endpoints, lab_local, tasks
-from .lab_metrics import compare, curves, measurements, soak_window, summarize
+from . import __version__, capacity, endpoints, lab_controls, lab_local, tasks, telemetry
+from .lab_metrics import compare, curves, measurements, quality_controls, soak_window, summarize
 from .lab_models import SERVICES, label, precision
 from .lab_plan import BASE_SUITES as BASE_SUITES, LIMITS as LIMITS, SUITES as SUITES, Job, plan
 
@@ -176,48 +176,124 @@ def _digest(items):
     return h.hexdigest()
 
 
-def _grade(case, client, settings, repeat, pending, judge_chat=None, export=None):
-    item = dict(repeat=repeat, id=case["id"], digest=case["digest"], calls=[])
+def _consensus(case, result, judges, seed):
+    """For subjective grading, require a majority of all configured judges."""
+    from . import task_quality
+
+    votes = []
+    for judge in judges:
+        independent = dict(result, details={})
+        review = task_quality.review(case, independent, judge.chat, seed, tasks._parse)
+        vote = review["details"]
+        if "judge_status" not in vote:
+            return
+        votes.append(vote)
+    valid = [v["judge_score"] for v in votes if "judge_score" in v]
+    passed = sum(v.get("judge_passed") is True for v in votes)
+    failed = sum(v.get("judge_passed") is False for v in votes)
+    status = "pass" if passed * 2 > len(votes) else "fail" if failed * 2 > len(votes) else "unverified"
+    result["details"].update(judge_status=status, judge_votes=votes, judge_responded=len(valid))
+    if valid:
+        result["details"]["judge_score"] = sum(valid) / len(valid)
+    if status != "unverified":
+        result["details"]["judge_passed"] = status == "pass"
+    if case["rubric"] == "local_judge":
+        result.update(status=status, passed=status == "pass", reason="judge_consensus" if status != "unverified"
+                      else "judge_no_majority")
+
+
+def _grade(case, client, settings, repeat, pending, judges=(), export=None, record=None):
+    seed = (settings["seed"] + (repeat - 1 if settings.get("pass_k") else 0)) % (1 << 31)
+    item = dict(repeat=repeat, seed=seed, id=case["id"], digest=case["digest"], calls=[], details={})
+    answer = ""
     try:
         if client:
-            result = tasks.evaluate(case, client.chat, max_tokens=settings["output_tokens"], seed=settings["seed"],
-                                    judge_chat=judge_chat)
+            result = tasks.evaluate(case, client.chat, max_tokens=settings["output_tokens"], seed=seed,
+                                    judge_chat=judges[0].chat if len(judges) == 1 else None)
+            if len(judges) > 1 and "probe" not in case:
+                _consensus(case, result, judges, seed)
         else:
             result = tasks.demo(case)
+        if case.get("format") == "swe-bench-verified":
+            result.update(status="unverified", passed=False, reason="swe_harness_required")
         item.update(status=result["status"], reason=result["reason"], details=result["details"],
                     calls=[_sample(c) for c in result["calls"]])
-        item["details"].update({k: case[k] for k in ("language", "difficulty") if k in case})
+        fields = ("language", "difficulty", "pair", "family", "source_type", "difficulty_basis", "protocol")
+        item["details"].update({k: case[k] for k in fields if type(case.get(k)) in (str, int, float)})
         if export:
             export(case, result["calls"][0])
+        if result["calls"]:
+            answer = result["calls"][-1].get("text") or ""
         if client and result["reason"] == "code_judge_required" and pending is not None:
-            pending.append((item, case, result["calls"][-1]["text"]))
+            pending.append((item, case, answer))
+            return item
     except ERRORS as exc:
         item.update(status="error", reason=_reason(exc))
+    if record:
+        record(case, item, answer)
     return item
 
 
+def _prefix(client, job, settings, repeat):
+    """Only explicit prefix probes enable prompt reuse on the private GGUF slot."""
+    prompt, _ = _prompt(settings["input_tokens"], f"{settings['seed']}/{repeat}", client.count if client else None)
+    # Replace just the final instruction's last character, keeping a common prefix.
+    prompts = [prompt[:-1] + suffix for suffix in (".", "?")]
+    readings = []
+    if client:
+        client.prefix_cache = True
+    try:
+        for index, text in enumerate(prompts):
+            if client:
+                try:
+                    expected = client.count(text)
+                except NotImplementedError:
+                    expected = None
+                call = _checked(client.chat([dict(role="user", content=text)], max_tokens=settings["output_tokens"],
+                                            seed=settings["seed"]), expected)
+            else:
+                call = _demo(job.model, settings, (repeat, index))
+                call["cache_hits"] = max(0, settings["input_tokens"] - 4) if index else 0
+            readings.append(_sample(call))
+    finally:
+        if client:
+            client.prefix_cache = False
+    cold, warm = readings
+    hits, tokens = warm.get("cache_hits"), warm.get("prompt_tokens")
+    valid = hits is not None and tokens and 0 <= hits <= tokens
+    if valid:
+        warm["prefix_hit_fraction"] = hits / tokens
+    if all("ttft_s" in c for c in readings):
+        cold["prefix_first_s"], warm["prefix_replay_s"] = cold["ttft_s"], warm["ttft_s"]
+    return dict(repeat=repeat, status="ok" if valid else "unverified", digest=_digest(prompts),
+                reason="cache_counter" if valid else "missing_cache_evidence", calls=readings)
+
+
 class Runner:
-    def __init__(self, args, emit, save, *, previous=None, frozen=None, register=None):
+    def __init__(self, args, emit, save, *, previous=None, frozen=None, register=None, home=None):
         if frozen and frozen.get("version") != __version__:
             raise ValueError("版本已变化，请新建评测")
         self.args, self.emit, self.save = args, emit, save
         self.cancelled = threading.Event()
         self.client = None
         self.extras = []
-        self.judge = None
+        self.judges = []
+        self.home, self.reviews = home, None
+        self.control = lab_controls.Control(args.control_file)
         self.filters = dict(language=args.task_language, difficulty=args.difficulty)
         self.sampling = dict(temperature=args.temperature, top_p=args.top_p, top_k=args.top_k, think=args.think)
         self.register = register
         self.jobs = [Job(**entry) for entry in frozen["jobs"]] if frozen else plan(args)
         self.suites = list(dict.fromkeys(args.suite))
+        self.row_numbers = {key: i for i, key in enumerate((j.display, s) for j in self.jobs for s in j.suites)}
         self.custom = None
         if "custom" in self.suites:
             self.custom = tasks.Dataset(args.dataset, args.format, args.limit, **self.filters)
             if not self.custom:
                 raise ValueError("没有可用的题目")
-            if (self.custom.has_images or self.custom.has_audio) and any(
+            if (self.custom.has_images or self.custom.has_audio or self.custom.has_history) and any(
                     j.backend not in (*SERVICES, "demo") for j in self.jobs):
-                raise ValueError("图片题集需要本机视觉服务")
+                raise ValueError("媒体或多轮题集需要兼容的本机服务")
         self.dataset_digest = _digest(self.custom.digests if self.custom else [])
         if frozen and (frozen["version"] != __version__ or frozen["dataset"] != self.dataset_digest):
             raise ValueError("版本、题库或本地图片已变化，请新建评测")
@@ -226,7 +302,9 @@ class Runner:
             judge.check(args.judge_image)
         device = capacity.device()
         self.settings = {key: getattr(args, key) for key in LIMITS}
-        self.settings.update(**self.sampling, batches=args.batches, task_language=args.task_language,
+        self.settings.update(**self.sampling, input_sizes=args.input_sizes, output_sizes=args.output_sizes,
+                             pass_k=args.pass_k, judge_peers=args.judge_peer, power_source=args.power_source,
+                             peak_gbps=args.peak_gbps, peak_tflops=args.peak_tflops, batches=args.batches, task_language=args.task_language,
                              difficulty=args.difficulty, judge_model=args.judge_model, limit=args.limit, format=args.format, contexts=args.contexts,
                              concurrencies=args.concurrencies, kv_types=args.kv_types,
                              speculative=bool(args.draft), cross_runtime=bool(args.peer or args.auto_runtime))
@@ -275,7 +353,8 @@ class Runner:
         # Private SQLite data only. No prompts, generated source, replies or API keys.
         options = {k: str(v) if isinstance(v, Path) else v for k, v in vars(self.args).items()
                    if k not in ("json", "out", "command", "retry_rows", "swe_predictions")}
-        options["preview"] = False
+        options.update(preview=False, control_file=None, retain_cases=False)
+        options.pop("_advisor", None)
         if self.args.dataset:
             options["dataset"] = str(Path(self.args.dataset).expanduser().absolute())
         return dict(version=__version__, dataset=self.dataset_digest, args=options,
@@ -284,7 +363,7 @@ class Runner:
     def interrupt(self, kind, reason):
         if not self.cancelled.is_set():
             self.cancelled.set()
-            for active in (self.client, self.judge, *self.extras):
+            for active in (self.client, *self.judges, *self.extras):
                 if active:
                     threading.Thread(target=active.cancel, daemon=True).start()
 
@@ -343,9 +422,11 @@ class Runner:
 
     def _startup(self, row, job, settings, repeat):
         self._close()
+        disk = telemetry.disk_io() if job.backend != "demo" else None
         started = time.monotonic()
         self._open(job)
         load = time.monotonic() - started
+        loaded = telemetry.disk_io() if disk is not None else None
         try:
             # Use the live tokenizer before either completion, without warming
             # generation. Exclude prompt fitting from both measured latencies.
@@ -367,6 +448,13 @@ class Runner:
                 warm = _demo(job.model, settings, repeat)
                 load = 1.6
             extra = dict(load_s=load, cold_s=load + cold["total_s"], warm_s=warm["total_s"])
+            if disk and loaded:
+                for field in ("read_bytes", "write_bytes"):
+                    delta = loaded[field] - disk[field]
+                    if delta >= 0:
+                        extra["load_disk_" + field] = delta
+                if extra.get("load_disk_read_bytes") and load > 0:
+                    extra["load_disk_read_mbps"] = extra["load_disk_read_bytes"] / load / 1e6
             if cold.get("ttft_s") is not None:
                 extra["cold_ttft_s"] = load + cold["ttft_s"]
             if warm.get("ttft_s") is not None:
@@ -386,6 +474,11 @@ class Runner:
         rng = random.Random(f"{self.args.seed}/{repeat}")
         try:
             while elapsed < duration and not self.cancelled.is_set():
+                if self.control.path:
+                    pause = time.monotonic()
+                    if self._skip(row, repeat):
+                        break
+                    started += time.monotonic() - pause
                 requests, _ = _wave(self.client, job.model, settings, f"{repeat}/{count}", 1, self.cancelled)
                 count += 1
                 sample = requests[0]
@@ -473,11 +566,31 @@ class Runner:
             row["samples"].extend(samples)
             row["waves"].append(wave)
 
+    def _record(self, job, case, item, answer):
+        index = self.row_numbers[job.display, case["suite"]]
+        self.reviews.record(index, job, case, item, answer)
+        self.report["retained_cases"] = self.report.get("retained_cases", 0) + 1
+
+    def _skip(self, row, repeat, case=None):
+        fields = dict(model=row["model"], suite=row["suite"], round=repeat)
+        if case:
+            fields["case_id"] = case["id"]
+        skip = self.control.boundary(self.cancelled, self._event, **fields)
+        if skip:
+            row["samples"].append(dict(repeat=repeat, id=fields.get("case_id"), status="unverified",
+                                       digest=case["digest"] if case else _digest([repeat]),
+                                       reason="user_skipped", calls=[]))
+        return skip or self.cancelled.is_set()
+
     def _iteration(self, row, job, settings, repeat, pending):
         args, suite = self.args, row["suite"]
         if self.client:
             self.client.on_text = self._preview(row, repeat)
-        if suite == "startup":
+        if suite not in tasks.SUITES and self._skip(row, repeat):
+            return
+        if suite == "prefix":
+            row["samples"].append(_prefix(self.client, job, settings, repeat))
+        elif suite == "startup":
             self._startup(row, job, settings, repeat)
         elif suite == "soak":
             self._soak(row, job, settings, repeat)
@@ -505,16 +618,19 @@ class Runner:
                     break
                 self._event(model=job.display, suite=suite, round=repeat, phase="case", cases=i-1,
                             case_id=case["id"], case_index=i, case_total=total)
-                sample = _grade(case, self.client, settings, repeat, pending,
-                                self.judge.chat if self.judge else None, self.export)
+                if self._skip(row, repeat, case):
+                    continue
+                sample = _grade(case, self.client, settings, repeat, pending, self.judges, self.export,
+                                (lambda c, s, a: self._record(job, c, s, a)) if self.reviews else None)
                 row["samples"].append(sample)
                 if sample["status"] == "error" and isinstance(self.client, lab_local.Client):
                     raise RuntimeError(sample["reason"])
 
     def _measure(self, row, job):
         if self.args.judge_model and job.backend != "demo" and row["suite"] in tasks.SUITES:
-            self.judge = endpoints.Client("openai", self.args.judge_model, url=self.args.judge_url,
-                                          timeout=self.args.timeout)
+            configs = [(self.args.judge_model, self.args.judge_url),
+                       *zip(self.args.judge_peer, self.args.judge_peer_url, strict=True)]
+            self.judges = [endpoints.Client("openai", m, url=u, timeout=self.args.timeout) for m,u in configs]
         try:
             if self.predictions:
                 with self.predictions.write(row, self.cancelled) as export:
@@ -524,9 +640,9 @@ class Runner:
                 self._measure_row(row, job)
         finally:
             self.export = None
-            if self.judge:
-                self.judge.close()
-                self.judge = None
+            for judge in self.judges:
+                judge.close()
+            self.judges.clear()
             if self.client:
                 self.client.on_text = None
 
@@ -534,17 +650,24 @@ class Runner:
         args, suite = self.args, row["suite"]
         width = job.concurrency if suite in ("mixed", "stress") else (
             (job.batch or 1) if suite in ("performance", "decode", "prefill") else 1)
-        target = min(job.input_tokens, 128) if suite == "decode" else job.input_tokens
+        target = min(args.input_tokens if args.input_sizes else job.input_tokens, 128) if suite == "decode" else job.input_tokens
         settings = dict(self.settings, context=job.context, input_tokens=target, concurrency=job.concurrency,
-                        suite=suite, width=width, output_tokens=1 if suite == "prefill" else args.output_tokens)
+                        suite=suite, width=width, output_tokens=1 if suite == "prefill" else job.output_tokens or args.output_tokens)
         row["variant"].update(input_tokens=target, output_tokens=settings["output_tokens"])
         if suite == "resident":
             row["variant"].update(residents=[dict(backend=b, model=m) for b, m, _, _ in job.residents])
             row["waves"] = []
+        if job.backend != "demo" and args.power_source != "auto" and telemetry.power_source() != args.power_source:
+            raise RuntimeError("指定电源状态与实测不符或无法核实")
         if suite != "startup":
             self._open(job)
         if self.client:
             row["identity"] = dict(self.client.identity, model=label(job.backend, job.model))
+        if suite == "prefix":
+            for i in range(args.warmup):
+                if self.cancelled.is_set():
+                    return
+                _prefix(self.client, job, settings, -i-1)
         if suite in ("performance", "stress", "soak", "mixed", "prefill", "decode"):
             row["waves"] = []
             for i in range(args.warmup):
@@ -556,10 +679,10 @@ class Runner:
         pending = [] if args.judge_image else None
         monitor = None
         if job.backend != "demo":
-            from . import telemetry
             interval = max(1, args.duration * args.repeat / 4096) if suite == "soak" else 1
             monitor = telemetry.Monitor(emit=lambda s: self._event(
-                "lab_telemetry", model=job.display, suite=suite, sample=s), interval=min(interval, 3600))
+                "lab_telemetry", model=job.display, suite=suite, sample=s), interval=min(interval, 3600),
+                bandwidth_peak_gbps=args.peak_gbps)
             monitor.start()
             settings["monitor"] = monitor
         try:
@@ -581,9 +704,11 @@ class Runner:
                 if suite == "soak" and tokens is not None:
                     totals = [s["completion_tokens"] for s in row.get("windows", [])]
                     tokens = sum(totals) if totals and None not in totals else None
-                if self.judge:
+                if self.judges:
                     tokens = None
                 row["telemetry"] = monitor.summary(completion_tokens=tokens)
+                if args.power_source != "auto" and row["telemetry"].get("power_source") != args.power_source:
+                    row.update(status="partial", reason="无法持续核实指定电源状态")
         if self.client:
             row["identity"] = dict(self.client.identity, model=label(job.backend, job.model))
         if job.backend == "gguf":
@@ -602,6 +727,8 @@ class Runner:
                 self.register(None)
                 item.update(status=grade["status"], reason=grade["reason"])
                 item["details"].update(grade["details"])
+                if self.reviews:
+                    self._record(job, case, item, text)
         row["workload"] = _digest(s["digest"] for s in row["samples"])
 
     def _run_job(self, job):
@@ -630,7 +757,7 @@ class Runner:
                     row.update(status="stopped", reason="用户停止")
                 else:
                     self.done = before + self.args.repeat
-                summarize(row)
+                summarize(row, self.settings)
                 compare(self.report["rows"], row)
                 self.report["rows"].append(row)
                 self.save(self.report)
@@ -639,6 +766,15 @@ class Runner:
             self._close()
 
     def run(self):
+        if self.args.retain_cases:
+            self.reviews = lab_controls.Reviews(self.home, self.report["run"])
+        try:
+            return self._run()
+        finally:
+            if self.reviews:
+                self.reviews.close()
+
+    def _run(self):
         report = self.report
         self.save(report)
         self._event("lab_start", status="running")
@@ -669,6 +805,7 @@ class Runner:
             report.update(status="failed", reason=_reason(exc), release_unconfirmed=True)
         except ERRORS as exc:
             report.update(status="failed", reason=_reason(exc))
+        quality_controls(report)
         report["curves"] = curves(report)
         self.save(report)
         self._event("session_end", status=report["status"], reason=report.get("reason"))

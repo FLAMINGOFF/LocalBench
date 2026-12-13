@@ -5,6 +5,10 @@ import SwiftUI
 struct HomePage: View {
     @EnvironmentObject var app: Workspace
 
+    @AppStorage("dashboardOrder") private var order = ""
+    @AppStorage("dashboardHidden") private var hidden = ""
+    @State private var customize = false
+
     var body: some View {
         ScrollView {
             VStack(alignment: .leading, spacing: 18) {
@@ -14,26 +18,46 @@ struct HomePage: View {
                     if let update = app.update, let url = update.releaseURL {
                         Link(tr("新版本 ", "Update ") + update.tagName, destination: url)
                     }
+                    Button {
+                        customize.toggle()
+                    } label: {
+                        Label(tr("自定义", "Customize"), systemImage: "slider.horizontal.3")
+                    }.popover(isPresented: $customize) {
+                        DashboardLayout(order: $order, hidden: $hidden)
+                    }
                     Button(tr("设置与诊断", "Settings & diagnostics")) { app.page = .preferences }
                 }
-                device
-                if app.showGuide { guide }
-                HStack(spacing: 12) {
-                    route(tr("评测实验室", "Benchmark Lab"), tr("批量、专项与对比", "Batch runs and comparisons"), "testtube.2") { app.page = .lab }
-                    route(tr("经典测试", "Classic test"), tr("预检、长文与排程", "Preflight and scheduling"), "checklist") { app.page = .plan }
-                    route(tr("AI 体检", "AI checkup"), tr("容量、芯片与趋势", "Capacity and trends"), "stethoscope") { app.page = .hardware }
-                }
-                LibraryPanel()
-                if let suggestions = app.insights?.recommendations, !suggestions.isEmpty {
-                    recommendations(suggestions)
-                }
-                DiscoveryPanel()
-                if let insights = app.insights, let history = insights.trends.first {
-                    Panel(tr("最近趋势 · ", "Recent trend · ") + history.model, icon: "chart.line.uptrend.xyaxis") {
-                        TrendView(trend: history)
-                    }
+                ForEach(HomeTile.ordered(order)) { tile in
+                    if !HomeTile.hidden(hidden).contains(tile) { section(tile) }
                 }
             }.padding(24).disabled(app.busy)
+        }
+    }
+
+    @ViewBuilder
+    private func section(_ tile: HomeTile) -> some View {
+        switch tile {
+        case .device: device
+        case .routes:
+            HStack(spacing: 12) {
+                route(tr("评测实验室", "Benchmark Lab"), tr("批量、专项与对比", "Batch runs and comparisons"), "testtube.2") { app.page = .lab }
+                route(tr("经典测试", "Classic test"), tr("预检、长文与排程", "Preflight and scheduling"), "checklist") { app.page = .plan }
+                route(tr("AI 体检", "AI checkup"), tr("容量、芯片与趋势", "Capacity and trends"), "stethoscope") { app.page = .hardware }
+            }
+        case .guide:
+            if app.showGuide { guide }
+        case .library: LibraryPanel()
+        case .recommendations:
+            if let suggestions = app.insights?.recommendations, !suggestions.isEmpty {
+                recommendations(suggestions)
+            }
+        case .discovery: DiscoveryPanel()
+        case .trends:
+            if let history = app.insights?.trends.first {
+                Panel(tr("最近趋势 · ", "Recent trend · ") + history.model, icon: "chart.line.uptrend.xyaxis") {
+                    TrendView(trend: history)
+                }
+            }
         }
     }
 

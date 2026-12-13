@@ -77,6 +77,23 @@ def verify():
          "--batches", "1,2", "--contexts", "1024,2048", "--json"], env=env, timeout=30))
     assert plan["rounds"] == 12
     subprocess.run([cli, "checkup-protocol", "--json"], check=True, env=env, timeout=30, stdout=subprocess.PIPE)
+    inventory = json.loads((contents / "Resources/LocalBench.cdx.json").read_text())
+    assert inventory["metadata"]["component"]["version"] == localbench.__version__
+    components = {item["name"] for item in inventory["components"]}
+    assert {"CPython", "llama.cpp", "mlx", "mlx-lm", "numpy", "cryptography"} <= components
+    assert (contents / "Resources/Third-Party Notices.txt").stat().st_size > 1024
+    assert os.access(contents / "Resources/localbench-hardware", os.X_OK)
+    def bundled(*args):
+        return json.loads(subprocess.check_output([cli, *args, "--json"], env=env, timeout=30))
+    preview = bundled("optimize", "--backend", "demo", "--model", "demo:a", "--dry-run")
+    assert preview["status"] == "preview" and preview["plan"]["requests"] > 0
+    archive = Path.home() / "relocated.zip"
+    restored = Path.home() / "restored data"
+    summary = bundled("backup", "--out", archive)
+    assert summary["count"] > 0 and bundled("restore", archive, "--into", restored)["count"] == summary["count"]
+    env["LOCALBENCH_HOME"] = str(restored)
+    assert len(bundled("lab-show", end["run"])["rows"]) == 36
+    print("Verified component inventory, optimizer, backup and restored results in relocated app")
     print("Verified 36 Lab rows, Ed25519, telemetry, planning, checkup, insights, CSV and English HTML in relocated app")
 
     # A fresh app launches doctor and then asks the CLI for its SQLite history.

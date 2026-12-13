@@ -83,6 +83,8 @@ public struct LabSweepCurve: Decodable {
     public var title: String {
         switch kind {
         case "batch": return tr("批量大小", "Batch size")
+        case "input", "input_tokens": return tr("输入长度", "Input sizes")
+        case "output", "output_tokens": return tr("输出长度", "Output sizes")
         case "context": return tr("上下文", "Context")
         case "concurrency": return tr("并发", "Concurrency")
         case "kv": return tr("KV 缓存", "KV cache")

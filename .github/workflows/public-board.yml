@@ -1,6 +1,15 @@
 name: Refresh public score data
 on:
   workflow_dispatch:
+  schedule:
+    - cron: '17 3 * * *'
+  push:
+    branches: [main]
+    paths:
+      - 'scripts/build_site.py'
+      - 'scripts/site/registry.json'
+      - 'localbench/community*.py'
+      - '.github/workflows/public-board.yml'
   issues:
     types: [opened, edited, reopened, closed, deleted, transferred]
 permissions:
@@ -13,7 +22,7 @@ jobs:
   publish:
     if: github.repository == 'FLAMINGOFF/LocalBench' && github.ref == 'refs/heads/main'
     runs-on: ubuntu-latest
-    timeout-minutes: 5
+    timeout-minutes: 15
     steps:
       - uses: actions/checkout@v4
         with:
@@ -22,12 +31,25 @@ jobs:
         with:
           python-version: '3.13'
       - run: python -m pip install .
-      - name: Validate the public issue schema and signatures
+      - name: Restore public issue index
+        uses: actions/cache@v4
+        with:
+          path: ${{ runner.temp }}/public-cache/community-public.sqlite3
+          key: public-board-v2-${{ github.run_id }}-${{ github.run_attempt }}
+          restore-keys: |
+            public-board-v2-
+      - name: Validate public issue schema and signatures
         env:
           LOCALBENCH_COMMUNITY_TOKEN: ${{ github.token }}
           LOCALBENCH_TRUSTED_KEYS: ${{ vars.LOCALBENCH_TRUSTED_KEYS }}
-        run: python scripts/build_site.py --sync --out "$RUNNER_TEMP/board"
-      - name: Publish only the public JSON snapshots
+          LOCALBENCH_REVIEWERS: ${{ vars.LOCALBENCH_REVIEWERS }}
+          RECONCILE: ${{ github.event_name != 'issues' || github.event.action == 'deleted' || github.event.action == 'transferred' }}
+        run: |
+          set -euo pipefail
+          flags=()
+          if [[ "$RECONCILE" == true ]]; then flags+=(--full); fi
+          python scripts/build_site.py --sync --cache "$RUNNER_TEMP/public-cache" --out "$RUNNER_TEMP/board" "${flags[@]}"
+      - name: Publish only public API snapshots and badges
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
@@ -41,7 +63,7 @@ jobs:
             git update-ref refs/heads/board-data FETCH_HEAD
             git read-tree HEAD
           fi
-          git add -- api/v1/*.json
+          git add -A -- api/v1 api/v2
           git config user.name FLAMINGOFF
           git config user.email 117170753+FLAMINGOFF@users.noreply.github.com
           if ! git diff --cached --quiet; then

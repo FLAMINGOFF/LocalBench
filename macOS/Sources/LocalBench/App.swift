@@ -81,6 +81,7 @@ struct Dashboard: View {
                             Label(tr("运行进度", "Progress"), systemImage: "waveform.path.ecg")
                         }.buttonStyle(.plain).disabled(app.busy && app.page != .progress)
                     }
+                    route(.toolbox, tr("工具箱", "Toolbox"), "wrench.and.screwdriver")
                     route(.preferences, tr("设置与诊断", "Settings & diagnostics"), "gearshape")
                     Section(tr("经典测试记录", "Classic runs")) {
                         if app.history.isEmpty {
@@ -156,6 +157,7 @@ struct Dashboard: View {
                 case .home: HomePage()
                 case .hardware: HardwarePage()
                 case .preferences: PreferencesPage()
+                case .toolbox: Toolbox()
                 case .lab: LabPage()
                 case .plan: Planner()
                 case .progress: ProgressPage()
@@ -184,7 +186,7 @@ struct Panel<Content: View>: View {
         VStack(alignment: .leading, spacing: 14) {
             HStack {
                 Image(systemName: icon).foregroundStyle(.teal)
-                Text(title).font(.headline)
+                Text(title).font(.headline).accessibilityAddTraits(.isHeader)
             }
             content
         }

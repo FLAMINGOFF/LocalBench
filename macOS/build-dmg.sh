@@ -48,7 +48,7 @@ mv "$work/python/licenses" "$work/python/PYTHON.json" "$resources/"
 # every hash before loading the packages into the application.
 "$python" -I -B -m pip --isolated --disable-pip-version-check install \
     --target "$work/packages" --platform macosx_15_0_arm64 --only-binary=:all: \
-    --require-hashes --no-compile -r Packaging/runtime.lock
+    --report "$work/wheels.json" --require-hashes --no-compile -r Packaging/runtime.lock
 mv "$work/packages/bin" "$work/scripts"
 mv "$work/packages/"* "$runtime/lib/python3.12/site-packages/"
 "$python" -I -B -m pip --isolated --disable-pip-version-check check
@@ -68,6 +68,7 @@ mkdir "$resources/llama"
         cp -pL "$library" "$resources/llama/$library"
     done
 )
+"$python" -I -B Packaging/inventory.py "$resources" "$work/wheels.json" "$sha" "2aabc6be47f7287c30c734c6af2118a765b8e1db17bde84af3a34c134561d84b"
 for binary in "$resources/llama/"*.dylib "$resources/llama/llama-server"; do
     release_sign "$binary"
 done
@@ -116,5 +117,8 @@ LOCALBENCH_CLI="$cli" LOCALBENCH_HOME="$work/state" PYTHONHOME=/invalid PYTHONPA
     swift test
 codesign --verify --deep --strict --verbose "$installed"
 (cd "$work" && shasum -a 256 "$name" > "$name.sha256")
-mv "$work/$name" "$work/$name.sha256" ../dist/
+cp "$resources/LocalBench.cdx.json" "$work/$name.cdx.json"
+cp "$resources/Third-Party Notices.txt" "$work/$name.licenses.txt"
+"$python" -I -B Packaging/inventory.py "$work/$name"
+mv "$work/$name" "$work/$name.sha256" "$work/$name.cdx.json" "$work/$name.licenses.txt" "$work/$name.build.json" ../dist/
 echo "Verified dist/$name"

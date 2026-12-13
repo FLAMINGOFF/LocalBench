@@ -28,7 +28,7 @@ final class ScreenshotTests: XCTestCase {
         app.showGuide = true
         app.device = try decode(Device.self, from: Data("""
         {"chip":"合成演示 · 示例设备","physical":34359738368,"available":25769803776,
-         "disk_free":274877906944,"metal":23622320128,"version":"0.5.0","os":"macOS · Synthetic demo"}
+         "disk_free":274877906944,"metal":23622320128,"version":"0.6.0","os":"macOS · Synthetic demo"}
         """.utf8))
         app.insights = try decode(Insights.self, from: Data("""
         {"chip":"Synthetic demo","memory_gib":32,"budget_gib":18,"reserve_gib":6,"available_gib":24,
@@ -170,7 +170,7 @@ final class ScreenshotTests: XCTestCase {
         let curve: [String: Any] = ["kind": "context", "model": "demo:a", "suite": "performance",
                                     "metric": "generation_tps", "points": points]
         let data: [String: Any] = [
-            "run": "synthetic-example", "created": "2026-01-01T12:00:00Z", "version": "0.5.0",
+            "run": "synthetic-example", "created": "2026-01-01T12:00:00Z", "version": "0.6.0",
             "backend": "demo", "status": "complete", "synthetic": true, "rows": rows,
             "settings": ["context": 8192, "repeat": 3, "seed": 42], "curves": [curve]
         ]

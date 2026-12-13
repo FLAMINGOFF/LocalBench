@@ -361,6 +361,8 @@ class Client:
         self._counts = {}
         self._actual_context = None
         self.sampling = {}
+        self.offload = None
+        self.prefix_cache = False
         self.verified_context = 0
         self.expected_digest = None
         self.on_text = None
@@ -586,6 +588,8 @@ class Client:
             "stream": True,
             "stream_options": {"include_usage": True},
         }
+        if self.prefix_cache and self.backend in ("gguf", "llama.cpp"):
+            body["cache_prompt"] = True
         if self.sampling.get("top_p", 1) != 1:
             body["top_p"] = self.sampling["top_p"]
         if self.sampling.get("top_k", 0):
@@ -769,6 +773,7 @@ class Client:
             weights=weights,
             shards=len(self._paths),
             architecture=arch,
+            parameters=metadata.get("localbench.parameters"),
             max_context=metadata.get(f"{arch}.context_length"),
             quantization=None if quant == "-" else quant,
             bits=int(bits[0]) if bits else None,
@@ -819,13 +824,18 @@ class Client:
             str(self.concurrency),
             "--jinja",
             "-ngl",
-            "auto",
+            {None: "auto", "cpu": "0", "gpu": "all"}[self.offload],
             "--no-context-shift",
             "--no-cache-prompt",
             "--cache-ram",
             "0",
         ]
-        if experiment:
+        diagnostics = experiment or self.offload is not None
+        if self.offload == "cpu":
+            command.extend(["--device", "none"])
+        if self.offload is not None:
+            self.identity.update(offload=self.offload, offload_verified=False, offloaded_layers=None)
+        if diagnostics:
             command.extend(["--verbosity", "4"])
         if self._kv_type:
             command.extend(
@@ -844,7 +854,7 @@ class Client:
             [sys.executable, "-I", "-B", __file__, *command],
             stdin=subprocess.PIPE,
             stdout=subprocess.DEVNULL,
-            stderr=subprocess.PIPE if experiment else subprocess.DEVNULL,
+            stderr=subprocess.PIPE if diagnostics else subprocess.DEVNULL,
             start_new_session=True,
             cwd=self._home.name,
             env={
@@ -855,7 +865,7 @@ class Client:
                 "HF_HUB_OFFLINE": "1",
             },
         )
-        if experiment:
+        if diagnostics:
             evidence, ready = {}, threading.Event()
             self._diagnostics = threading.Thread(
                 target=_read_diagnostics, args=(self._proc.stderr, evidence, ready), daemon=True
@@ -878,8 +888,14 @@ class Client:
             else:
                 if self._alias not in models:
                     raise RuntimeError("The listening server does not own this GGUF session")
-                if experiment and ready.wait(max(0, min(0.25, deadline - time.monotonic()))):
+                if diagnostics and ready.wait(max(0, min(0.25, deadline - time.monotonic()))):
                     self.identity.update(evidence)
+                    if self.offload:
+                        layers = evidence.get("offloaded_layers")
+                        self.identity["offload_verified"] = (
+                            layers == 0 if self.offload == "cpu" else
+                            bool(layers and layers == evidence.get("total_layers"))
+                        )
                 try:
                     props = self._json("/props", deadline=deadline)
                     settings = props.get("default_generation_settings") or {}
@@ -938,6 +954,9 @@ def _read_diagnostics(stream, evidence, ready):
             if b"common_speculative_init_result: loading draft model" in line:
                 draft = True
             if not draft:
+                layers = re.search(rb"load_tensors: offloaded (\d{1,5})/(\d{1,5}) layers to GPU", line)
+                if layers:
+                    evidence.update(offloaded_layers=int(layers[1]), total_layers=int(layers[2]))
                 match = re.search(rb"llama_kv_cache: size = .*, K \((\w+)\):[^,]+, V \((\w+)\):", line)
                 if match:
                     cache_types.update(match.groups())
@@ -1043,12 +1062,33 @@ def _gguf_metadata(file):
             metadata[key] = read(kinds[kind])
     if file.tell() >= os.fstat(file.fileno()).st_size:
         raise ValueError("Missing GGUF payload")
+    # Optional shape-only parameter count. Never use an untrusted metadata
+    # value as a measured denominator or infer mixed bit widths from file size.
+    metadata.pop("localbench.parameters", None)
+    if 0 < tensors <= 250000:
+        try:
+            parameters = 0
+            for _ in range(tensors):
+                string()
+                ndim = read("I")
+                if not 1 <= ndim <= 4:
+                    return metadata
+                shape = [read("Q") for _ in range(ndim)]
+                if not all(0 < d < 2**32 for d in shape):
+                    return metadata
+                parameters += math.prod(shape)
+                read("I")
+                read("Q")
+            if file.tell() < os.fstat(file.fileno()).st_size and 0 < parameters < 10**15:
+                metadata["localbench.parameters"] = parameters
+        except (ValueError, OSError, struct.error):
+            pass
     return metadata
 
 
 def _inspect(paths, cancelled):
     digester = hashlib.sha256()
-    size = 0
+    size = parameters = 0
     for i, path in enumerate(paths):
         with path.open("rb") as file:
             try:
@@ -1059,12 +1099,15 @@ def _inspect(paths, cancelled):
                 raise ValueError("Inconsistent GGUF shard metadata")
             if not i:
                 metadata = current
+            parameters = (parameters + current["localbench.parameters"]
+                          if parameters is not None and current.get("localbench.parameters") else None)
             file.seek(0)
             while data := file.read(4 * 1024**2):
                 if cancelled.is_set():
                     raise InterruptedError("GGUF inspection cancelled")
                 size += len(data)
                 digester.update(data)
+    metadata["localbench.parameters"] = parameters
     return metadata, size, digester.hexdigest()
 
 

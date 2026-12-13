@@ -1,24 +1,26 @@
 """Freeze explicit user choices before running a serial matrix of experiments."""
 from __future__ import annotations
 
+import math
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import asdict, dataclass
 from itertools import product
 from pathlib import Path
 
-from . import endpoints
+from . import endpoints, tasks
 from .lab_models import BACKENDS, SERVICES, discover, family, label, select
 
 BASE_SUITES = ("performance", "math", "logic", "code", "long", "vision", "tools", "agent", "custom", "stress")
 SUITES = BASE_SUITES + ("startup", "soak", "embedding", "reranker", "hallucination", "instruction",
                         "structured", "memory", "prefill", "decode", "mixed", "resident",
                         "bilingual", "contamination", "consistency", "engineering", "document",
-                        "table", "chart", "rag", "audio", "video")
+                        "table", "chart", "rag", "audio", "video", "prefix", "reading", "culture",
+                        "english", "ocr", "coding", "multitool")
 LIMITS = dict(repeat=(1, 100), context=(1024, 131072), input_tokens=(1, 65536), output_tokens=(1, 8192),
               seed=(0, 2147483647), concurrency=(1, 16), timeout=(1, 86400), warmup=(0, 5), duration=(1, 86400))
 PARALLEL = {"stress", "mixed"}
 BATCHED = {"performance", "prefill", "decode", "embedding"}
-SPEED = {"performance", "stress", "startup", "soak", "prefill", "decode", "mixed", "resident"}
+SPEED = {"prefix", "performance", "stress", "startup", "soak", "prefill", "decode", "mixed", "resident"}
 
 
 def discovery():
@@ -105,8 +107,8 @@ def _validate(args):
         raise ValueError("--suite custom 与 --dataset 必须一起使用")
     if args.format and not args.dataset:
         raise ValueError("--format 需要 --dataset")
-    if args.judge_image and args.format not in ("humaneval", "mbpp", "evalplus", "livecodebench"):
-        raise ValueError("--judge-image 仅适用于 HumanEval、MBPP、EvalPlus 或 LiveCodeBench")
+    if args.judge_image and "coding" not in args.suite and args.format not in ("humaneval", "mbpp", "evalplus", "livecodebench"):
+        raise ValueError("--judge-image 仅适用于 coding、HumanEval、MBPP、EvalPlus 或 LiveCodeBench")
     if args.limit is not None and not 0 <= args.limit <= 100000:
         raise ValueError("--limit 必须非负且不超过 100000")
     if "long" in args.suite and args.output_tokens > 256:
@@ -115,10 +117,29 @@ def _validate(args):
         raise ValueError("无效的采样参数，temperature 0–2，top-p 大于 0 且不超过 1，top-k 0–1000")
     if args.batches and not BATCHED.intersection(args.suite):
         raise ValueError("--batches 需要 performance、prefill、decode 或 embedding")
+    if args.input_sizes and not set(args.suite) & {"prefill", "performance", "prefix"}:
+        raise ValueError("--input-sizes requires prefill, performance or prefix")
+    if args.output_sizes and not set(args.suite) & {"decode", "performance"}:
+        raise ValueError("--output-sizes requires decode or performance")
+    if args.pass_k is not None and (not 1 <= args.pass_k <= args.repeat or not set(args.suite) & set(tasks.SUITES)):
+        raise ValueError("Pass@k requires graded tasks and 1 <= k <= repeat")
+    if args.judge_peer and not args.judge_model:
+        raise ValueError("--judge-peer requires --judge-model")
+    if len(args.judge_peer) != len(args.judge_peer_url) or len(args.judge_peer) > 4:
+        raise ValueError("Use one --judge-peer-url for each of up to four additional judges")
+    for peak in (args.peak_tflops, args.peak_gbps):
+        if peak is not None and not (math.isfinite(peak) and 1e-6 <= peak <= 1_000_000):
+            raise ValueError("Peak capacity must be in [0.000001, 1,000,000]")
     if args.judge_url and not args.judge_model:
         raise ValueError("--judge-url 需要 --judge-model")
     if args.judge_model:
-        endpoints.Client("openai", args.judge_model, url=args.judge_url).close()
+        seen = set()
+        for model, url in [(args.judge_model, args.judge_url), *zip(args.judge_peer, args.judge_peer_url, strict=True)]:
+            key = (model, endpoints._address("openai", url))
+            if key in seen:
+                raise ValueError("Duplicate judge endpoint and model")
+            seen.add(key)
+            endpoints.Client("openai", model, url=url).close()
     if "resident" in args.suite and (args.auto_runtime or args.quant_sweep):
         raise ValueError("多模型测试需要显式指定本机服务与模型")
     if not PARALLEL.intersection(args.suite):
@@ -129,11 +150,11 @@ def _validate(args):
 
 def _supported(backend, args):
     suites = set(args.suite)
-    if backend in ("ollama", "mlx") and (args.batches or suites & {"tools", "agent", "stress", "mixed", "memory"}):
+    if backend in ("ollama", "mlx") and (args.batches or suites & {"tools", "agent", "stress", "mixed", "memory", "prefix", "multitool"}):
         raise ValueError("受管 MLX 与 Ollama 仅支持串行单轮文本评测")
     if backend not in (*SERVICES, "demo") and (
             args.format in ("mteb", "beir", "mmmu", "mathvista", "docvqa") or
-            suites & {"vision", "embedding", "reranker", "audio", "video", "chart", "resident"}):
+            suites & {"vision", "embedding", "reranker", "audio", "video", "chart", "resident", "ocr"}):
         raise ValueError("音视频、图文、检索及多模型测试请使用兼容的本机服务")
     if backend in SERVICES and "startup" in suites:
         raise ValueError("冷启动测试需要受管模型，不能重启已有服务")
@@ -158,6 +179,7 @@ class Job:
     input_tokens: int
     batch: int | None = None
     residents: tuple = ()
+    output_tokens: int | None = None
 
     def variant(self):
         return dict(backend=self.backend, model=label(self.backend, self.model), context=self.context,
@@ -178,12 +200,16 @@ def plan(args):
     drafts = [None]
     if args.draft:
         drafts.append(str(Path(args.draft).expanduser().absolute()))
-    output = args.output_tokens if set(args.suite) != {"prefill"} else 1
-    required = (32 if args.contexts else args.input_tokens)
-    if set(args.suite) == {"decode"}:
-        required = min(128, required)
-    if output >= min(contexts) or (SPEED.intersection(args.suite) and required + output > min(contexts)):
-        raise ValueError("输入和输出超出上下文预算")
+    inputs = _values(args.input_sizes, "input_tokens", args.input_tokens)
+    outputs = _values(args.output_sizes, "output_tokens", args.output_tokens)
+    # Group only suites with identical active axes. In a mixed plan,
+    # quality tasks keep their configured cap and run once per model.
+    matrix = {}
+    for suite in dict.fromkeys(args.suite):
+        sizes = inputs if args.input_sizes and suite in ("performance", "prefill", "prefix") else [None]
+        caps = outputs if args.output_sizes and suite in ("performance", "decode") else [None]
+        for point in product(sizes, caps):
+            matrix.setdefault(point, []).append(suite)
     targets = _targets(args)
     if "resident" in args.suite:
         if not 2 <= len(targets) <= 8 or len(set(targets)) != len(targets):
@@ -193,8 +219,9 @@ def plan(args):
         _supported(backend, args)
         if backend in SERVICES:
             endpoints._address(backend, url)
-        for context, kv, draft, width, batch in product(contexts, kv_types, drafts, widths, batches):
-            suites = tuple(s for s in dict.fromkeys(args.suite)
+        for context, kv, draft, width, batch, (size, cap) in product(
+                contexts, kv_types, drafts, widths, batches, matrix):
+            suites = tuple(s for s in matrix[size, cap]
                            if (s in PARALLEL or width == widths[0])
                            and (s in BATCHED or batch == batches[0])
                            and (s != "resident" or targets[0][:2] == (backend, model)))
@@ -204,6 +231,10 @@ def plan(args):
             if args.peer or args.auto_runtime:
                 name = f"{backend} · {name}"
             parts = [name]
+            if size is not None:
+                parts.append(f"in {size}")
+            if cap is not None:
+                parts.append(f"out {cap}")
             if args.contexts:
                 parts.append(f"{context} ctx")
             if args.concurrencies:
@@ -218,10 +249,21 @@ def plan(args):
             if display in names:
                 raise ValueError("模型或运行框架显示名称重复，请为不同入口指定唯一名称")
             names.add(display)
-            target = max(1, context - output - 32) if args.contexts else args.input_tokens
+            output = cap or args.output_tokens
+            reserve = max(outputs) if cap else args.output_tokens
+            if suites == ("prefill",):
+                reserve = 1
+            target = size or (max(1, context - reserve - 32) if args.contexts else args.input_tokens)
+            for suite in suites:
+                requested = target if suite in SPEED else 0
+                if suite == "decode":
+                    requested = min(args.input_tokens if args.input_sizes else target, 128)
+                limit = 1 if suite == "prefill" else output
+                if limit >= context or requested + limit > context:
+                    raise ValueError("输入和输出超出上下文预算")
             residents = tuple(targets) if "resident" in suites else ()
             jobs.append(Job(backend, model, url, automatic, context, width, kv, draft, suites, display,
-                            target, batch, residents))
+                            target, batch, residents, output))
             if len(jobs) > 512:
                 raise ValueError("请缩小扫描范围，单次上限 512 行")
     if sum(len(j.suites) for j in jobs) > 512:

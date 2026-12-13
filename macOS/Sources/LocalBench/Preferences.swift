@@ -26,6 +26,9 @@ struct PreferencesPage: View {
                     if let message = app.notificationMessage { Text(message).foregroundStyle(.secondary) }
                     Button(tr("重新显示入门引导", "Show the getting started guide")) {
                         UserDefaults.standard.set(false, forKey: "guideViewed")
+                        let defaults = UserDefaults.standard
+                        let hidden = HomeTile.hidden(defaults.string(forKey: "dashboardHidden") ?? "")
+                        defaults.set(hidden.subtracting([.guide]).map(\.rawValue).joined(separator: ","), forKey: "dashboardHidden")
                         app.showGuide = true
                         app.page = .home
                     }
@@ -52,6 +55,7 @@ struct PreferencesPage: View {
                     }
                 }
                 DiscoveryPanel()
+                PowerPreferences()
                 DiagnosticsPanel()
                 Panel("LocalBench v" + app.appVersion, icon: "arrow.down.circle") {
                     Text(tr("检查更新时会连接 GitHub 的 LocalBench 发布页接口。仅查询版本信息，不上传模型或成绩。", "Checks GitHub’s LocalBench releases API for version information only. Model names and results stay on this Mac."))

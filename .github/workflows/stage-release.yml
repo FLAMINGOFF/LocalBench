@@ -13,6 +13,7 @@ on:
 permissions:
   contents: write
   actions: read
+  attestations: read
 jobs:
   attach:
     if: github.ref == 'refs/heads/main' && github.actor == github.repository_owner
@@ -52,4 +53,11 @@ jobs:
           unzip -p build.zip "$dmg.sha256" > "$dmg.sha256"
           sha256sum "$dmg" | diff -u "$dmg.sha256" -
           cat "$dmg.sha256"
-          gh release upload "$TAG" "$dmg" "$dmg.sha256" -R "$GITHUB_REPOSITORY"
+          for suffix in cdx.json licenses.txt build.json; do
+            unzip -p build.zip "$dmg.$suffix" > "$dmg.$suffix"
+          done
+          jq -e --arg sha "$(gh api "repos/$GITHUB_REPOSITORY/commits/$TAG" --jq .sha)" --arg id "$RUN_ID" '.commit==$sha and .run_id==$id' "$dmg.build.json"
+          jq -r '.artifacts | to_entries[] | [.value.sha256, .key] | join("  ")' "$dmg.build.json" | sha256sum -c -
+          jq -e --arg tag "$TAG" '.bomFormat=="CycloneDX" and ("v"+.metadata.component.version)==$tag and (.components|length)>10' "$dmg.cdx.json"
+          gh attestation verify "$dmg" --repo "$GITHUB_REPOSITORY" --signer-workflow "$GITHUB_REPOSITORY/.github/workflows/dmg.yml"
+          gh release upload "$TAG" "$dmg" "$dmg.sha256" "$dmg.cdx.json" "$dmg.licenses.txt" "$dmg.build.json" -R "$GITHUB_REPOSITORY"

@@ -69,7 +69,7 @@ extension Workspace {
            let version = Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String {
             return version
         }
-        return device?.version ?? "0.5.0"
+        return device?.version ?? "0.6.0"
     }
 
     func checkVersion() {

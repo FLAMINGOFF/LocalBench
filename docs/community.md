@@ -29,9 +29,27 @@ localbench community list --import shared-board.json
 localbench community list --sync
 ```
 
-Listing and importing work offline. You can also import a JSON array of entries. The importer validates each entry, recomputes ranks, ignores supplied origin labels and counts rejected records. Invalid JSON or an oversized file stops the import. Keep each input and the local cache below 4 MiB.
+Listing and importing work offline. You can also import a JSON array of entries. The importer validates each entry, recomputes ranks, ignores supplied origin labels and counts rejected records. Invalid JSON or an oversized file stops the import. Keep each input and the offline import cache below 4 MiB. The public database is separate.
 
-Only `--sync` reads GitHub. It requests up to five pages of 50 recent open issues from `api.github.com/repos/FLAMINGOFF/LocalBench/issues` using HTTPS GET requests. These are anonymous by default. If a shared IP hits the anonymous quota, retry later or explicitly set `LOCALBENCH_COMMUNITY_TOKEN` for this command with read-only access to public issues. It is sent only to the fixed GitHub API host and excluded from the cache. Each connection has a six-second timeout. Redirects and responses over 4 MiB are rejected. No local results are sent. A failed refresh preserves the previous cache. A successful refresh replaces the GitHub part, retaining offline imports. Close your issue to remove it from future refreshes. Existing copies and GitHub history may remain.
+The CLI contacts GitHub only with `--sync`. It reads issues from `api.github.com/repos/FLAMINGOFF/LocalBench/issues` in pages of 50, following changes in ascending update order through the last page. Requests are anonymous by default. You can set `LOCALBENCH_COMMUNITY_TOKEN` for read-only access if GitHub rate limits a shared IP. Credentials go only to this HTTPS host. The client rejects redirects, responses over 4 MiB and repeated pages. Each connection times out after six seconds.
+
+A first refresh indexes the repository. Later refreshes overlap the previous update cursor by one minute, include closures and replace edited records by issue number. A removed or transferred issue can disappear from GitHub’s change feed. The next refresh after 24 hours performs a full reconciliation. The public workflow also requests full scans on deletion and transfer. An interrupted fetch leaves the last complete index intact. No local score is uploaded.
+
+### Independent review, appeal and withdrawal
+
+- **Review**. Open the result’s source issue. Reproduce the workload separately and open a new evidence issue with the score ID, settings, matching group, observed lengths and redacted measurements. Do not post prompts, raw reports or private keys. A reviewer can document a replication (`reproduced`) or a discrepancy (`disputed`). A dispute suspends public ranking.
+- **Appeal**. Link a new issue to the challenged decision and attach independent evidence. A maintainer records `appealed`. A different reviewer from the original dispute or prior upheld decisions must sign the outcome. `upheld` keeps the suspension and `reinstated` removes that administrative suspension. Automatic flags and missing evidence still prevent ranking. The public result page links each accepted decision to the evidence issue. Local CLI ranks do not consume the website’s editorial registry.
+- **Withdraw**. Close the submission issue to remove it on the next successful refresh. If you no longer control the issue, ask maintainers for a signed `withdrawn` decision. It removes the record from later site builds. Existing downloads, caches and Git history can survive withdrawal. Corrections can use a new submission after closing the old one.
+
+The public build reads `scripts/site/registry.json` from the repository’s main branch. Reviewer key fingerprints must be separately authorized in `LOCALBENCH_REVIEWERS` as a comma-separated list. The default list is empty. A reviewer must be independent of the submitter and disclose conflicts. Validation rejects a matching signing key, but distinct keys alone cannot prove distinct people. Maintainers must check the actual public evidence and reviewer independence before merging a proposal.
+
+From a source checkout, create a proposal locally with the following command. Replace `SCORE_ID` and `123` with the full score digest and the separate evidence issue. Add `--previous DECISION_ID` after the first decision. Submit the resulting public JSON object for review as an addition to the registry’s `reviews` array. Never commit the PEM file.
+
+```sh
+python3 -m localbench.community_review SCORE_ID disputed --issue 123 --sign-key /path/to/reviewer.pem
+```
+
+Each signed decision covers the target ID, action, evidence issue and previous decision digest. A broken chain, unrecognized key or invalid signature stops publication. Reviewer keys are separate from `LOCALBENCH_TRUSTED_KEYS`, which marks recognized score signers only.
 
 ### Sign and verify a submission
 
@@ -68,7 +86,7 @@ Older v1 and v2 files, cached entries and GitHub issues remain readable without 
 
 Check `flags` before comparing. Results above 100,000 tokens/s or below 0.1 ms total time trigger `extreme_rate`. For 16 or more generated tokens, a rate × total time below 10% of the tokens after the first triggers `timing_mismatch`. With at least five eligible rows on matching chip, memory and cohort, results outside one fifth to five times the median trigger `cohort_outlier`. These rules flag entries for human review, omit them from ranks and leave them visible. Recheck the run, compare raw numeric evidence privately, then close or replace an erroneous public issue. The board records the GitHub creation time only for synced issues.
 
-Community data lives in `community-v1.json` under `LOCALBENCH_HOME` (default `~/.localbench`). Removing this cache clears both downloaded and imported entries, leaving benchmark history intact.
+Under `LOCALBENCH_HOME` (default `~/.localbench`), offline imports use `community-v1.json`. Public results and refresh counts use `community-public.sqlite3`. Removing both while the app is closed clears these caches without changing Lab history.
 
 Performance requests run one at a time even when the same session includes a stress test. The board records concurrency as 1, except for a managed GGUF server, which reserves its configured number of slots for the whole session.
 
@@ -99,9 +117,21 @@ localbench community list --import shared-board.json
 localbench community list --sync
 ```
 
-查看和导入都能离线使用。也可导入成绩组成的 JSON 数组。导入时逐条校验，重新计算排名，忽略外部指定的来源，并统计拒收条数。JSON 格式损坏或文件过大会中止导入。输入文件和本机缓存分别限制为 4 MiB。
+查看和导入都能离线使用。也可导入成绩组成的 JSON 数组。导入时逐条校验，重新计算排名，忽略外部指定的来源，并统计拒收条数。JSON 格式损坏或文件过大会中止导入。输入文件和离线导入缓存分别限制为 4 MiB。公开索引独立存储。
 
-只有 `--sync` 会读取 GitHub。程序向 `api.github.com/repos/FLAMINGOFF/LocalBench/issues` 发送 HTTPS GET 请求（默认匿名），最多读取最近五页、每页 50 条开放的 Issue。共享网络触发匿名限额后，可稍后重试，或仅为同步命令设置只读公开 Issue 的 `LOCALBENCH_COMMUNITY_TOKEN`。该值仅发往固定的 GitHub API 主机，不写入缓存。单次连接超时为 6 秒，拒绝重定向和超过 4 MiB 的响应。同步不会上传本地成绩。失败时保留原缓存，成功时替换 GitHub 部分，离线导入的记录会保留。关闭 Issue 后，新同步的榜单将移除该条目，已有副本和 GitHub 历史仍可能存在。
+命令行只有在指定 `--sync` 时才访问 GitHub，通过 `api.github.com/repos/FLAMINGOFF/LocalBench/issues` 按更新时间升序读取，每页 50 项，持续读取到最后一页。默认匿名访问。遇到共享 IP 限流时，可为命令设置只读的 `LOCALBENCH_COMMUNITY_TOKEN`。凭据只发给固定 HTTPS 主机。拒绝重定向、重复页面及超过 4 MiB 的单页响应。单次连接超时为六秒。
+
+首次同步建立完整索引。后续同步从上次更新时间前一分钟开始，纳入关闭记录，按议题编号替换编辑后的成绩。删除或转移的议题可能不再出现在变更流中，距上次完整扫描超过 24 小时后的首次同步会全量核对。公共工作流还会在删除和转移事件后全量核对。请求中断时保留上次完整索引。同步不会上传本地成绩。
+
+### 独立复核、申诉与撤回
+
+- **复核**。从成绩详情查看原议题，独立复测后另开证据议题，附上成绩 ID、参数、比较组、实测长度和脱敏数据。请勿发布提示词、完整报告或私钥。复核人可记录复测一致（`reproduced`）或争议（`disputed`）。进入争议后暂停公开排名。
+- **申诉**。另开议题，引用有异议的决定并附独立证据。维护者记录 `appealed`。裁决必须由未签署原争议或维持决定的其他人签名。`upheld` 维持暂停，`reinstated` 解除人工暂停。自动异常标记和缺失证据仍会阻止排名。成绩页提供各项决定的证据链接。命令行的本地排名不读取网站复核登记表。
+- **撤回**。关闭原议题，下次成功同步后即移除。如果已无法控制原议题，可请求维护者记录 `withdrawn` 签名决定，后续网站构建将移除该条目。已有下载、缓存和 Git 历史可能保留。更正时可关闭原议题，重新提交。
+
+公开构建读取主分支 `scripts/site/registry.json`。维护者需将授权复核人的公钥指纹以逗号分隔，写入 `LOCALBENCH_REVIEWERS`，默认为空。复核人必须独立于提交者且披露利益冲突。程序拒绝同一签名密钥，但不同密钥本身无法证明来自不同人。合并前仍需维护者核查公开证据及复核人独立性。
+
+在源码目录运行英文部分的命令即可本地签署提案，替换完整成绩摘要与独立证据议题编号。后续决定需传入 `--previous DECISION_ID`。将公开 JSON 提案提交审核，追加到登记表的 `reviews` 数组，不要提交 PEM 私钥。签名覆盖成绩 ID、操作、证据议题和上条决定摘要。决定链损坏、密钥未经授权或签名无效时构建停止。复核密钥与仅用于标记成绩提交者的 `LOCALBENCH_TRUSTED_KEYS` 相互独立。
 
 ### 签名与验证
 
@@ -138,6 +168,6 @@ v3 新增模型和引擎指纹，覆盖可获得的权重摘要、清单、分�
 
 请检查 `flags`。速度超过 100,000 token/s 或总耗时低于 0.1 毫秒时标为 `extreme_rate`。生成至少 16 个 token 且速度乘以总耗时不足首个 token 之后数量的 10% 时标为 `timing_mismatch`。同芯片、内存和对照组至少有五条合格记录时，低于中位数五分之一或超过五倍的记录标为 `cohort_outlier`。这些记录保留展示，暂不排名。请复跑并私下核对测量证据，发现错误时关闭或替换原 Issue。仅从 GitHub 同步的记录附带议题创建时间。
 
-社区缓存为 `LOCALBENCH_HOME` 下的 `community-v1.json`，默认目录为 `~/.localbench`。移除该缓存会清空同步和离线导入的条目，保留本机测试历史。
+缓存目录为 `LOCALBENCH_HOME`，默认是 `~/.localbench`。离线导入保存在 `community-v1.json`，公开记录和同步计数保存在 `community-public.sqlite3`。退出应用后移除这两个缓存不会改变本机测试历史。
 
 即使同次运行包含并发压力测试，性能测试仍逐条发送请求。榜单将性能测试的并发数记为 1。受管 GGUF 服务会在整个运行期间预留配置的并发槽位，因此榜单保留它的槽位数。

@@ -92,8 +92,10 @@ public extension LabDraft {
     mutating func move(_ source: String, before target: String) {
         guard source != target, let from = models.firstIndex(of: source),
               let to = models.firstIndex(of: target) else { return }
+        let targetLevel = priority(target)
         models.remove(at: from)
         models.insert(source, at: from < to ? to - 1 : to)
+        prioritize(source, value: targetLevel)
     }
 }
 

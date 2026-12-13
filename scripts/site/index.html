@@ -6,7 +6,10 @@
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <meta name="description" content="LocalBench community benchmarks for local language models on Apple Silicon. Compare matched workloads and explore public measurements.">
 <meta name="referrer" content="no-referrer">
-<title>LocalBench · Apple Silicon Leaderboard</title>
+<meta property="og:title" content="LocalBench · Apple Silicon Benchmarks">
+<meta property="og:description" content="Test local language models and compare matched Apple Silicon results.">
+<meta property="og:type" content="website">
+<title>LocalBench · Apple Silicon Benchmarks</title>
 <style>%%CSS%%</style>
 </head>
 <body id="top">
@@ -15,7 +18,8 @@
 <nav>
 <a href="#leaderboard" data-zh="性能榜">Leaderboard</a>
 <a href="#compare" data-zh="对比与趋势">Compare</a>
-<a href="#submit" data-zh="提交成绩">Contribute</a>
+<a href="#database" data-zh="设备与模型">Database</a>
+<a href="#guides" data-zh="文档">Docs</a>
 <a href="#api">API</a>
 </nav>
 <div class="actions">
@@ -28,11 +32,14 @@
 <div class="hero">
 <div class="wrap mast">
 <div class="intro">
-<div class="eyebrow"><span class="light"></span><span data-zh="全球社区 · 本地大模型评测">Community benchmarks &nbsp; / &nbsp; Local LLMs</span></div>
-<h1>Apple Silicon<br><em data-zh="全球性能榜">Leaderboard</em></h1>
-<p data-zh="在相同工作负载下，比较各款 Mac 的模型生成速度、首段响应和能耗。所有成绩均由社区自愿公开。">Compare local model speed, first response and energy use across Macs running the same workload.</p>
-<div class="actions"><a href="#submit" class="button green"><span data-zh="提交成绩">Submit a result</span><span>↗</span></a>
-<a href="#method" class="plain" data-zh="排名规则 →">How ranking works →</a></div>
+<div class="eyebrow"><span class="light"></span><span data-zh="原生 macOS 应用 · 本地大模型评测">Native macOS app &nbsp; / &nbsp; Local AI</span></div>
+<h1>Apple Silicon<br><em data-zh="本地模型评测">Benchmarks</em></h1>
+<p data-zh="在 Mac 上离线测量模型的速度、准确率与能耗，再用相同任务与全球社区的公开成绩比较。">Measure speed, accuracy and energy use on your Mac. Compare results with the community on matching workloads.</p>
+<div class="actions"><a href="https://github.com/FLAMINGOFF/LocalBench/releases/latest/download/LocalBench-arm64.dmg" class="button green"><span data-zh="下载 macOS 版">Download for Mac</span><span>↓</span></a>
+<a href="#leaderboard" class="plain" data-zh="查看性能榜 →">Explore results →</a></div>
+<div class="downloadMeta"><span data-zh="Apple 芯片 · macOS 15 及以上">Apple Silicon · macOS 15+</span>
+<a href="https://github.com/FLAMINGOFF/LocalBench/releases/latest/download/LocalBench-arm64.dmg.sha256">SHA-256 ↗</a>
+<a href="#guides" data-zh="安装指南">Install guide</a></div>
 </div>
 %%CHIP%%
 </div>
@@ -41,7 +48,7 @@
 <noscript>Enable JavaScript to filter this offline snapshot. Raw data is available in api/v1/scores.json. 请启用 JavaScript 查看离线榜单。</noscript>
 <div id="stats" class="panel"></div>
 <section id="leaderboard">
-<div class="sectionHead"><h2 data-zh="性能榜">Leaderboard</h2><div class="row"><span id="updated" class="sub"></span><button id="refresh" data-zh="从 GitHub 刷新 ↻">Refresh from GitHub ↻</button></div></div>
+<div class="sectionHead"><h2 data-zh="全球性能榜">Global leaderboard</h2><div class="row"><span id="updated" class="sub"></span><button id="refresh" data-zh="从 GitHub 刷新 ↻">Refresh from GitHub ↻</button></div></div>
 <p id="refreshStatus" class="note" role="status"></p>
 <div class="panel">
 <div id="filters"></div>
@@ -52,6 +59,27 @@
 <section id="compare">
 <div class="sectionHead"><h2 data-zh="对比与趋势">Compare &amp; track</h2></div>
 <div class="panel pad" id="comparisons"></div>
+</section>
+<section id="database">
+<div class="sectionHead"><h2 data-zh="设备与模型库">Hardware &amp; models</h2>
+<span class="sub" data-zh="仅收录公开实测涉及的配置">Configurations with public measurements</span></div>
+<div class="panel" id="catalog"></div>
+</section>
+<section id="guides">
+<div class="sectionHead"><h2 data-zh="从安装到首次实测">Start benchmarking</h2>
+<a class="plain" href="https://github.com/FLAMINGOFF/LocalBench#readme" data-zh="完整文档 ↗">All documentation ↗</a></div>
+<div class="two">
+<div class="panel pad install">
+<h3 data-zh="在 Mac 上安装">Install on Mac</h3>
+<p data-zh="检查 DMG 的 SHA-256 是否与发布页一致，再将 LocalBench 拖到应用程序文件夹。自带命令行与 Python，无需单独配置。">Verify the DMG against the published SHA-256, then drag LocalBench to Applications. The app includes the CLI and Python runtime.</p>
+<div class="actions"><a class="plain" href="https://github.com/FLAMINGOFF/LocalBench/releases/latest" data-zh="发行说明与校验文件 ↗">Release notes &amp; checksum ↗</a></div>
+</div>
+<div class="guideLinks">
+<a class="panel" href="https://github.com/FLAMINGOFF/LocalBench/blob/main/docs/lab.md"><span data-zh="选择模型与运行评测">Choose a model and run a test</span> ↗</a>
+<a class="panel" href="https://github.com/FLAMINGOFF/LocalBench/blob/main/docs/telemetry.md"><span data-zh="解读功耗、内存和温度">Read power, RAM and thermal traces</span> ↗</a>
+<a class="panel" href="https://github.com/FLAMINGOFF/LocalBench/blob/main/docs/experiments.md"><span data-zh="比较量化、缓存和运行时">Compare quantization, caches and runtimes</span> ↗</a>
+</div>
+</div>
 </section>
 <section id="submit">
 <div class="sectionHead"><h2 data-zh="提交一条成绩">Contribute a result</h2><a href="https://github.com/FLAMINGOFF/LocalBench/blob/main/docs/community.md" class="plain" data-zh="提交指南 ↗">Submission guide ↗</a></div>
@@ -71,11 +99,16 @@
 <details><summary data-zh="签名可以证明什么？">What does a signature establish?</summary>
 <p data-zh="签名将记录关联到一个公钥。受信任标记只表示该公钥命中了发布者配置的信任列表。签名与内容摘要均无法证明设备真实或测试公平。">A valid signature links a record to a public key. Trusted keys match the publisher’s configured list. A signature or digest cannot prove which device ran a test or whether it was fair.</p>
 </details>
+<details><summary data-zh="如何申请复核、提出申诉或撤回？">How do review, appeal and withdrawal work?</summary>
+<p data-zh="用新的公开议题提供独立复测证据，并注明成绩 ID。争议处理期间暂停排名。复核决定由独立密钥签名，申诉裁决须更换复核人。关闭原议题即可撤回，已下载的副本可能保留。">Open a separate issue with the result ID and independent evidence. Recorded disputes suspend ranking. Decisions require a separate reviewer key. An appeal decision requires a different reviewer. Close the original issue to withdraw. Downloaded copies may remain.</p>
+<a class="plain" href="https://github.com/FLAMINGOFF/LocalBench/issues/new" data-zh="提交复核材料 ↗">Open a review issue ↗</a></details>
 </section>
 <section id="api" class="panel pad">
 <div class="sectionHead"><h2 data-zh="开放数据">Open data</h2><button id="saveHTML" class="dark" data-zh="保存离线网页 ↓">Save offline page ↓</button></div>
-<p data-zh="每次发布生成只读 JSON 快照。公开榜单来源是 GitHub 中近期开放的社区议题。本页不上传数据，也不会自动请求更新。">Each build produces a read-only JSON snapshot. The public board uses recent open community issues on GitHub. This page never uploads data or fetches updates.</p>
+<p data-zh="每次发布生成只读 JSON 快照。公开榜单来源是 GitHub 中开放的社区议题。本页不上传数据，也不会自动请求更新。">Each build produces a read-only JSON snapshot. The public board uses open community issues on GitHub. This page never uploads data or fetches updates.</p>
 <div id="downloads"></div>
+<div class="downloadMeta"><a href="https://raw.githubusercontent.com/FLAMINGOFF/LocalBench/board-data/api/v2/index.json" data-zh="API v2 索引 ↗">API v2 index ↗</a>
+<a href="https://github.com/FLAMINGOFF/LocalBench/blob/main/docs/web.md" data-zh="筛选、分页和本地服务 ↗">Filters, pagination and local API ↗</a></div>
 </section>
 </div>
 </main>
