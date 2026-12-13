@@ -137,6 +137,14 @@ struct BenchCommands: Commands {
                 NSApp.activate(ignoringOtherApps: true)
                 app.showPalette = true
             }.keyboardShortcut("k").disabled(app.busy || app.showPalette)
+            Group {
+                Button(tr("工具箱", "Toolbox")) { show(.toolbox) }.keyboardShortcut("6").disabled(app.busy)
+                Button(tr("创建或编辑题集", "Create or edit dataset")) {
+                    app.labTab = .setup
+                    show(.lab)
+                    app.taskEditor = true
+                }.keyboardShortcut("e", modifiers: [.command, .shift]).disabled(app.busy)
+            }
             Button(tr("首页", "Home")) { show(.home) }.keyboardShortcut("1").disabled(app.busy)
             Button(tr("新建评测", "Lab setup")) {
                 app.labTab = .setup

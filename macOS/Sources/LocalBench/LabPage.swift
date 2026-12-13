@@ -90,6 +90,7 @@ private struct LabRunning: View {
                     if !live.reason.isEmpty { Text(live.reason).textSelection(.enabled) }
                     Text(live.run).font(.caption.monospaced()).foregroundStyle(.secondary).textSelection(.enabled)
                     SleepToggle()
+                    LabQueueControls()
                     Button(live.stopping ? tr("正在停止…", "Stopping…") : tr("停止评测", "Stop test"), role: .destructive) {
                         app.stopLab()
                     }.disabled(live.stopping)

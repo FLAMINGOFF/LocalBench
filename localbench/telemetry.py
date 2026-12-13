@@ -27,7 +27,7 @@ import psutil
 from . import capacity
 
 _NUMERIC = (
-    "cpu_pct", "gpu_pct", "memory_used_bytes", "memory_total_bytes", "memory_pct", "swap_used_bytes",
+    "battery_pct", "cpu_pct", "gpu_pct", "memory_used_bytes", "memory_total_bytes", "memory_pct", "swap_used_bytes",
     "power_w", "temperature_c", "bandwidth_gbps", "bandwidth_pct", "speed_limit_pct",
 )
 _THERMAL = ("nominal", "fair", "serious", "critical")
@@ -169,7 +169,36 @@ def _powermetrics(row, raw):
         _put(row, "powermetrics thermal", thermal_state=level[1].lower())
 
 
+def disk_io():
+    try:
+        counters = psutil.disk_io_counters()
+    except (OSError, RuntimeError, psutil.Error):
+        return None
+    if counters is not None:
+        return {"read_bytes": counters.read_bytes, "write_bytes": counters.write_bytes}
+
+
+def power_source(row=None):
+    try:
+        battery = psutil.sensors_battery()
+        if battery is not None:
+            if row is not None:
+                _put(row, "psutil.sensors_battery", battery_pct=_number(battery.percent, high=100))
+            if type(battery.power_plugged) is bool:
+                return "ac" if battery.power_plugged else "battery"
+    except (AttributeError, OSError, RuntimeError, psutil.Error):
+        pass
+    if sys.platform == "darwin":
+        source = _read(["/usr/bin/pmset", "-g", "batt"])
+        if b"AC Power" in source:
+            return "ac"
+        if b"Battery Power" in source:
+            return "battery"
+    return None
+
+
 def _host(row, powermetrics):
+    row["power_source"] = power_source(row)
     try:
         cpu = psutil.cpu_percent(interval=.05)
         _put(row, "psutil.cpu_percent", cpu_pct=_number(cpu, high=100))
@@ -422,6 +451,8 @@ def summarize(samples, completion_tokens=None, *, interval=1.0, duration_s=None)
         stats["bandwidth_pct"].update(mean=None, min=None, max=None)
         notes.add("Bandwidth reference changed. Percentages have different denominators.")
     return {
+        "power_source": (samples[0].get("power_source") if samples and
+                         all(s.get("power_source") == samples[0].get("power_source") for s in samples) else None),
         "trend": memory_trend(samples),
         "samples": samples, "count": len(samples), "duration_s": duration, "interval_s": interval,
         "stats": stats, "energy_j": energy if covered else None, "energy_coverage_pct": coverage,

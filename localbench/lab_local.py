@@ -126,7 +126,7 @@ class Client:
         self._check()
         fields = ("format", "digest", "manifest_digest", "version", "engine", "mlx_version",
                   "weights", "quantization", "quantization_family", "bits", "group_size",
-                  "revision", "template", "tokenizer", "cache_policy", "max_context")
+                  "revision", "template", "tokenizer", "cache_policy", "max_context", "architecture")
         self.identity.update({key: config.get(key) for key in fields})
         quantization = config.get("quantization")
         if self.backend == "ollama" and isinstance(quantization, str) and self.identity["bits"] is None:

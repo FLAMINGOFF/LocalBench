@@ -32,15 +32,16 @@ public enum LabBackend: String, CaseIterable, Identifiable, Codable {
 
     public func supports(_ suite: LabSuite) -> Bool {
         switch suite {
-        case .vision, .embedding, .reranker, .resident, .chart, .audio, .video: return self == .demo || endpoint != nil
+        case .vision, .embedding, .reranker, .resident, .chart, .audio, .video, .ocr: return self == .demo || endpoint != nil
         case .startup: return endpoint == nil
-        case .agent, .tools, .stress, .mixed, .memory: return self == .demo || self == .gguf || endpoint != nil
+        case .agent, .tools, .stress, .mixed, .memory, .prefix, .multitool: return self == .demo || self == .gguf || endpoint != nil
         default: return true
         }
     }
 }
 
 public enum LabSuite: String, CaseIterable, Identifiable, Codable {
+    case prefix, reading, culture, english, ocr, coding, multitool
     case performance, math, logic, code, long, vision, tools, agent, custom, stress
     case prefill, decode, mixed, resident, bilingual, contamination, consistency, engineering, document, table, chart, rag, audio, video
     case hallucination, instruction, structured, memory, startup, soak, embedding, reranker
@@ -61,6 +62,13 @@ public enum LabSuite: String, CaseIterable, Identifiable, Codable {
         case .rag: return tr("检索增强", "RAG")
         case .audio: return tr("音频理解", "Audio")
         case .video: return tr("视频理解", "Video")
+        case .prefix: return tr("前缀复用", "Prefix reuse")
+        case .reading: return tr("阅读理解", "Reading")
+        case .culture: return tr("文化常识", "Culture")
+        case .english: return tr("英语", "English")
+        case .ocr: return tr("文字识别", "OCR")
+        case .coding: return tr("生成代码", "Code generation")
+        case .multitool: return tr("多工具任务", "Tool chains")
         case .performance: return tr("推理性能", "Inference")
         case .math: return tr("数学", "Math")
         case .logic: return tr("逻辑推理", "Logic")
@@ -100,6 +108,11 @@ public struct LabDraft: Equatable, Codable {
     public var seed = 42
     public var experiments = LabExperiments()
     // Optional storage preserves preset decoding for the existing v0.4 library.
+    private var storedAdvanced: LabExtensions?
+    public var advanced: LabExtensions {
+        get { storedAdvanced ?? LabExtensions() }
+        set { storedAdvanced = newValue }
+    }
     private var storedTuning: LabTuning?
     public var tuning: LabTuning {
         get { storedTuning ?? LabTuning() }
@@ -114,6 +127,7 @@ public struct LabDraft: Equatable, Codable {
     public mutating func choose(_ value: LabBackend) {
         guard value != backend else { return }
         backend = value
+        advanced.priorities = [:]
         endpoint = value.endpoint ?? ""
         models = value == .demo ? ["demo:a", "demo:b"] : []
         suites = suites.filter { value.supports($0) }
@@ -128,7 +142,7 @@ public struct LabDraft: Equatable, Codable {
 
     public mutating func add(_ name: String) {
         let value = name.trimmingCharacters(in: .whitespacesAndNewlines)
-        if !value.isEmpty && !models.contains(value) { models.append(value) }
+        if !value.isEmpty && !models.contains(value) { models.append(value); models = orderedModels }
     }
 
     public var endpointError: String? {
@@ -147,6 +161,7 @@ public struct LabDraft: Equatable, Codable {
     }
 
     public var issue: String? {
+        if let error = advanced.issue(for: self) { return error }
         if let error = tuning.issue(for: self) { return error }
         if let error = endpointError { return error }
         if let error = experiments.issue(for: self) { return error }
@@ -189,7 +204,7 @@ public struct LabDraft: Equatable, Codable {
 
     public var arguments: [String] {
         var args = ["lab"] + service
-        for model in models { args += ["--model", model] }
+        for model in orderedModels { args += ["--model", model] }
         for suite in LabSuite.allCases where suites.contains(suite) {
             args += ["--suite", suite.rawValue]
         }
@@ -200,7 +215,9 @@ public struct LabDraft: Equatable, Codable {
         if timeout != 120 { args += ["--timeout", String(timeout)] }
         if suites.contains(.custom) { args += ["--dataset", dataset] }
         if sweep { args.append("--quant-sweep") }
-        return args + experiments.arguments(for: self) + tuning.arguments(for: self)
+        args += experiments.arguments(for: self)
+        args += tuning.arguments(for: self)
+        return args + advanced.arguments(for: self)
     }
 }
 
@@ -245,6 +262,7 @@ public struct LabSample: Decodable {
 
 public struct LabRow: Decodable {
     public let telemetry: LabTelemetrySummary?
+    public let swePredictions: SWEArtifact?
     public let variant: LabVariant?
     public let timeline: [LabSoakPoint]?
     public let workload: String?

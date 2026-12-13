@@ -146,7 +146,7 @@ class Checkup(unittest.TestCase):
         self.inventory.return_value = MODEL, [MODEL, other], 0
         data = self.run_check()
         self.assertEqual(data["largest_model"]["model"], "second.gguf")
-        self.assertEqual(Client.opened[1], (8192, 0))
+        self.assertEqual(Client.opened[-1], (8192, 0))
 
     def test_matching_regression_only(self):
         data = self.run_check()

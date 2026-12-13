@@ -136,6 +136,12 @@ struct CommandPalette: View {
             workspace.labTab = .community
             workspace.page = .lab
         }
+        for tab in ToolboxTab.allCases {
+            add("toolbox " + tab.rawValue, tab.title, "wrench.and.screwdriver", tr("工具箱", "Toolbox")) {
+                workspace.toolbox = tab
+                workspace.page = .toolbox
+            }
+        }
         add("settings", tr("设置与诊断", "Settings & diagnostics"), "gearshape", page) {
             workspace.page = .preferences
         }

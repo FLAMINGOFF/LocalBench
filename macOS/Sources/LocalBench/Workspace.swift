@@ -3,7 +3,7 @@ import BenchCore
 import SwiftUI
 
 enum Page: Hashable {
-    case home, hardware, preferences, plan, progress, report(String), lab
+    case home, hardware, preferences, plan, progress, report(String), lab, toolbox
 }
 
 struct LiveRun {
@@ -82,6 +82,14 @@ final class Workspace: NSObject, ObservableObject, NSApplicationDelegate {
     @Published var history: [HistoryItem] = []
     @Published var page = Page.home
     @Published var showPalette = false
+    @Published var toolbox = ToolboxTab.advisor
+    @Published var retainCases = false
+    @Published var sweOutput: URL?
+    @Published var sweSummary: SWEStats?
+    @Published var taskEditor = false
+    @Published var queueCommand: String?
+    var controlURL: URL?
+    var powerActivity: NSObjectProtocol?
     @Published var language = UserDefaults.standard.string(forKey: "appLanguage") ?? "zh" {
         didSet {
             UserDefaults.standard.set(language, forKey: "appLanguage")
@@ -107,7 +115,12 @@ final class Workspace: NSObject, ObservableObject, NSApplicationDelegate {
     @Published var notificationMessage: String?
     @Published var labTab = LabTab.setup
     @Published var labDraft = LabDraft() {
-        didSet { if labDraft != oldValue { labPlan = nil } }
+        didSet {
+            if labDraft != oldValue {
+                labPlan = nil
+                if !labDraft.canExportPatches { sweOutput = nil }
+            }
+        }
     }
     @Published var labPlan: LabPlan?
     @Published var labModelInfo: LabModelInfo?
@@ -124,7 +137,9 @@ final class Workspace: NSObject, ObservableObject, NSApplicationDelegate {
     @Published var labLive = LabProgress()
     @Published var notice: String?
     @Published var busy = false
-    @Published var running = false
+    @Published var running = false {
+        didSet { if running != oldValue { updatePowerActivity() } }
+    }
     @Published var live = LiveRun()
     @Published var draft = Draft() {
         didSet {

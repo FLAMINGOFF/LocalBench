@@ -54,6 +54,17 @@ def register(command):
     run.add_argument("--limit", type=int, help="每套件题量，省略为快速测试，0 为完整题库")
     run.add_argument("--format", choices=tasks.FORMATS, help="本地题库的格式")
     run.add_argument("--judge-image", help="HumanEval / MBPP 判题用已安装的 Docker 镜像摘要")
+    run.add_argument("--input-sizes", help="分开扫描输入 token 数，逗号分隔")
+    run.add_argument("--output-sizes", help="分开扫描输出上限，逗号分隔")
+    run.add_argument("--pass-k", type=int, help="每题独立重复采样的 Pass@k；k 不超过重复数")
+    run.add_argument("--judge-peer", action="append", default=[], help="额外裁判模型 ID")
+    run.add_argument("--judge-peer-url", action="append", default=[], help="额外本机裁判回环地址，与模型顺序对应")
+    run.add_argument("--power-source", choices=("auto", "ac", "battery"), default="auto")
+    run.add_argument("--peak-tflops", type=float, help="理论稠密计算峰值 TFLOPS")
+    run.add_argument("--peak-gbps", type=float, help="输入设备的理论内存带宽，十进制 GB/s")
+    run.add_argument("--retain-cases", action="store_true", help="在本机保存逐题文本、参考答案和回答，可能包含敏感信息")
+    for parser in (run, resume):
+        parser.add_argument("--control-file", type=Path, help="仅在任务边界读取 pause、resume 或 skip")
     run.add_argument("--batches", help="批大小，逗号分隔")
     run.add_argument("--temperature", type=float, default=0.)
     run.add_argument("--top-p", type=float, default=1.)
@@ -144,6 +155,8 @@ def _run(args, home, db):
     lock = threading.RLock()
 
     def emit(e):
+        if getattr(args, "_advisor", False):
+            return
         with lock:
             if args.json:
                 print(encode(e, True), flush=True)
@@ -179,13 +192,15 @@ def _run(args, home, db):
             frozen = json.loads(data[0])
             plan_args = argparse.Namespace(**frozen["args"])
             plan_args.retry_rows = args.retry_rows
+            plan_args.retain_cases = False
+            plan_args.control_file = args.control_file
             # A new foreground process requires fresh consent to show raw text.
             plan_args.preview = False
         else:
             args.suite = args.suite or ["performance"]
             plan_args = args
         runner = lab.Runner(plan_args, emit, lambda report: _persist(db, report), previous=previous,
-                            frozen=frozen, register=register)
+                            frozen=frozen, register=register, home=home)
         run = runner.report["run"]
         if not frozen:
             with db:
@@ -196,6 +211,8 @@ def _run(args, home, db):
             with db:
                 db.execute("DELETE FROM checkpoints WHERE id=?", (run,))
         result = _export(result, args.out, args.language)
+    if getattr(args, "_advisor", False):
+        return result
     if not args.json:
         summary = dict(result, rows=[{k: v for k, v in row.items()
                                       if k not in ("samples", "waves", "identity", "telemetry", "timeline")}

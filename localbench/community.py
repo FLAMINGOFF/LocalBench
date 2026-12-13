@@ -26,7 +26,6 @@ _BODY = "<!-- localbench-v{} -->\n```json\n{}\n```"
 _BACKENDS = ("mlx", "ollama", "gguf", "lmstudio", "llama.cpp", "omlx", "openai", "ollama-api")
 _LIMIT = 4 << 20
 _PAGE_SIZE = 50
-_PAGES = 5
 _WORKLOAD = ("context", "input_tokens", "output_tokens", "repeat", "warmup", "concurrency", "seed")
 _STATS = ("ttft_s", "generation_tps", "total_s", "throughput_tps")
 _FIELDS = {"v", "version", "model", "chip", "memory_gib", "backend", "cohort", "id",
@@ -381,7 +380,7 @@ def _read(path):
     return _parse(_read_bytes(path))
 
 
-def _page(number):
+def _page(number, *, since=None):
     # HTTPSConnection sends no ambient credentials or proxy headers, and never
     # follows a redirect. Pagination always constructs a fresh same-origin path.
     options = {}
@@ -396,8 +395,10 @@ def _page(number):
             options["context"] = truststore.SSLContext(ssl.PROTOCOL_TLS_CLIENT)
     conn = http.client.HTTPSConnection("api.github.com", timeout=6, **options)
     try:
-        path = (f"/repos/{_REPO}/issues?state=open&sort=created&direction=desc"
-                f"&per_page={_PAGE_SIZE}&page={number}")
+        query = {"state": "all", "sort": "updated", "direction": "asc", "per_page": _PAGE_SIZE}
+        if since:
+            query["since"] = since
+        path = f"/repos/{_REPO}/issues?{urlencode(query)}&page={number}"
         headers = {"User-Agent": "LocalBench", "Accept": "application/vnd.github+json"}
         # Do not borrow GH_TOKEN, Git credentials or model API keys.
         token = os.environ.get("LOCALBENCH_COMMUNITY_TOKEN")
@@ -422,41 +423,6 @@ def _page(number):
         raise RuntimeError("GitHub 社区读取失败，保留本地记录") from None
     finally:
         conn.close()
-
-
-def _github():
-    found, rejected = {}, 0
-    for number in range(1, _PAGES + 1):
-        items = _page(number)
-        for issue in items:
-            if not isinstance(issue, dict) or "pull_request" in issue:
-                continue
-            title, body, num = issue.get("title"), issue.get("body"), issue.get("number")
-            version = next((v for v in (1, 2, 3) if isinstance(title, str) and title.startswith(_TITLE.format(v))), None)
-            if version is None:
-                continue
-            if (not isinstance(body, str) or len(body) > 2048 or not _integer(num, 1, 2**31)
-                    or issue.get("state") != "open"):
-                rejected += 1
-                continue
-            body = body.replace("\r\n", "\n").strip()
-            match = re.fullmatch(_BODY.format(version, "([^\n]+)"), body)
-            try:
-                entry = _parse(match[1]) if match else None
-            except ValueError:
-                entry = None
-            if not _valid(entry) or version != entry["v"] or title != _TITLE.format(version) + entry["id"][:12]:
-                rejected += 1
-                continue
-            created = issue.get("created_at")
-            published = created if _published(created) else None
-            item = dict(entry=entry, issue=num, published=published)
-            previous = found.get(entry["id"])
-            if previous is None or _trust(entry) > _trust(previous["entry"]):
-                found[entry["id"]] = item
-        if len(items) < _PAGE_SIZE:
-            break
-    return list(found.values()), rejected
 
 
 def _imports(source):
@@ -516,11 +482,12 @@ def _rank(cache):
     return entries
 
 
-def board(home: Path, *, source: Path | None = None, sync: bool = False) -> dict:
+def board(home: Path, *, source: Path | None = None, sync: bool = False, full: bool = False) -> dict:
     """Keep self-reports separate from lab history and never upload local entries."""
     home = Path(home)
     cache_file = home / "community-v1.json"
-    public, rejected = _github() if sync else (None, 0)
+    from . import community_sync
+    rejected = 0
     incoming = list(_imports(source)) if source is not None else []
     home.mkdir(mode=0o700, parents=True, exist_ok=True)
     with (home / "community.lock").open("a") as lock:
@@ -533,7 +500,12 @@ def board(home: Path, *, source: Path | None = None, sync: bool = False) -> dict
                         and (r.get("published") is None or _published(r["published"])) and _valid(r["entry"])
                         and _integer(r["issue"], 1, 2**31) for r in cache["github"])):
             raise ValueError("本地社区缓存校验失败")
-        known = {e["id"] for e in cache["local"]} | {r["entry"]["id"] for r in cache["github"]}
+        previous, _ = community_sync.records(home)
+        if previous is None:
+            previous = cache["github"]
+        known = {e["id"] for e in cache["local"]} | {r["entry"]["id"] for r in previous}
+        public, info = community_sync.records(home, sync=True, full=full) if sync else (previous, {})
+        rejected += info.get("rejected", 0)
         local = {e["id"]: e for e in cache["local"]}
         for entry in incoming:
             if _valid(entry):
@@ -542,10 +514,10 @@ def board(home: Path, *, source: Path | None = None, sync: bool = False) -> dict
             else:
                 rejected += 1
         cache["local"] = list(local.values())
-        if public is not None:
-            cache["github"] = public
-        entries = _rank(cache)
+        entries = _rank(dict(local=cache["local"], github=public))
+        if sync:
+            cache["github"] = []
         if incoming or sync:
             _write(cache_file, cache)
     return dict(entries=entries, imported=sum(e["id"] not in known for e in entries),
-                rejected=rejected, synced=bool(sync), caveat=_CAVEAT)
+                rejected=rejected, synced=bool(sync), sync_info=info, caveat=_CAVEAT)

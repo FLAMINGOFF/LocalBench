@@ -38,6 +38,11 @@ struct LabResults: View {
                     if rows.isEmpty {
                         Text(tr("当前筛选没有匹配的记录。", "No rows match these filters."))
                     }
+                    if !hiddenModels.isEmpty {
+                        Text(tr("筛选仅适用于模型对比和测量明细。下方图表和导出使用完整报告。",
+                                "This filter applies to the comparison and details. The charts and exports below use the full report."))
+                            .font(.callout).foregroundStyle(.orange)
+                    }
                     LabCharts(report: report)
                     LabExports(report: report)
                     details
@@ -47,6 +52,9 @@ struct LabResults: View {
             }.padding(22).disabled(app.busy)
         }
         .onAppear { suite = suites.first ?? "" }
+        .onChange(of: hiddenModels) { _ in
+            if !metrics.contains(metric) { metric = metrics.first ?? "" }
+        }
         .onChange(of: suite) { value in
             if value == "stress" && metrics.contains("throughput_tps") {
                 metric = "throughput_tps"
@@ -121,6 +129,7 @@ struct LabResults: View {
             HStack {
                 Button(tr("打开 JSON", "Open JSON")) { app.loadLabReport() }
                 if !app.labImported && !app.labCombined {
+                    Button(tr("回答复核", "Answer review")) { app.toolbox = .review; app.page = .toolbox }
                     Button(tr("打开离线 HTML", "Open offline HTML")) { app.exportLabReport(open: true) }
                     Button(tr("导出 HTML、JSON 和 CSV", "Export HTML, JSON & CSV")) { app.exportLabReport() }
                     if !report.communityRows.isEmpty {
@@ -240,6 +249,9 @@ struct LabResults: View {
                     }
                     if let ttft = row.ttftS {
                         LabTimingDetails(stat: ttft)
+                    }
+                    if let digest = row.swePredictions?.sha256 {
+                        Text("SWE SHA-256  " + digest).font(.caption.monospaced()).textSelection(.enabled)
                     }
                     exceptions(row)
                     Grid(alignment: .leading, horizontalSpacing: 22, verticalSpacing: 9) {

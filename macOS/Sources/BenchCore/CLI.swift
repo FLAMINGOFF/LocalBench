@@ -14,6 +14,8 @@ private struct Failure: Decodable {
 @MainActor
 public final class CLI {
     private var child: Process?
+    // A restored archive is activated on the next app launch, never mid-session.
+    private let selectedHome = UserDefaults.standard.string(forKey: "historyDirectory")
 
     public init() {}
 
@@ -49,6 +51,9 @@ public final class CLI {
         process.arguments = args + ["--json"]
         // Finder launches with a much smaller PATH than a login shell.
         var environment = ProcessInfo.processInfo.environment
+        if environment["LOCALBENCH_HOME"] == nil, let selectedHome, selectedHome.hasPrefix("/") {
+            environment["LOCALBENCH_HOME"] = selectedHome
+        }
         let inherited = environment["PATH"] ?? "/usr/bin:/bin"
         environment["PATH"] = inherited + ":/opt/homebrew/bin:/usr/local/bin"
         process.environment = environment

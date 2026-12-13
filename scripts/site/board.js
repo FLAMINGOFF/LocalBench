@@ -52,8 +52,87 @@ function scoped() {
 function options(values,selected) {
   return values.map(([v,l]) => `<option value="${esc(v)}"${String(v)===String(selected)?" selected":""}>${esc(l)}</option>`).join("");
 }
+let catalogTab="hardware",catalogPage=0;
+const apiRoot="https://raw.githubusercontent.com/FLAMINGOFF/LocalBench/board-data/api/v2/";
+const publicRoot="https://flamingoff-localbench.fizzy-sage-8314.chatgpt.site/";
+function features(){
+  const links=[["#guides",t("本地运行","Run locally"),t("原生应用与 CLI","App and CLI")],
+               ["#leaderboard",t("社区成绩","Community"),t("公开性能榜","Open leaderboard")],
+               ["#database",t("设备与模型","Hardware"),t("实测配置库","Model database")],
+               ["#api",t("开放数据","Open data"),t("API 与离线快照","API and snapshots")]];
+  return links.map(([url,title,caption],i)=>`<a class="feature" href="${url}"><i class="disc">${icon(i)}</i>
+    <span><b>${title}</b><small>${caption}</small></span></a>`).join("");
+}
+function drawCatalog(){
+  const tabs={hardware:t("设备","Devices"),models:t("模型","Models"),profiles:t("签名者","Profiles")};
+  const list=catalogTab==="profiles"?Object.entries(board.profiles):(board.catalog?.[catalogTab]||[]);
+  const device=catalogTab==="hardware";
+  const labels=catalogTab==="profiles"?[t("公钥指纹","Public key fingerprint"),t("成绩","Results")]:
+    device?[t("芯片","Chip"),t("内存","RAM"),t("后端","Backends"),"LocalBench",t("成绩","Results")]:
+    [t("模型","Model"),t("量化","Quantization"),t("版本","Revision"),t("许可","License"),t("后端","Backends"),t("成绩","Results")];
+  const from=catalogPage*perPage;
+  const lines=list.slice(from,from+perPage).map(row=>{
+    if(catalogTab==="profiles") return `<tr><td><a class="plain" href="#profile=${row[0]}">${row[0].slice(0,24)}… ↗</a></td><td>${row[1].length}</td></tr>`;
+    const first=`<button class="plain" data-config="${row.scores[0]}" data-kind="${catalogTab}">${esc(device?row.chip:row.model)} ↗</button>`;
+    const license=row.issue?`<a class="plain" href="${src(row)}">${esc(row.license)} ↗</a>`:"—";
+    const cols=device?[first,esc(row.memory_gib)+" GiB",esc(row.backends.join(", ")),esc(row.localbench_versions.join(", ")),row.count]:
+      [first+`<small>${esc(row.digest?.slice(0,16))}</small>`,esc(row.quantization),esc(row.version),license,esc(row.backends.join(", ")),row.count];
+    return "<tr>"+cols.map(v=>"<td>"+v+"</td>").join("")+"</tr>";
+  }).join("");
+  const note= t("版本和许可证只引用已核对的模型摘要。破折号表示资料不足。","Revision and license require a documented model digest. Dashes mean unknown.");
+  const empty=t("当前快照中没有符合条件的记录。请刷新或提交实测。","No eligible records in this snapshot. Refresh or contribute a measurement.");
+  $("catalog").innerHTML=`<div class="boardMenu"><div class="tabs">${Object.entries(tabs).map(([k,title])=>
+    `<button data-catalog="${k}" aria-pressed="${k===catalogTab}">${title}</button>`).join("")}</div><span class="sub">${list.length} ${tabs[catalogTab]}</span></div>`+
+    (lines?`<div class="scroll"><table><thead><tr>${labels.map(k=>"<th>"+k+"</th>").join("")}</tr></thead><tbody>${lines}</tbody></table></div>`:
+      `<div class="empty"><span class="disc">${icon(1)}</span><p>${empty}</p></div>`)+
+    (catalogTab==="models"?`<div class="pages">${note}</div>`:"")+
+    (list.length>perPage?`<div class="pages"><button data-step="-1" ${from===0?"disabled":""}>←</button>
+      ${from+1}–${Math.min(list.length,from+perPage)} / ${list.length}<button data-step="1" ${from+perPage>=list.length?"disabled":""}>→</button></div>`:"");
+}
+function multiDevice(key){
+  const points=board.catalog?.comparisons?.[key];
+  if(!points || points.length<2) return "";
+  const ordered=[...points].sort((a,b)=>b.median_generation_tps-a.median_generation_tps);
+  const peak=ordered[0].median_generation_tps;
+  return `<h3>${t("多设备对比","Across devices")}</h3>
+    <p>${t("每台设备按芯片和内存分组，展示组内生成速度与首段等待中位数。","Median generation speed and first-text latency by chip and memory for this workload.")}</p>
+    <div class="medians">${ordered.map(point=>`<div class="deviceScore"><span>${esc(hardware(point))}<small> · n=${point.count}</small></span>
+      <div class="line"><i style="width:${100*point.median_generation_tps/peak}%"></i></div>
+      <b>${number(point.median_generation_tps)} token/s<small> · ${number(point.median_ttft_s,3)} s</small></b></div>`).join("")}</div>`;
+}
+function verdict(name){
+  return ({reproduced:t("复测一致","Reproduced"),disputed:t("有争议","Disputed"),appealed:t("申诉中","Appealed"),
+    reinstated:t("已恢复","Reinstated"),upheld:t("维持原判","Decision upheld")})[name]||"—";
+}
+function ledger(row){
+  if(!row.issue) return "";
+  const records=board.reviews?.[row.id]||[];
+  const title=t("独立复核与申诉","Independent review and appeals");
+  const titleParam=encodeURIComponent("[LocalBench review] #"+row.issue+" · "+row.id);
+  return `<details><summary>${title}</summary>
+    ${records.length?`<ol class="ledger">${records.map(d=>`<li>${esc(verdict(d.action))} · ${esc(d.reviewer.slice(0,12))} · <a class="plain" href="${src(d)}">#${d.issue} ↗</a></li>`).join("")}</ol>`:
+      `<p>${t("暂无独立复核结论。","No independent decision recorded.")}</p>`}
+    <p>${t("请附上脱敏证据。如需撤回，请关闭成绩原议题。","Include redacted evidence. To withdraw, close the original submission.")}</p>
+    <a class="plain" href="https://github.com/FLAMINGOFF/LocalBench/issues/new?title=${titleParam}">${t("申请复核或申诉 ↗","Request review or appeal ↗")}</a></details>`;
+}
+function validCatalog(data){
+  if(!data.catalog) return !data.reviews;
+  const {hardware,models,comparisons}=data.catalog;
+  const id=k=>typeof k==="string"&&/^[0-9a-f]{64}$/.test(k);
+  const count=n=>Number.isSafeInteger(n)&&n>0;
+  const common=r=>Array.isArray(r.scores)&&r.scores.every(id)&&count(r.count)&&r.scores.length===r.count&&
+    Array.isArray(r.backends)&&Array.isArray(r.localbench_versions);
+  return Array.isArray(hardware)&&Array.isArray(models)&&hardware.every(common)&&
+    models.every(r=>common(r)&&(!r.issue||count(r.issue))&&(!r.digest||id(r.digest)))&&
+    Object.entries(comparisons).every(([k,rows])=>/^[0-9a-f]{16}$/.test(k)&&Array.isArray(rows)&&rows.every(r=>
+      common(r)&&typeof r.chip==="string"&&Number.isFinite(r.median_generation_tps)&&r.median_generation_tps>0&&Number.isFinite(r.median_ttft_s)))&&
+    Object.entries(data.reviews).every(([key,records])=>id(key)&&Array.isArray(records)&&records.every(d=>
+      count(d.issue)&&id(d.reviewer)&&["reproduced","disputed","appealed","reinstated","upheld"].includes(d.action)));
+}
+
 function drawFilters() {
   const all = scoped();
+  if(!items.length){$("filters").innerHTML="";return;}
   const fields = {model:t("模型","Model"),chip:t("芯片","Chip"),backend:t("后端","Backend"),
                   memory_gib:t("内存","Memory"),version:t("版本","Version")};
   const controls = Object.entries(fields).map(([k,name]) => {
@@ -69,6 +148,7 @@ function drawFilters() {
   if (scope) {
     const caption = scope.startsWith("#profile=") ? t("签名者公钥","Signing key") : t("同组成绩","Group");
     banner = `<div class="profile"><strong>${caption} · ${esc(scope.split("=")[1].slice(0,16))}</strong>
+      <span class="sub">${all.length} ${t("成绩","results")} · ${new Set(all.map(hardware)).size} ${t("设备配置","devices")}</span>
       <button data-copy="${esc(scope)}">${t("复制链接","Copy link")}</button><a class="plain" href="#leaderboard">${t("查看全部","Show all")} ×</a></div>`;
   }
   $("filters").innerHTML = banner+`<div class="toolbar"><div class="tabs">${tabs}</div>
@@ -96,7 +176,7 @@ function drawResults() {
       `${esc(e.chip)}<small>${e.memory_gib} GiB</small>`,
       `${esc(e.backend)}<small>v${esc(e.version)}</small>`,
       `<strong>${number(e.generation_tps)}</strong><small>token/s</small>`,number(e.ttft_s,3)+" s",
-      `<span class="badge ${esc(e.review)}">${reviews()[e.review]}</span>`];
+      `<span class="badge ${esc(e.review)}">${reviews()[e.review]}</span>${board.reviews?.[e.id]?.length?`<small>${esc(verdict(board.reviews[e.id].at(-1).action))}</small>`:""}`];
     return "<tr>"+cols.map((c,i)=>`<td data-label="${names[i]}">${c}</td>`).join("")+"</tr>";
   });
   $("results").innerHTML=`<div class="scroll"><table><thead><tr>${names.map(n=>"<th>"+n+"</th>").join("")}</tr></thead>
@@ -129,7 +209,7 @@ function historyPlot(group) {
     <div class="two">${select("device",t("设备","Hardware"),choices,device)}<p>${number(lo)} – ${number(hi)} token/s · n=${events.length}</p></div>
     <svg class="trend" viewBox="0 0 800 160" aria-hidden="true"><path d="M36 25H764M36 80H764M36 135H764" stroke="#d5e6dd"/>
     <polyline points="${xy.map(p=>p.join(",")).join(" ")}" stroke="#007953" stroke-width="2.8" fill="none"/>${nodes.join("")}</svg>
-    <div class="pages"><span>${events[0].published.slice(0,10)}</span><span>${events.at(-1).published.slice(0,10)}</span></div>
+    <div class="pages"><span>${esc(events[0].published.slice(0,10))}</span><span>${esc(events.at(-1).published.slice(0,10))}</span></div>
     <details><summary>${t("查看数值","Show values")}</summary><div class="scroll"><table><thead><tr><th>UTC</th><th>token/s</th><th>GitHub</th></tr></thead><tbody>${records.join("")}</tbody></table></div></details>`;
 }
 function drawCompare() {
@@ -158,12 +238,12 @@ function drawCompare() {
     <div class="two">${select("left","A",optionsFor(group),left)}${select("right","B",optionsFor(group.filter(e=>e!==a)),right)}</div>
     <div class="scroll"><table><thead><tr><th>${t("指标","Metric")}</th>
     <th><a href="#result=${left}" class="plain">A ↗</a></th><th><a href="#result=${right}" class="plain">B ↗</a></th><th>Δ B / A</th></tr></thead><tbody>${lines}</tbody></table></div>
-    <p>${t("能耗仅在两项功耗来源一致且完整时比较。","Energy comparisons require complete readings from the same source.")}</p>`+historyPlot(group);
+    <p>${t("能耗仅在两项功耗来源一致且完整时比较。","Energy comparisons require complete readings from the same source.")}</p>`+multiDevice(cohort)+historyPlot(group);
 }
 function showEntry(id) {
   const e=items.find(r=>r.id===id);
   if (!e) {
-    $("entry").innerHTML=`<div class="sectionHead"><h3>${t("当前快照中没有这条成绩。","This result is absent from the snapshot.")}</h3><button data-action="close">×</button></div>`;
+    $("entry").innerHTML=`<div class="sectionHead"><h3>${t("当前快照中没有这条成绩。","This result is absent from the snapshot.")}</h3><button data-action="refresh">${t("从 GitHub 刷新","Refresh from GitHub")}</button><button data-action="close">×</button></div>`;
   } else {
     const key=profiles.get(id);
     const info=[
@@ -180,11 +260,15 @@ function showEntry(id) {
     const fields=["id","cohort","seed","model_digest","engine_digest","workload_digest","length_digest","evidence_digest","power_source"];
     const dl=rows=>"<dl>"+rows.map(([k,v])=>`<dt>${esc(k)}</dt><dd>${esc(v)}</dd>`).join("")+"</dl>";
     $("entry").innerHTML=`<div class="sectionHead"><h2>${esc(e.model)}</h2><button data-action="close" aria-label="${t("关闭","Close")}">×</button></div>
+      <div class="shareBlock"><strong>${number(e.generation_tps)} token/s</strong><small>${esc(hardware(e))} · ${esc(e.backend)} · ${esc(e.quantization)} · ${reviews()[e.review]}</small></div>
       <div class="row"><button class="green" data-copy="#result=${e.id}">${t("复制成绩链接","Copy link")}</button>
       ${e.issue?`<a href="${src(e)}" class="plain">GitHub #${e.issue} ↗</a>`:""}
       <a class="plain" href="#cohort=${e.cohort}">${t("同组","Group")} ↗</a>
       ${key?`<a class="plain" href="#profile=${key}">${t("签名者","Profile")} ↗</a>`:""}</div>
-      ${dl(info)}<details><summary>${t("公开证据","Public evidence")}</summary>${dl(fields.map(k=>[k,e[k]]))}${key?dl([["Ed25519 · SHA-256",key]]):""}</details>`;
+      ${e.issue?`<div class="row"><button data-social="${e.id}">${t("分享成绩","Share result")} ↗</button>
+        <button data-badge="${e.id}">${t("复制 README 徽章","Copy README badge")}</button>
+        <a class="plain" href="${apiRoot}scores/${e.id}.json">JSON ↗</a></div>`:""}
+      ${dl(info)}${ledger(e)}<details><summary>${t("公开证据","Public evidence")}</summary>${dl(fields.map(k=>[k,e[k]]))}${key?dl([["Ed25519 · SHA-256",key]]):""}</details>`;
   }
   if (!$("detail").open) $("detail").showModal();
 }
@@ -229,6 +313,8 @@ function render() {
   const s=board.stats;
   $("stats").innerHTML=[[s.entries,t("公开成绩","Results")],[s.models,t("模型","Models")],[s.chips,t("芯片型号","Chip variants")],[s.cohorts.length,t("可排名组","Ranked groups")]]
     .map(([v,name],i)=>`<div class="stat"><i>${icon(i)}</i><div><strong>${v}</strong><span>${name}</span></div></div>`).join("");
+  if(!s.entries) $("stats").innerHTML=features();
+  drawCatalog();
   $("updated").textContent=t("快照","Snapshot")+" · "+board.generated.slice(0,16).replace("T"," ")+" UTC";
   $("downloads").innerHTML=["scores","stats","profiles"].map(k=>`<a class="button" href="api/v1/${k}.json" data-json="${k}" download>api/v1/${k}.json ↓</a>`).join("");
   drawFilters(); drawResults(); drawCompare();
@@ -243,7 +329,7 @@ function validSnapshot(data) {
   const safe=x=>typeof x==="string" && x.length<=90 && /^[a-zA-Z0-9 ._:/-]+$/.test(x);
   const s=data?.stats;
   return data?.api_version===1 && data.source==="github" && Number.isFinite(Date.parse(data.generated)) &&
-    typeof data.generated==="string" && Array.isArray(data.entries) && data.entries.length<=4096 &&
+    typeof data.generated==="string" && Array.isArray(data.entries) && data.entries.length<=65536 && validCatalog(data) &&
     s?.entries===data.entries.length && [s.models,s.chips,s.ranked,s.profiles].every(count) &&
     Array.isArray(s.cohorts) && s.cohorts.every(c=>group(c.cohort)&&count(c.count)&&
       Number.isFinite(c.median_generation_tps)&&Number.isFinite(c.median_ttft_s)) &&
@@ -271,14 +357,14 @@ $("refresh").onclick=async()=>{
       const {value,done}=await stream.read();
       if(done) break;
       bytes+=value.length;
-      if(bytes>4194304) {await stream.cancel();throw Error();}
+      if(bytes>67108864) {await stream.cancel();throw Error();}
       raw+=decoder.decode(value,{stream:true});
     }
     raw+=decoder.decode();
     const data=JSON.parse(raw);
     if(!validSnapshot(data)) throw Error();
     board=data; items=board.entries; rawJSON=raw;
-    rebuild(); filters={}; page=0; mode=board.stats.ranked?"ranked":"all";
+    rebuild(); catalogPage=0; filters={}; page=0; mode=board.stats.ranked?"ranked":"all";
     cohort=""; left=""; right=""; device="";
     $("source").hidden=true;
     render(); route();
@@ -297,6 +383,29 @@ document.addEventListener("click",event=>{
   if(!button) return;
   const {mode:m,action,copy:hash,json}=button.dataset;
   if (hash) copy(visibleURL(hash),button);
+  const {catalog,step,config,kind,social,badge}=button.dataset;
+  if(catalog){catalogTab=catalog;catalogPage=0;drawCatalog();}
+  if(step){catalogPage+=Number(step);drawCatalog();}
+  if(action==="refresh") $("refresh").click();
+  if(config){
+    const selected=items.find(e=>e.id===config);
+    if(selected){
+      scope="";page=0;mode="all";
+      filters=kind==="models"?{model:selected.model}:{chip:selected.chip,memory_gib:String(selected.memory_gib)};
+      location.hash="#leaderboard";
+      drawFilters();drawResults();drawCompare();
+    }
+  }
+  if(badge) copy(`[![LocalBench](${apiRoot}badges/${badge}.svg)](${publicRoot}#result=${badge})`,button);
+  if(social){
+    const record=items.find(e=>e.id===social);
+    if(record){
+      const text=`LocalBench · ${record.model} · ${hardware(record)} · ${number(record.generation_tps)} token/s · ${reviews()[record.review]}`;
+      const url=publicRoot+"#result="+social;
+      if(navigator.share) navigator.share({title:"LocalBench",text,url}).catch(err=>{if(err.name!=="AbortError") copy(text+" "+url,button);});
+      else copy(text+" "+url,button);
+    }
+  }
   if (json) {
     event.preventDefault();
     download(json+".json",json==="scores"?rawJSON:JSON.stringify(board[json]),"application/json");

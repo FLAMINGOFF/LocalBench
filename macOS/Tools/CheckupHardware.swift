@@ -123,6 +123,7 @@ func attention() -> () throws -> Void {
 
 func run() throws {
     let args = CommandLine.arguments
+    let parent = getppid()
     guard args.count == 3, let seconds = Int(args[2]), [1, 3, 5, 60, 300].contains(seconds) else {
         throw Failure.invalid
     }
@@ -146,6 +147,7 @@ func run() throws {
         let started = DispatchTime.now().uptimeNanoseconds
         var count = 0, elapsed: UInt64 = 0
         repeat {
+            guard getppid() == parent, parent > 1 else { throw Failure.failed }
             try operation()
             count += 1
             elapsed = DispatchTime.now().uptimeNanoseconds - started

@@ -36,7 +36,7 @@ class SiteTests(unittest.TestCase):
 
     def synced(self):
         issues = self.issues()
-        issues.append(issues[0] | {"body": "</script><img src=private-data>"})
+        issues.append(issues[0] | {"number": 999, "body": "</script><img src=private-data>"})
         with patch.object(community, "_page", return_value=issues):
             return build_site.build(self.out, sync=True)
 

@@ -25,7 +25,8 @@ def describe(values):
 
 
 def measurements(call):
-    fields = ("kv_tokens", "kv_occupancy_pct", "kv_growth_tokens", "prefill_power_w", "decode_power_w",
+    fields = ("prefix_first_s", "prefix_replay_s", "prefix_hit_fraction",
+              "load_disk_read_bytes", "load_disk_write_bytes", "load_disk_read_mbps", "kv_tokens", "kv_occupancy_pct", "kv_growth_tokens", "prefill_power_w", "decode_power_w",
               "reasoning_fraction", "visible_tps", "ttft_s", "generation_tps", "total_s", "prompt_tokens", "completion_tokens",
               "prompt_tps", "input_tps", "peak_memory", "reasoning_tokens", "cache_hits",
               "draft_tokens", "accepted_tokens", "draft_acceptance", "items", "items_s", "mrr",
@@ -68,7 +69,86 @@ def _ranks(values):
     return ranks
 
 
-def summarize(row):
+def _pass_at_k(row, k, expected):
+    """Estimate P(at least one pass), keeping every case equally weighted."""
+    trials = defaultdict(list)
+    for sample in row["samples"]:
+        if sample.get("id") and sample.get("digest"):
+            trials[(sample["id"], sample["digest"])].append(sample)
+    if not trials:
+        return
+    results = []
+    for draws in trials.values():
+        valid = [d for d in draws if d["status"] in ("pass", "fail") and type(d.get("seed")) is int]
+        if len({d["seed"] for d in valid}) != expected or len(valid) != expected:
+            continue
+        failures = sum(d["status"] == "fail" for d in valid)
+        results.append(1 - math.comb(failures, k) / math.comb(expected, k))
+    row["pass_at_k"] = dict(k=k, n=expected, cases=len(trials), eligible=len(results))
+    if results and len(results) == len(trials) and row["status"] == "complete":
+        # One statistic for the selected task bank. Never bootstrap the same
+        # underlying draws as if they were independent repetitions of Pass@k.
+        row["metrics"]["pass_at_k"] = describe([fmean(results)])
+
+
+def _dense_estimates(row, settings):
+    identity = row.get("identity") or {}
+    variant = row.get("variant") or {}
+    if (row.get("suite") not in ("performance", "decode") or variant.get("draft")
+            or (variant.get("batch") or 1) != 1 or identity.get("experts")
+            or identity.get("architecture") not in ("llama", "qwen2", "qwen3", "gemma", "mistral")):
+        return
+    rate = row["metrics"].get("generation_tps", {}).get("mean")
+    if not rate:
+        return
+    peak = settings.get("peak_gbps")
+    if peak and identity.get("weights"):
+        gbps = identity["weights"] * rate / 1e9
+        row["metrics"]["weight_rate_gbps"] = describe([gbps])
+        row["metrics"]["weight_peak_pct"] = describe([gbps / peak * 100])
+    if settings.get("peak_tflops") and identity.get("parameters"):
+        tflops = 2 * identity["parameters"] * rate / 1e12
+        row["metrics"]["estimated_tflops"] = describe([tflops])
+        row["metrics"]["compute_peak_pct"] = describe([tflops / settings["peak_tflops"] * 100])
+
+
+def quality_controls(report):
+    """Compare identical complete case sets on one axis only."""
+    rows = [r for r in report["rows"] if r["status"] == "complete" and r["judged"]
+            and r["count"] == r["judged"] and r.get("workload") and "accuracy" in r["metrics"]]
+    for row in rows:
+        v = row["variant"]
+        for axis in ("kv", "weights"):
+            if axis == "kv" and v.get("kv_type") in (None, "f16"):
+                continue
+            if axis == "weights" and not report.get("quant_sweep"):
+                continue
+            for other in rows:
+                u = other["variant"]
+                if (row["suite"] != other["suite"] or row["workload"] != other["workload"]
+                        or any(u.get(k) != v.get(k) for k in ("backend", "context", "batch", "draft",
+                                                              "input_tokens", "output_tokens", "concurrency"))):
+                    continue
+                if axis == "kv":
+                    if (u.get("kv_type") != "f16" or u["model"] != v["model"] or
+                            not report["synthetic"] and (
+                                other["identity"].get("kv_active") != "f16" or
+                                row["identity"].get("kv_active") != v["kv_type"] or
+                                not row["identity"].get("digest") or
+                                row["identity"]["digest"] != other["identity"].get("digest"))):
+                        continue
+                elif u.get("kv_type") != v.get("kv_type"):
+                    continue
+                if row is other:
+                    break
+                loss = 100 * (other["metrics"]["accuracy"]["mean"] - row["metrics"]["accuracy"]["mean"])
+                row.setdefault("quality_controls", {})[axis] = dict(baseline=other["model"], loss_pp=loss)
+                row["metrics"][f"{axis}_loss_pp"] = describe([loss])
+                break
+
+
+def summarize(row, settings=None):
+    settings = settings or {}
     samples = row["samples"]
     times, firsts = [], []
     pairs = defaultdict(list)
@@ -137,7 +217,17 @@ def summarize(row):
         row["status"] = "failed" if row["errors"] == row["count"] else "partial"
     if row["status"] == "failed" and not row["errors"]:
         row["errors"] = 1
-    for key in ("cpu_pct", "gpu_pct", "power_w", "temperature_c", "bandwidth_gbps", "bandwidth_pct"):
+    if samples and any(s.get("id") for s in samples):
+        row["metrics"]["grading_coverage"] = describe([row["judged"] / len(samples)])
+    if settings.get("pass_k"):
+        _pass_at_k(row, settings["pass_k"], settings["repeat"])
+    if settings.get("format") == "swe-bench-verified" and row.get("suite") == "custom":
+        matches = sum(s.get("details", {}).get("patch_reference_match") is True for s in samples)
+        row["reference_matches"] = matches
+        if samples:
+            row["metrics"]["reference_match_rate"] = describe([matches / len(samples)])
+    _dense_estimates(row, settings)
+    for key in ("battery_pct", "cpu_pct", "gpu_pct", "power_w", "temperature_c", "bandwidth_gbps", "bandwidth_pct"):
         stat = row.get("telemetry", {}).get("stats", {}).get(key, {})
         if stat.get("mean") is not None:
             row["metrics"][key] = describe([stat["mean"]])
@@ -165,7 +255,7 @@ def compare(rows, row):
 
     def matches(r):
         return (r.get("workload") and r["workload"] == row.get("workload")
-                and all(r.get("variant", {}).get(k) == variant.get(k) for k in ("context", "concurrency", "batch")))
+                and all(r.get("variant", {}).get(k) == variant.get(k) for k in ("context", "concurrency", "batch", "input_tokens", "output_tokens")))
 
     base = next((r for r in eligible if matches(r)), eligible[0])
     same = bool(matches(base))
@@ -214,6 +304,10 @@ def curves(report):
     results = []
     axes = {"context": "context", "concurrency": "concurrency", "kv": "kv_type",
             "runtime": "backend", "speculative": "draft", "batch": "batch"}
+    if settings.get("input_sizes"):
+        axes["input"] = "input_tokens"
+    if settings.get("output_sizes"):
+        axes["output"] = "output_tokens"
     for kind, field in axes.items():
         groups = defaultdict(list)
         for row in report["rows"]:
@@ -228,14 +322,18 @@ def curves(report):
             if kind == "batch" and suite not in ("performance", "prefill", "decode", "embedding"):
                 continue
             dimensions = ("backend", "model", "context", "concurrency", "kv_type", "draft", "batch")
+            if settings.get("input_sizes"):
+                dimensions += ("input_tokens",)
+            if settings.get("output_sizes"):
+                dimensions += ("output_tokens",)
             key = tuple(v.get(k) for k in dimensions if k != field and not (kind == "runtime" and k == "model"))
             groups[suite, key].append(row)
         for (suite, _), rows in groups.items():
             if len({r["variant"].get(field) for r in rows}) < 2:
                 continue
-            if kind in ("context", "concurrency", "batch"):
+            if kind in ("context", "concurrency", "batch", "input", "output"):
                 rows.sort(key=lambda r: r["variant"][field])
-            metric = {"prefill": "input_tps", "decode": "generation_tps", "mixed": "throughput_tps",
+            metric = {"prefix": "prefix_hit_fraction", "prefill": "input_tps", "decode": "generation_tps", "mixed": "throughput_tps",
                       "resident": "throughput_tps", "stress": "throughput_tps", "startup": "cold_s", "embedding": "items_s",
                       "reranker": "items_s", "performance": "generation_tps",
                       "soak": "generation_tps"}.get(suite, "accuracy")

@@ -121,7 +121,7 @@ extension Workspace {
         let requested = labDraft
         labPlan = nil
         perform { [self] in
-            let plan = try await cli.query(LabPlan.self, at: executable, args: requested.previewArguments + ["--language", language])
+            let plan = try await cli.query(LabPlan.self, at: executable, args: requested.previewArguments + powerArguments + ["--language", language])
             if requested == labDraft { labPlan = plan }
         }
     }
@@ -167,7 +167,12 @@ extension Workspace {
 
     func startLab() {
         guard labDraft.issue == nil else { return }
-        executeLab(labDraft.arguments)
+        var arguments = labDraft.arguments + powerArguments
+        if retainCases { arguments.append("--retain-cases") }
+        if labDraft.canExportPatches, let output = sweOutput { arguments += ["--swe-predictions", output.path] }
+        retainCases = false
+        sweOutput = nil
+        executeLab(arguments)
     }
 
     func resumeLab(_ run: String) {
@@ -177,13 +182,27 @@ extension Workspace {
     private func executeLab(_ request: [String]) {
         perform { [self] in
             cancelSleep()
+            let control = try folder("Controls").appendingPathComponent(UUID().uuidString, isDirectory: true)
+            try FileManager.default.createDirectory(at: control, withIntermediateDirectories: false,
+                                                    attributes: [.posixPermissions: 0o700])
+            let file = control.appendingPathComponent("action")
+            controlURL = file
+            queueCommand = nil
+            defer {
+                controlURL = nil
+                queueCommand = nil
+                try? FileManager.default.removeItem(at: control)
+            }
             labLive = LabProgress()
             if request.first == "lab" { labLive.predictedSeconds = labPlan?.estimatedSeconds }
             labLive.resuming = request.first == "lab-resume"
             running = true
             do {
-                try await cli.invoke(executable, args: request) { [self] event in
+                try await cli.invoke(executable, args: request + ["--control-file", file.path]) { [self] event in
                     labLive.receive(event)
+                    if let phase = event.phase, ["paused", "resumed", "skipped"].contains(phase) {
+                        queueCommand = nil
+                    }
                 }
             } catch {
                 notice = labLive.stopping ? tr("已停止评测，请查看本地历史。", "Run stopped. Check your local history.") : error.localizedDescription

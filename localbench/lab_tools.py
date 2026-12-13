@@ -113,6 +113,15 @@ def manage(args, db):
             if args.action == "delete":
                 db.executemany("DELETE FROM checkpoints WHERE id=?", ids)
                 affected = db.executemany("DELETE FROM sessions WHERE id=?", ids).rowcount
+    if args.action == "delete":
+        from .review import _RUN, _directory
+        root = db.execute("PRAGMA database_list").fetchone()[2]
+        if root:
+            folder = _directory(Path(root).parent)
+            for run in runs:
+                if _RUN.fullmatch(run):
+                    for suffix in (".marks", ".jsonl"):
+                        (folder / (run + suffix)).unlink(missing_ok=True)
     return dict(affected=affected)
 
 
@@ -199,7 +208,7 @@ def preview(args, db):
                 n = width
             elif suite == "resident":
                 n = len(job.residents)
-            elif suite == "startup":
+            elif suite in ("prefix", "startup"):
                 n = 2
             elif suite == "embedding":
                 n = math.ceil(18 / (job.batch or 6))
@@ -214,10 +223,12 @@ def preview(args, db):
             requests += n * args.repeat
             if suite in ("performance", "stress", "mixed", "soak", "prefill", "decode"):
                 requests += width * args.warmup
+            if suite == "prefix":
+                requests += 2 * args.warmup
             if suite != "soak":
-                variant = dict(job.variant(), output_tokens=1 if suite == "prefill" else args.output_tokens)
+                variant = dict(job.variant(), output_tokens=1 if suite == "prefill" else job.output_tokens or args.output_tokens)
                 if suite == "decode":
-                    variant["input_tokens"] = min(variant["input_tokens"], 128)
+                    variant["input_tokens"] = min(args.input_tokens if args.input_sizes else variant["input_tokens"], 128)
                 if suite == "resident":
                     variant["residents"] = [dict(backend=b,model=m) for b,m,*_ in job.residents]
                 key = job.display, suite, json.dumps(variant, sort_keys=True)
