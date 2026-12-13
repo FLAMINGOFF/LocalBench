@@ -103,10 +103,13 @@ def exercise(cli, server):
                 test = subprocess.run(request, capture_output=True, env=env, timeout=60)
                 if test.returncode:
                     raise RuntimeError(test.stdout.decode()[-1024:] + test.stderr.decode()[-512:])
-                run = json.loads(test.stdout.splitlines()[-1])["run"]
+                events = [json.loads(line) for line in test.stdout.splitlines()]
+                assert any(e["event"] == "lab_telemetry" for e in events)
+                run = events[-1]["run"]
                 report = json.loads(subprocess.check_output([cli, "lab-show", run, "--json"], env=env, timeout=15))
                 assert [r["count"] for r in report["rows"]] == [2, 4]
                 for row in report["rows"]:
+                    assert row["telemetry"]["samples"][0]["memory_total_bytes"] > 0
                     assert row["metrics"]["completion_tokens"]["mean"] > 0 and not row["errors"]
                 print("Installed CLI completed six measured requests using packaged llama-server and generated GGUF")
             finally:

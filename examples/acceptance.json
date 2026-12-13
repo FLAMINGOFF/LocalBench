@@ -6,7 +6,7 @@
   "totals": {
     "passed": 44,
     "failed": 0,
-    "skipped": 1
+    "skipped": 2
   },
   "discovery_errors": 0,
   "docker_integration": "skipped",
@@ -208,6 +208,7 @@
       "tests": {
         "tests.test_judge.JudgeTests.test_t11_context_must_match_local_unix_socket": "passed",
         "tests.test_judge.JudgeTests.test_t11_failure_category_and_verified_release": "passed",
+        "tests.test_judge.JudgeTests.test_t11_imported_assertions_container_integration": "skipped",
         "tests.test_judge.JudgeTests.test_t11_local_container_integration": "skipped",
         "tests.test_judge.JudgeTests.test_t11_missing_image_and_insufficient_limits_never_run": "passed",
         "tests.test_judge.JudgeTests.test_t11_parent_compares_outputs_not_candidate_verdict": "passed",
@@ -219,12 +220,12 @@
         "tests.test_judge.JudgeTests.test_t11_wrong_container_identity_never_removed": "passed"
       },
       "sha256": {
-        "tests/test_judge.py": "386bd1c9683d9fa3a2a013d6a708b0c5bcd741c50949a207ebff54fadaf465e3"
+        "tests/test_judge.py": "2f2a2d9a1382a17fded15e012cec34087141dfde20f9bfe1475ee1bed1a5366b"
       },
       "actual": {
         "passed": 10,
         "failed": 0,
-        "skipped": 1
+        "skipped": 2
       },
       "status": "partial"
     },

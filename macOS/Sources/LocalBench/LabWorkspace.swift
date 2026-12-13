@@ -160,7 +160,10 @@ extension Workspace {
 }
 
 func labTitle(_ id: String) -> String { LabSuite(rawValue: id)?.title ?? id }
-func labBackend(_ id: String) -> String { LabBackend(rawValue: id)?.title ?? id }
+func labBackend(_ id: String) -> String {
+    if id == "any" { return tr("不限入口", "Any backend") }
+    return LabBackend(rawValue: id)?.title ?? id
+}
 
 func labDate(_ stamp: String) -> String {
     let iso = ISO8601DateFormatter()

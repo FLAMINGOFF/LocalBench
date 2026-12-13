@@ -169,53 +169,79 @@ struct ShareCard: View {
 
     var body: some View {
         let data = LabCardData(report: report, model: model)
-        let ram = report.device?.physical.map { $0 / 1_073_741_824 }
-        let peak = data.peakMemoryBytes.map { $0 / 1_073_741_824 }
-        let accuracy = data.judged > 0
-            ? labValue(100 * Double(data.passed) / Double(data.judged), "%", digits: 1) : "—"
-        let scoreTitle = tr("通过率", "Pass rate") + (data.judged > 0 ? " · \(data.passed)/\(data.judged)" : "")
         VStack(alignment: .leading, spacing: 16) {
-            HStack {
-                Image(systemName: "chart.bar.fill").foregroundStyle(mint)
-                Text("LocalBench").bold()
-                Spacer()
-                Text(attribution(report, imported: imported))
-                    .font(.system(size: 17, weight: .medium))
-                    .padding(.horizontal, 14).padding(.vertical, 6)
-                    .background(.white.opacity(0.13), in: Capsule())
-            }.font(.system(size: 26))
+            header
             Spacer()
             Text(model).font(.system(size: 38, weight: .bold))
                 .lineLimit(1).minimumScaleFactor(0.48).truncationMode(.middle)
-            Text([report.device?.chip ?? "—", labValue(ram, "GiB RAM", digits: 0),
-                  labBackend(report.backend)].joined(separator: "   /   "))
-                .font(.system(size: 19)).foregroundStyle(.white.opacity(0.78)).lineLimit(1)
-            HStack(alignment: .firstTextBaseline, spacing: 12) {
-                Text(labValue(data.speed)).font(.system(size: 82, weight: .bold, design: .rounded))
-                Text("token/s").font(.system(size: 26, weight: .medium))
-                Spacer()
-                Text(data.speedSuite.map(labTitle) ?? tr("未测生成速度", "Generation not measured"))
-                    .font(.system(size: 18))
-                if data.estimated { Text(tr("估算", "Estimated")).font(.system(size: 18)) }
-            }.foregroundStyle(mint)
-            HStack(spacing: 12) {
-                item(tr("首段等待", "First text"), labValue(data.ttft, "s", digits: 3))
-                item(tr("整机峰值内存", "Peak system RAM"), labValue(peak, "GiB", digits: 1))
-                item(tr("平均功耗", "Mean power"), labValue(data.power, "W", digits: 1))
-                item(scoreTitle, accuracy)
-            }
+            Text(deviceLine).font(.system(size: 19))
+                .foregroundStyle(Color.white.opacity(0.78)).lineLimit(1)
+            speedLine(data)
+            metrics(data)
             Spacer()
-            HStack {
-                Text(tr("仅汇总完整评测，缺失项以破折号表示。", "Complete suites only. Dashes indicate missing values."))
-                Spacer()
-                Text("v" + (report.version ?? "—") + "   ·   " + String(report.created.prefix(10)))
-            }.font(.system(size: 15)).foregroundStyle(.white.opacity(0.75))
+            footer
         }
         .monospacedDigit().padding(44)
         .frame(width: cardSize.width, height: cardSize.height)
-        .foregroundStyle(.white)
+        .foregroundStyle(Color.white)
         .background(LinearGradient(colors: [ink, Color(red: 0.045, green: 0.30, blue: 0.30)],
                                    startPoint: .topLeading, endPoint: .bottomTrailing))
+    }
+
+    private var header: some View {
+        HStack {
+            Image(systemName: "chart.bar.fill").foregroundStyle(mint)
+            Text("LocalBench").bold()
+            Spacer()
+            Text(attribution(report, imported: imported))
+                .font(.system(size: 17, weight: .medium))
+                .padding(.horizontal, 14).padding(.vertical, 6)
+                .background(Color.white.opacity(0.13), in: Capsule())
+        }.font(.system(size: 26))
+    }
+
+    private var deviceLine: String {
+        let chip: String = report.device?.chip ?? "—"
+        let physical: Double? = report.device?.physical
+        let ram: Double? = physical.map { $0 / 1_073_741_824.0 }
+        let capacity = labValue(ram, "GiB RAM", digits: 0)
+        return [chip, capacity, labBackend(report.backend)].joined(separator: "   /   ")
+    }
+
+    private func speedLine(_ data: LabCardData) -> some View {
+        let suite: String = data.speedSuite.map { labTitle($0) }
+            ?? tr("未测生成速度", "Generation not measured")
+        return HStack(alignment: .firstTextBaseline, spacing: 12) {
+            Text(labValue(data.speed)).font(.system(size: 82, weight: .bold, design: .rounded))
+            Text("token/s").font(.system(size: 26, weight: .medium))
+            Spacer()
+            Text(suite).font(.system(size: 18))
+            if data.estimated { Text(tr("估算", "Estimated")).font(.system(size: 18)) }
+        }.foregroundStyle(mint)
+    }
+
+    private func metrics(_ data: LabCardData) -> some View {
+        let peak: Double? = data.peakMemoryBytes.map { $0 / 1_073_741_824.0 }
+        let rate: Double? = data.judged > 0 ? Double(data.passed) / Double(data.judged) * 100.0 : nil
+        let counts: String = data.judged > 0 ? " · \(data.passed)/\(data.judged)" : ""
+        let title: String = tr("通过率", "Pass rate") + counts
+        return HStack(spacing: 12) {
+            item(tr("首段等待", "First text"), labValue(data.ttft, "s", digits: 3))
+            item(tr("整机峰值内存", "Peak system RAM"), labValue(peak, "GiB", digits: 1))
+            item(tr("平均功耗", "Mean power"), labValue(data.power, "W", digits: 1))
+            item(title, labValue(rate, "%", digits: 1))
+        }
+    }
+
+    private var footer: some View {
+        let version: String = report.version ?? "—"
+        let date = String(report.created.prefix(10))
+        let stamp: String = "v\(version)   ·   \(date)"
+        return HStack {
+            Text(tr("仅汇总完整评测，缺失项以破折号表示。", "Complete suites only. Dashes indicate missing values."))
+            Spacer()
+            Text(stamp)
+        }.font(.system(size: 15)).foregroundStyle(Color.white.opacity(0.75))
     }
 
     private func item(_ title: String, _ value: String) -> some View {
@@ -239,39 +265,50 @@ private struct ReportPageImage: View {
         let start = index * rowsPerPage
         let end = min(report.rows.count, start + rowsPerPage)
         VStack(alignment: .leading, spacing: 12) {
-            HStack {
-                Text("LocalBench").font(.system(size: 32, weight: .bold))
-                Text(tr("评测实验室", "Benchmark Lab")).font(.title2)
-                Spacer()
-                Text(attribution(report, imported: imported)).foregroundStyle(.teal)
-            }
-            Text([report.device?.chip ?? "—", labBackend(report.backend), labDate(report.created)]
-                .joined(separator: "  ·  ")).font(.system(size: 17))
-            Divider()
-            HStack(spacing: 16) {
-                cell(tr("模型与任务", "Model and suite"), width: 320)
-                cell(tr("主要指标", "Primary metric"), width: 245)
-                cell("TTFT", width: 105)
-                cell(tr("通过 / 已判", "Pass / graded"), width: 120)
-                cell(tr("错误数", "Errors"), width: 100)
-            }.font(.headline).foregroundStyle(.secondary)
+            header
             ForEach(start..<end, id: \.self) { i in
                 line(report.rows[i])
                 Divider()
             }
             Spacer()
-            Text(tr("显示各轮均值，未验证与错误样本不计入通过率。模型使用的分词器和实际输出量可能不同。",
-                    "Means across repetitions. Unverified samples and errors are outside the graded total. Tokenization and output lengths may differ."))
-                .font(.callout).foregroundStyle(.secondary)
-            HStack {
-                Text("v" + (report.version ?? "—"))
-                Spacer()
-                Text("\(index + 1) / \(pages)")
-            }.font(.headline)
+            footer
         }
         .padding(40)
         .frame(width: paperSize.width, height: paperSize.height, alignment: .topLeading)
         .foregroundStyle(ink).background(.white).monospacedDigit()
+    }
+
+    @ViewBuilder
+    private var header: some View {
+        HStack {
+            Text("LocalBench").font(.system(size: 32, weight: .bold))
+            Text(tr("评测实验室", "Benchmark Lab")).font(.title2)
+            Spacer()
+            Text(attribution(report, imported: imported)).foregroundStyle(.teal)
+        }
+        let chip: String = report.device?.chip ?? "—"
+        let device: [String] = [chip, labBackend(report.backend), labDate(report.created)]
+        Text(device.joined(separator: "  ·  ")).font(.system(size: 17))
+        Divider()
+        HStack(spacing: 16) {
+            cell(tr("模型与任务", "Model and suite"), width: 320)
+            cell(tr("主要指标", "Primary metric"), width: 245)
+            cell("TTFT", width: 105)
+            cell(tr("通过 / 已判", "Pass / graded"), width: 120)
+            cell(tr("错误数", "Errors"), width: 100)
+        }.font(.headline).foregroundStyle(.secondary)
+    }
+
+    @ViewBuilder
+    private var footer: some View {
+        Text(tr("显示各轮均值，未验证与错误样本不计入通过率。模型使用的分词器和实际输出量可能不同。",
+                "Means across repetitions. Unverified samples and errors are outside the graded total. Tokenization and output lengths may differ."))
+            .font(.callout).foregroundStyle(.secondary)
+        HStack {
+            Text("v" + (report.version ?? "—"))
+            Spacer()
+            Text("\(index + 1) / \(pages)")
+        }.font(.headline)
     }
 
     private func cell(_ value: String, width: CGFloat) -> some View {

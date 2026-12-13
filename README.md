@@ -10,7 +10,7 @@
 
 LocalBench benchmarks local language and vision models on Apple Silicon. Compare runtimes, model sizes and quantizations using repeatable workloads. The report separates response time, accuracy, retrieval, stability and work completed in a fixed window.
 
-### Install v0.3.0
+### Install v0.4.0
 
 **Apple Silicon · macOS 15 or later.** Download the DMG and its SHA-256 file above. The app includes the SwiftUI interface, command-line tool, CPython, psutil, llama.cpp b13171, MLX-LM 0.32.2 and its MLX dependencies. No Python setup is required.
 
@@ -22,32 +22,48 @@ Model weights, Ollama and Docker are separate. You can run the demo without any 
 
 ### Benchmark Lab
 
-Open **评测实验室** in the sidebar. Pick a backend, add models in the order to test, then select one or more suites. For a no-setup preview, keep the demo models. Results, history, HTML/JSON export and the voluntary community board are available from this page. The original **测试计划** workflow remains available for supervised calibration, paired comparisons and scheduled runs.
+Open **Home → Try synthetic replay** to explore the app without weights. In **Benchmark Lab → New run**, choose a backend, add models in order and select suites. Use **Test plan** for classic paired comparisons, supervised calibration and scheduled runs.
 
-| Goal | Lab options |
-| --- | --- |
-| Measure speed alone | `performance` separates time to first text, input and generation speeds where reported, and end-to-end throughput. |
-| Compare models | Repeat `--model` for a serial queue. `--quant-sweep` discovers matching quantization names and compares with the first completed model. Check the identity and workload before interpreting a delta. |
-| Measure variability | `--repeat` sets measured rounds. Warm-up waves are excluded. Reports give a 95% bootstrap interval when at least two rounds supply a metric. |
-| Exercise model skills | `math`, `logic`, `code`, multi-target and cross-passage `long`, `vision`, `tools`, multi-step `agent` and `custom` [JSONL](examples/sample.jsonl). |
-| Test concurrency | `stress` issues 1–16 simultaneous requests per wave and reports aggregate tokens/s, error rate and request P50/P95. |
-| Run local inference | Managed MLX-LM, Ollama and GGUF, or loopback LM Studio, llama.cpp, oMLX, Ollama API and other OpenAI-compatible services. |
+Try a simulated context and concurrency sweep from Terminal. Skip the alias if you installed the CLI from source. The demo exercises reporting without measuring your Mac.
 
 ```sh
 alias localbench='/Applications/LocalBench.app/Contents/MacOS/localbench'
-localbench lab --backend demo --model demo:a --quant-sweep --suite performance --suite math --suite stress --repeat 5 --out reports
-localbench lab-models --backend lmstudio
-localbench lab --backend gguf --model "$HOME/Models/Example-8B-Q4_K_M.gguf" --quant-sweep --repeat 5
+localbench lab --backend demo --model demo:a --suite performance --suite stress \
+  --contexts 2048,4096 --concurrencies 1,2,4 --repeat 3 --language en --out reports
 localbench lab-history
+localbench insights --language en --json
 ```
 
-Only the first benchmark uses synthetic data. For the other commands, start LM Studio or substitute your own local GGUF path. Managed MLX and Ollama accept serial text. Use a compatible vision server for images. Tool and agent tasks use simulated functions without executing model-generated code. A loopback service can log or forward input. Check its policies before sending sensitive data.
+| Goal | Lab options |
+| --- | --- |
+| Measure speed | `performance` separates time to first text, input and generation speeds where available, and end-to-end throughput. `--repeat` excludes warm-up waves. Metrics with at least two measured rounds get a 95% bootstrap interval. |
+| Find bottlenecks | `startup` times a fresh managed backend. `soak --duration 1800` exercises sustained use. `stress` reports aggregate tokens/s, errors and request P50/P95 at 1–16 concurrent requests per wave. Only stress sends concurrent requests. |
+| Compare models and runtimes | Repeat `--model` for a serial queue. Use `--quant-sweep` for quantizations, `--peer BACKEND=MODEL` for another runtime or `--auto-runtime` for name-based discovery. Check weights and workloads before attributing a difference. |
+| Compare inference settings | `--contexts` changes the target input length. `--concurrencies` requires `stress`. Managed GGUF supports `--kv-types` and `--draft` with a no-draft baseline. |
+| Test skills | The 1,512 built-in cases cover `math`, `logic`, `code`, `long`, `vision`, `tools`, `agent`, `hallucination`, `instruction`, `structured` JSON and multi-turn `memory`. Start with the default sample or use `--limit 0` for the full selected banks. |
+| Bring a dataset | Use `--suite custom --dataset examples/sample.jsonl` with the [sample](examples/sample.jsonl). `--format` supports 12 additional local formats including MMLU-Pro, C-Eval, GSM8K, BFCL, OCRBench and HumanEval. HumanEval and MBPP execution requires an isolated Docker judge and `--judge-image`. |
+| Evaluate retrieval | `embedding` and `reranker` measure Recall@1, mean reciprocal rank and speed on a small bilingual corpus. |
 
-[Lab guide](docs/lab.md#english) · [Backends](docs/endpoints.md#english) · [Task and JSONL formats](docs/tasks.md#english) · [Opt-in leaderboard](docs/community.md#english)
+For real runs, use managed MLX-LM, Ollama or GGUF, or connect to loopback LM Studio, llama.cpp, oMLX, Ollama API or another OpenAI-compatible service. Start LM Studio for the model list below. Substitute your installed GGUF path for the cache test.
+
+```sh
+localbench lab-discover
+localbench lab-models --backend lmstudio
+localbench lab --backend gguf --model "$HOME/Models/Example-8B-Q4_K_M.gguf" \
+  --suite performance --suite math --kv-types f16,q8_0 --repeat 5
+```
+
+Managed MLX and Ollama support serial single-turn text. Vision, embedding and reranking require compatible local services. Tools and agents call simulated functions. A loopback service can log or forward input. Check its policies before sending sensitive data.
+
+**Results and recovery.** Use `lab-show RUN_ID --language en --out reports` for offline HTML, CSV and JSON. Use `lab-resume RUN_ID` on eligible interrupted runs to keep completed rows and restart unfinished ones. Real runs sample host activity, including CPU, GPU, memory, thermals, power and bandwidth where available. `localbench telemetry --json` shows one sample. Missing readings stay unknown.
+
+**Chips & trends** compares matching workloads by chip, RAM, backend, model and quantization. Local results, explicitly trusted reviews and community submissions stay separate. With no measurements, recommendations screen weight sizes against memory without predicting speed. The community board works offline. `localbench community list --sync` explicitly reads public GitHub issues. Sharing is voluntary. Opening a prepared issue link sends its fields to GitHub and publishing requires a separate action.
+
+[Lab guide](docs/lab.md#english) · [Backends](docs/endpoints.md#english) · [Tasks and imports](docs/tasks.md#english) · [KV, draft and retrieval experiments](docs/experiments.md#english) · [Telemetry](docs/telemetry.md#english) · [Chips and recommendations](docs/insights.md#english) · [Community](docs/community.md#english)
 
 ### Try a classic benchmark
 
-In the app, click **载入合成示例** (Load demo), **生成预检清单** (Preflight), then **立即开始** (Start). Open a result from history to compare individual answers or export an offline report. The app and reports currently use Chinese labels.
+In **Test plan**, click **Load synthetic demo**, **Run preflight**, then **Start now**. Open a result from history to compare individual answers or export an offline report. Switch between English and Simplified Chinese in the sidebar.
 
 For Terminal, this optional alias points to the bundled CLI for the current shell session. Source installs already provide `localbench` in the activated environment.
 
@@ -63,7 +79,7 @@ localbench history
 Replace `RUN_ID` with the ID shown by `history`. Open the HTML file in `reports/` to inspect the evidence behind each result.
 
 ```sh
-localbench report RUN_ID --formats html,json --out reports
+localbench report RUN_ID --formats html,json --language en --out reports
 ```
 
 The [sample report](examples/studio.html) uses a virtual clock and simulated Python grading. Each configuration runs 73 fixed requests plus a simulated 30-minute test. A answers 44 of 45 correctly and B answers 30 of 30 correctly. Both pass the stability check. These results show how to read the report. Capacity, speed and safety thresholds on the M5 Ultra 512 GB target still need hardware validation.
@@ -132,9 +148,9 @@ During a run, Ctrl-C pauses and SIGTERM stops. Recovery checks resource ownershi
 
 ### History and privacy
 
-SQLite history lives at `~/.localbench/history.sqlite3`. Set `LOCALBENCH_HOME` to choose another directory. Protect the database and plans because they contain local model paths and run metadata. Prompts, raw answers and candidate code are excluded by default. Explicitly opt in with `plan --retain-raw` to save answers locally, then separately use `report --include-raw` for a distinct export containing them. HTML reports have no scripts or external assets.
+Classic history lives in `~/.localbench/history.sqlite3`. Lab history and recovery checkpoints live in `~/.localbench/lab.sqlite3`. Checkpoints may contain dataset paths and service URLs. Review model labels and device details before sharing reports. Set `LOCALBENCH_HOME` to choose another directory. Protect the database and plans because they contain local model paths and run metadata. Prompts, raw answers and candidate code are excluded by default. Explicitly opt in with `plan --retain-raw` to save answers locally, then separately use `report --include-raw` for a distinct export containing them. HTML reports have no scripts or external assets.
 
-Append `--json` to a subcommand for machine-readable output. Classic runs emit v2 events. Lab emits one JSON event per line. Exit code 0 means the command succeeded. Code 2 includes paused, blocked and incomplete runs. A wrong answer alone does not cause a process error.
+Append `--json` to a subcommand for machine-readable output. Classic runs emit v2 events. Lab emits one JSON event per line. Exit code 0 means the command succeeded. Code 2 includes paused, blocked and incomplete runs. Stopping Lab returns 130. A wrong answer alone does not cause a process error.
 
 ### Run from source
 
@@ -164,7 +180,7 @@ See the [macOS build guide](macOS/README.md#english), [design](LocalBench_Design
 
 LocalBench 用可重复的任务在 Apple Silicon 上测试本地语言和视觉模型，比较不同推理框架、模型规模和量化版本。报告分开展示响应时间、正确率、长文检索、运行稳定性和固定时间内的完成量。
 
-### 安装 v0.3.0
+### 安装 v0.4.0
 
 **仅适用于 Apple Silicon，需 macOS 15 或更新版本。** 下载 [LocalBench-arm64.dmg](https://github.com/FLAMINGOFF/LocalBench/releases/latest/download/LocalBench-arm64.dmg) 和同一版本的 [SHA-256 校验文件](https://github.com/FLAMINGOFF/LocalBench/releases/latest/download/LocalBench-arm64.dmg.sha256)。安装包内含 SwiftUI 客户端、命令行、CPython、psutil、llama.cpp b13171、MLX-LM 0.32.2 及其 MLX 依赖，无需另装或配置 Python。
 
@@ -176,32 +192,48 @@ LocalBench 用可重复的任务在 Apple Silicon 上测试本地语言和视觉
 
 ### 评测实验室
 
-打开侧栏的**评测实验室**，选择后端，按顺序添加模型，再勾选一项或多项测试。保留默认合成模型即可体验。结果对比、历史、HTML/JSON 导出和自愿参与的社区榜单都在此页。原有**测试计划**保留前台校准、双模型对照与定时执行。
+从**首页 → 体验合成回放**开始，无需准备模型。在**评测实验室 → 新建评测**选择后端，按顺序添加模型并勾选套件。经典的双模型对照、前台校准和定时运行在**测试计划**中。
 
-| 目标 | 操作与指标 |
-| --- | --- |
-| 独立测速 | `performance` 分开显示首段正文等待、可获得的输入与生成速度、端到端吞吐量。 |
-| 批量对比 | 多次指定 `--model` 建立串行队列。`--quant-sweep` 按名称寻找相同规模的量化版本，以首个完成的模型为基准。解读差异前请核对模型身份与实际负载。 |
-| 评估波动 | `--repeat` 指定正式轮数，不计预热。至少两轮有数据时给出均值的 95% 自助法置信区间。 |
-| 专项能力 | 数学 `math`、逻辑 `logic`、代码 `code`、多目标检索与跨段推理 `long`、视觉 `vision`、工具调用 `tools`、多步任务 `agent`、[自定义 JSONL](examples/sample.jsonl) `custom`。 |
-| 并发压力 | `stress` 每轮并发 1 至 16 个请求，统计总吞吐量、错误率与请求延迟 P50/P95。 |
-| 运行后端 | 受管 MLX-LM、Ollama、GGUF，或连接本机 LM Studio、llama.cpp、oMLX、Ollama API 和其他 OpenAI 兼容服务。 |
+在终端试跑上下文和并发扫描。从源码安装的用户可跳过别名设置。演示使用合成数据，仅用于熟悉流程与报告。
 
 ```sh
 alias localbench='/Applications/LocalBench.app/Contents/MacOS/localbench'
-localbench lab --backend demo --model demo:a --quant-sweep --suite performance --suite math --suite stress --repeat 5 --out reports
-localbench lab-models --backend lmstudio
-localbench lab --backend gguf --model "$HOME/Models/Example-8B-Q4_K_M.gguf" --quant-sweep --repeat 5
+localbench lab --backend demo --model demo:a --suite performance --suite stress \
+  --contexts 2048,4096 --concurrencies 1,2,4 --repeat 3 --language zh --out reports
 localbench lab-history
+localbench insights --language zh --json
 ```
 
-第一条评测用合成数据。其他示例需先启动 LM Studio 或换成本机 GGUF 路径。受管 MLX 与 Ollama 支持串行文本，图片题请连接支持视觉的本机服务。工具和多步任务采用模拟函数，不执行模型生成的代码。本机服务可能记录或转发输入，发送敏感内容前请先确认服务设置。
+| 目标 | 操作与指标 |
+| --- | --- |
+| 独立测速 | `performance` 分开显示首段正文等待、可获得的输入与生成速度以及端到端吞吐量。`--repeat` 指定正式轮数，不计预热。至少两轮有数据时给出均值的 95% 自助法置信区间。 |
+| 排查瓶颈 | `startup` 测量受管后端重新启动的耗时。`soak --duration 1800` 做持续测试。仅 `stress` 并行发请求，每轮并发 1 至 16 个，统计总吞吐量、错误率和请求延迟 P50/P95。 |
+| 比较模型和框架 | 多次指定 `--model` 建立串行队列。`--quant-sweep` 寻找量化版本，`--peer BACKEND=MODEL` 指定对照框架，`--auto-runtime` 按名称自动发现。解释差异前请核对权重与负载。 |
+| 比较推理参数 | `--contexts` 改变目标输入长度，`--concurrencies` 需搭配 `stress`。受管 GGUF 支持 `--kv-types` 切换缓存精度，`--draft` 同时测试有无草稿模型。 |
+| 专项能力 | 内置 1,512 题，覆盖数学 `math`、逻辑 `logic`、代码 `code`、长文 `long`、视觉 `vision`、工具 `tools`、多步任务 `agent`、幻觉 `hallucination`、指令遵循 `instruction`、结构化 JSON `structured` 和多轮记忆 `memory`。默认抽取小样本，`--limit 0` 运行所选题库全部题目。 |
+| 导入题库 | 用 `--suite custom --dataset examples/sample.jsonl` 试跑[示例](examples/sample.jsonl)。`--format` 另支持 MMLU-Pro、C-Eval、GSM8K、BFCL、OCRBench、HumanEval 等 12 种本地格式。HumanEval 和 MBPP 执行判题需隔离的 Docker 环境与 `--judge-image`。 |
+| 检索效果 | `embedding` 和 `reranker` 在小型中英文语料上测量 Recall@1、平均倒数排名和速度。 |
 
-[实验室指南](docs/lab.md#简体中文) · [后端配置](docs/endpoints.md#简体中文) · [专项题与 JSONL 格式](docs/tasks.md#简体中文) · [自愿参与的社区榜单](docs/community.md#简体中文)
+实测可选受管 MLX-LM、Ollama、GGUF，或连接本机 LM Studio、llama.cpp、oMLX、Ollama API 和其他 OpenAI 兼容服务。下方查询模型列表需先启动 LM Studio，缓存对比需换成本机已有的 GGUF 路径。
+
+```sh
+localbench lab-discover
+localbench lab-models --backend lmstudio
+localbench lab --backend gguf --model "$HOME/Models/Example-8B-Q4_K_M.gguf" \
+  --suite performance --suite math --kv-types f16,q8_0 --repeat 5
+```
+
+受管 MLX 和 Ollama 支持串行单轮文本。视觉、向量和重排需连接支持相应模型的本机服务。工具和多步任务调用模拟函数。本机服务可能记录或转发输入，发送敏感内容前请先确认服务设置。
+
+**结果与恢复**　用 `lab-show RUN_ID --language zh --out reports` 导出离线 HTML、CSV 和 JSON。中断后有恢复记录的任务可用 `lab-resume RUN_ID` 保留已完成行，重新运行未完成行。实测时根据设备支持情况采集 CPU、GPU、内存、温度、功耗与带宽。`localbench telemetry --json` 可查看一次采样，缺失值保留为未知。
+
+**芯片与趋势**　按芯片、内存、后端、模型和量化筛选可比负载。分开展示本机实测、显式信任的复核记录和社区自报。没有实测时仅根据内存初筛权重规模，不预测速度。社区榜单可离线使用。执行 `localbench community list --sync` 才主动读取 GitHub 公开议题。成绩自愿分享，打开预填链接会把相应字段发送给 GitHub，公开发布需另行提交。
+
+[实验室指南](docs/lab.md#简体中文) · [后端配置](docs/endpoints.md#简体中文) · [题库与导入](docs/tasks.md#简体中文) · [KV、推测解码与检索实验](docs/experiments.md#简体中文) · [设备遥测](docs/telemetry.md#简体中文) · [芯片与模型建议](docs/insights.md#简体中文) · [社区榜单](docs/community.md#简体中文)
 
 ### 经典测试演示
 
-打开应用，依次点击**载入合成示例**、**生成预检清单**、**立即开始**。在历史记录中选择结果，可查看同题判定依据或导出离线报告。客户端和报告目前使用中文。
+在**测试计划**中依次点击**载入合成示例**、**生成预检清单**、**立即开始**。在历史记录中选择结果，可查看同题判定依据或导出离线报告。可在侧栏切换简体中文和英语。
 
 如需使用终端，可为当前会话设置以下别名。若从源码安装并已激活虚拟环境，请跳过别名设置。
 
@@ -286,9 +318,9 @@ localbench repeat RUN_ID --seed 73
 
 ### 历史与隐私
 
-SQLite 历史存放在 `~/.localbench/history.sqlite3`，可用 `LOCALBENCH_HOME` 更换目录。数据库和计划包含本地模型路径及运行信息，请妥善保管。默认不存提示词、回答原文或候选源码。需回看时用 `plan --retain-raw` 主动保留回答，再用 `report --include-raw` 单独导出。含原文的报告使用不同文件名。HTML 无脚本、无外部资源。
+经典历史存放在 `~/.localbench/history.sqlite3`，实验室历史与恢复记录存放在 `~/.localbench/lab.sqlite3`，可用 `LOCALBENCH_HOME` 更换目录。恢复记录可能包含题库路径和服务地址。分享报告前请检查模型名称和设备信息。数据库和计划包含本地模型路径及运行信息，请妥善保管。默认不存提示词、回答原文或候选源码。需回看时用 `plan --retain-raw` 主动保留回答，再用 `report --include-raw` 单独导出。含原文的报告使用不同文件名。HTML 无脚本、无外部资源。
 
-各子命令可在末尾加 `--json`。经典运行逐行刷新 v2 事件，实验室逐行输出 JSON 事件。退出码 0 表示命令成功，2 包括暂停、被阻止或未完成。单题答错不会导致进程报错。
+各子命令可在末尾加 `--json`。经典运行逐行刷新 v2 事件，实验室逐行输出 JSON 事件。退出码 0 表示命令成功，2 包括暂停、被阻止或未完成。实验室手动停止返回 130。单题答错不会导致进程报错。
 
 ### 从源码运行
 

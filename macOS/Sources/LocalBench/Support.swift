@@ -29,7 +29,10 @@ extension Workspace {
         var draft = LabDraft()
         draft.choose(backend)
         if let url { draft.endpoint = url }
-        if let model { draft.add(model) }
+        if let model {
+            draft.models = []
+            draft.add(model)
+        }
         labDiscovered = discovered.first { $0.backend == backend.rawValue }?.models ?? []
         labDraft = draft
         labTab = .setup

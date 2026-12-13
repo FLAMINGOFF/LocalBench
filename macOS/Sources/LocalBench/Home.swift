@@ -124,7 +124,9 @@ struct HomePage: View {
                         Text(tr("超出预算", "Over budget")).foregroundStyle(.orange)
                     } else if let backend = LabBackend(rawValue: item.backend) {
                         Button(tr("选择", "Select")) {
-                            let local = app.models.first { $0.name == item.model || $0.name.hasSuffix("/" + item.model) }
+                            let local = app.models.first {
+                                $0.backend == item.backend && ($0.name == item.model || $0.name.hasSuffix("/" + item.model))
+                            }
                             let file = backend == .mlx || backend == .gguf
                             app.selectLab(backend, model: local?.name ?? (file ? nil : item.model))
                         }

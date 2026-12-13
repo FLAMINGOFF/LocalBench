@@ -235,8 +235,8 @@ private struct LabSuites: View {
             }
             if app.labDraft.experiments.format == "jsonl" {
                 Text(tr("每行一个 JSON 对象。可选 exact、contains、any_of、json 或 number 评分。", "One JSON object per line. Grading options include exact, contains, any_of, json and number."))
-                .font(.caption).foregroundStyle(.secondary)
-            Text(verbatim: #"{"id":"one","prompt":"2+2?","expected":"4","rubric":"exact"}"#)
+                    .font(.caption).foregroundStyle(.secondary)
+                Text(verbatim: #"{"id":"one","prompt":"2+2?","expected":"4","rubric":"exact"}"#)
                     .font(.caption.monospaced()).textSelection(.enabled)
             } else {
                 Text(tr("请使用已获授权并下载到本机的题库。不会自动下载。", "Use authorized datasets saved on this Mac. Files are never downloaded automatically."))
@@ -292,7 +292,7 @@ private struct LabOptions: View {
                 input(tr("种子", "Seed"), value: $app.labDraft.seed)
                 input(tr("超时（秒）", "Timeout (s)"), value: $app.labDraft.timeout)
             }
-            Text(tr("预热和目标输入仅用于性能与压力测试。实际 token 数以服务返回为准。", "Warmup and target input apply to inference and stress tests. Actual counts come from the service."))
+            Text(tr("扫描上下文时按各档长度调整目标输入。实际 token 数以服务返回为准。", "Context sweeps adjust target input to each window. Actual token counts come from the service."))
                 .font(.caption).foregroundStyle(.secondary)
             Text(tr("多次重复可查看均值与 95% 置信区间。长文检索的输出上限为 256 token。", "Repeat runs for means and 95% confidence intervals. Long-context output is limited to 256 tokens."))
                 .font(.caption).foregroundStyle(.secondary)

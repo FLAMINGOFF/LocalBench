@@ -150,27 +150,51 @@ struct LabCommunity: View {
 
     @ViewBuilder
     private func results(_ board: CommunityBoard) -> some View {
-        let entries = board.results(cohort: cohort, search: search)
-        HStack(spacing: 12) {
-            Picker(tr("同组条件", "Comparison group"), selection: $cohort) {
-                ForEach(board.cohorts) { item in
-                    Text(item.model + " · " + labBackend(item.backend) + " · " + String(item.cohort.prefix(6)))
-                        .tag(item.cohort)
+        let groups: [CommunityEntry] = board.cohorts
+        let entries: [CommunityEntry] = board.results(cohort: cohort, search: search)
+        filters(groups)
+        if let group = groups.first(where: { $0.cohort == cohort }) {
+            groupDetails(group)
+        }
+        rankedRows(entries)
+    }
+
+    private func groupTitle(_ item: CommunityEntry) -> String {
+        let backend = labBackend(item.backend)
+        let identifier = String(item.cohort.prefix(6))
+        return "\(item.model) · \(backend) · \(identifier)"
+    }
+
+    private func filters(_ groups: [CommunityEntry]) -> some View {
+        let title = tr("同组条件", "Comparison group")
+        return HStack(spacing: 12) {
+            Picker(title, selection: $cohort) {
+                ForEach(groups) { item in
+                    Text(verbatim: groupTitle(item)).tag(item.cohort)
                 }
             }
-            .labelsHidden().accessibilityLabel(tr("同组条件", "Comparison group"))
+            .labelsHidden().accessibilityLabel(Text(verbatim: title))
             TextField(tr("搜索模型、芯片或入口", "Search model, chip or backend"), text: $search)
                 .textFieldStyle(.roundedBorder).frame(maxWidth: 200)
         }
-        if let group = board.cohorts.first(where: { $0.cohort == cohort }) {
-            Text(group.cohortLabel).font(.caption).foregroundStyle(.secondary)
+    }
+
+    private func groupDetails(_ group: CommunityEntry) -> some View {
+        let parameters = group.quantization.map { $0 + " · " } ?? ""
+        return VStack(alignment: .leading, spacing: 4) {
+            Text(verbatim: group.cohortLabel)
             if let observed = group.observed {
-                Text([group.quantization, observed].compactMap { $0 }.joined(separator: " · "))
-                    .font(.caption).foregroundStyle(.secondary)
+                Text(verbatim: parameters + observed)
             }
-        }
-        Text(tr("按同组平均生成速度排名 · \(entries.count) 条记录 · 搜索保留原排名", "Ranked by average generation speed within this group · \(entries.count) results · Search preserves ranks"))
-            .font(.caption).foregroundStyle(.secondary)
+        }.font(.caption).foregroundStyle(.secondary)
+    }
+
+    @ViewBuilder
+    private func rankedRows(_ entries: [CommunityEntry]) -> some View {
+        let count = entries.count
+        let subtitle = tr("按同组平均生成速度排名 · \(count) 条记录 · 搜索保留原排名",
+                          "Ranked by average generation speed within this group · \(count) results · Search preserves ranks")
+        Text(verbatim: subtitle).font(.caption).foregroundStyle(.secondary)
         if entries.isEmpty {
             Button(tr("没有匹配项，清除搜索条件", "No matches. Clear search")) { search = "" }.buttonStyle(.link)
         } else {

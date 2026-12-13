@@ -155,9 +155,9 @@ private struct LabRunning: View {
                 LabTelemetryView()
                 if !live.resuming {
                     Panel(tr("执行计划", "Run plan"), icon: "list.number") {
-                    Text(app.labDraft.models.joined(separator: "  →  ")).textSelection(.enabled)
-                    Text(tr("各模型依次执行。只有并发压力评测会同时发送多个请求。", "Models run one at a time. Only the stress suite sends multiple requests at once."))
-                        .foregroundStyle(.secondary)
+                        Text(app.labDraft.models.joined(separator: "  →  ")).textSelection(.enabled)
+                        Text(tr("各模型依次执行。只有并发压力评测会同时发送多个请求。", "Models run one at a time. Only the stress suite sends multiple requests at once."))
+                            .foregroundStyle(.secondary)
                     }
                 }
             }.padding(22)

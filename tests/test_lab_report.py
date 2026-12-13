@@ -254,3 +254,33 @@ class LabReportTests(unittest.TestCase):
             "47.0%",
         ):
             self.assertIn(token, result)
+
+    def test_radar_uses_observed_token_counts(self):
+        def result(model, speed, first, total, output):
+            return measured(
+                model,
+                "performance",
+                [
+                    {
+                        "repeat": 1,
+                        "status": "ok",
+                        "calls": [
+                            {
+                                "prompt_tokens": 64,
+                                "completion_tokens": output,
+                                "generation_tps": speed,
+                                "generation_source": "backend",
+                                "ttft_s": first,
+                                "total_s": total,
+                            }
+                        ],
+                    }
+                ],
+            )
+
+        a = result("A", 2, 1, 8, 32)
+        b = result("B", 1, 2, 4, 32)
+        output = page(a, b)
+        self.assertIn('id="radar"', output)
+        self.assertIn("50.0%", output)
+        self.assertNotIn('id="radar"', page(a, result("B", 1, 2, 4, 31)))

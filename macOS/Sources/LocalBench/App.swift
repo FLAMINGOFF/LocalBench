@@ -7,14 +7,15 @@ import SwiftUI
 struct LocalBenchApp: App {
     @NSApplicationDelegateAdaptor(Workspace.self) private var workspace
 
+    @AppStorage("appLanguage") private var language = "zh"
     @AppStorage("menuExtra") private var menuExtra = true
 
     var body: some Scene {
         Window("LocalBench", id: "main") {
             Dashboard()
                 .environmentObject(workspace)
-                .environment(\.locale, Locale(identifier: workspace.language))
-                .id(workspace.language)
+                .environment(\.locale, Locale(identifier: language))
+                .id(language)
                 .frame(minWidth: 1000, minHeight: 670)
                 .tint(.teal)
         }
@@ -201,21 +202,58 @@ struct Metric: View {
 }
 
 func label(_ key: String) -> String {
-    let names: [String: String] = [
-        "ok": tr("可尝试", "Ready"), "high": tr("高风险", "High risk"), "near": tr("接近上限", "Near limit"), "blocked": tr("阻止", "Blocked"),
-        "pass": tr("通过", "Pass"), "fail": tr("未通过", "Fail"), "unverified": tr("未验证", "Unverified"), "untested": tr("未测", "Untested"),
-        "na": tr("不适用", "N/A"), "complete": tr("已完成", "Complete"), "completed": tr("已完成", "Complete"), "incomplete": tr("未完成", "Incomplete"),
-        "paused": tr("暂停", "Paused"), "stopped": tr("已停止", "Stopped"), "interrupted": tr("已中断", "Interrupted"), "running": tr("运行中", "Running"),
-        "error": tr("错误", "Error"), "partial": tr("部分完成", "Partial"), "scheduled": tr("待执行", "Scheduled"), "expired": tr("已过期", "Expired"), "failed": tr("故障", "Failed"), "cancelled": tr("已取消", "Cancelled"),
-        "first": tr("首跑", "First run"), "warmup": tr("预热", "Warmup"), "short": tr("短测", "Short test"), "zh": tr("中文", "Chinese"), "python": "Python",
-        "document": tr("同文档测速", "Same-document speed"), "retrieval": tr("长文检索", "Long context"), "soak": tr("持续测试", "Endurance"), "done": tr("完成", "Done"), "skipped": tr("跳过", "Skipped"),
-        "dispatch": tr("派题", "Dispatch"), "result": tr("判定完成", "Graded"), "verified": tr("已验证", "Verified"), "prefill": tr("读入", "Prefill"),
-        "session_start": tr("启动", "Starting"), "session_end": tr("运行结束", "Run ended"), "first_text": tr("收到正文", "First text"),
-        "soak_start": tr("持续测试开始", "Endurance started"), "soak_end": tr("持续测试结束", "Endurance ended"), "locked": tr("已锁定", "Locked"),
-        "normal": tr("正常", "Normal"), "warning": tr("预警", "Warning"), "critical": tr("紧急", "Critical"), "pending": tr("待判", "Pending"),
-        "tail": tr("等待最后一题", "Waiting for last item"), "soak_tail": tr("等待最后一题", "Waiting for last item"), "": tr("待确认", "To confirm")
-    ]
-    return names[key] ?? key
+    switch key {
+    case "ok": return tr("可尝试", "Ready")
+    case "high": return tr("高风险", "High risk")
+    case "near": return tr("接近上限", "Near limit")
+    case "blocked": return tr("阻止", "Blocked")
+    case "pass": return tr("通过", "Pass")
+    case "fail": return tr("未通过", "Fail")
+    case "unverified": return tr("未验证", "Unverified")
+    case "untested": return tr("未测", "Untested")
+    case "na": return tr("不适用", "N/A")
+    case "complete": return tr("已完成", "Complete")
+    case "completed": return tr("已完成", "Complete")
+    case "incomplete": return tr("未完成", "Incomplete")
+    case "paused": return tr("暂停", "Paused")
+    case "stopped": return tr("已停止", "Stopped")
+    case "interrupted": return tr("已中断", "Interrupted")
+    case "running": return tr("运行中", "Running")
+    case "error": return tr("错误", "Error")
+    case "partial": return tr("部分完成", "Partial")
+    case "scheduled": return tr("待执行", "Scheduled")
+    case "expired": return tr("已过期", "Expired")
+    case "failed": return tr("故障", "Failed")
+    case "cancelled": return tr("已取消", "Cancelled")
+    case "first": return tr("首跑", "First run")
+    case "warmup": return tr("预热", "Warmup")
+    case "short": return tr("短测", "Short test")
+    case "zh": return tr("中文", "Chinese")
+    case "python": return "Python"
+    case "document": return tr("同文档测速", "Same-document speed")
+    case "retrieval": return tr("长文检索", "Long context")
+    case "soak": return tr("持续测试", "Endurance")
+    case "done": return tr("完成", "Done")
+    case "skipped": return tr("跳过", "Skipped")
+    case "dispatch": return tr("派题", "Dispatch")
+    case "result": return tr("判定完成", "Graded")
+    case "verified": return tr("已验证", "Verified")
+    case "prefill": return tr("读入", "Prefill")
+    case "session_start": return tr("启动", "Starting")
+    case "session_end": return tr("运行结束", "Run ended")
+    case "first_text": return tr("收到正文", "First text")
+    case "soak_start": return tr("持续测试开始", "Endurance started")
+    case "soak_end": return tr("持续测试结束", "Endurance ended")
+    case "locked": return tr("已锁定", "Locked")
+    case "normal": return tr("正常", "Normal")
+    case "warning": return tr("预警", "Warning")
+    case "critical": return tr("紧急", "Critical")
+    case "pending": return tr("待判", "Pending")
+    case "tail": return tr("等待最后一题", "Waiting for last item")
+    case "soak_tail": return tr("等待最后一题", "Waiting for last item")
+    case "": return tr("待确认", "To confirm")
+    default: return key
+    }
 }
 
 func memory(_ bytes: Double?) -> String {

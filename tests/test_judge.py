@@ -170,3 +170,31 @@ class JudgeTests(unittest.TestCase):
             self.assertEqual(verdict["reason"], expected)
             self.assertTrue(verdict["released"])
             self.assertTrue(all(judge.recover(r) for r in registered))
+
+    @unittest.skipUnless(os.environ.get("LOCALBENCH_TEST_IMAGE"), "requires a pinned local Docker image with cgroups")
+    def test_t11_imported_assertions_container_integration(self):
+        image = os.environ["LOCALBENCH_TEST_IMAGE"]
+        judge.check(image)
+        fixtures = [
+            ("HumanEval", "bounds",
+             "def check(candidate):\n"
+             "    assert candidate([3, -2, 5]) == (-2, 5)\n"
+             "    assert candidate([7]) == (7, 7)",
+             "def bounds(xs):\n    return (min(xs), max(xs))"),
+            ("MBPP", "describe",
+             "assert describe((1.5, 2.5)) == {'size': 2, 'first': 1.5}\n"
+             "assert describe(()) == {'size': 0, 'first': None}",
+             "def describe(xs):\n    return {'size': len(xs), 'first': xs[0] if xs else None}"),
+        ]
+        for suite, name, checks, correct in fixtures:
+            for source, status in [(correct, "pass"), (f"def {name}(xs):\n    return None", "fail")]:
+                with self.subTest(suite=suite, expected=status):
+                    registered = []
+                    verdict = judge.grade_assertions(name, checks, suite == "HumanEval",
+                                                     source, image, registered.append)
+                    self.assertEqual(verdict["status"], status, verdict)
+                    self.assertEqual(verdict["tests"], 2)
+                    self.assertEqual(verdict["cases"], [] if status == "pass" else [1, 2])
+                    self.assertTrue(verdict["released"])
+                    self.assertTrue(registered[-1]["container_id"])
+                    self.assertTrue(all(judge.recover(r) for r in registered))

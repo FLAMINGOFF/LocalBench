@@ -54,6 +54,18 @@ struct LabResults: View {
         }
     }
 
+    private func experimentNotes(_ config: LabSettings) -> String {
+        var details: [String] = []
+        if let widths = config.concurrencies { details.append(tr("并发 ", "Concurrency ") + widths) }
+        if let kv = config.kvTypes { details.append("KV " + kv) }
+        if config.speculative == true { details.append(tr("推测解码对比", "Speculative decoding")) }
+        if let format = config.format { details.append(format.uppercased()) }
+        if let duration = config.duration, report.suites.contains("soak") {
+            details.append(tr("持续测试 ", "Endurance ") + String(duration) + " s")
+        }
+        return details.joined(separator: " · ")
+    }
+
     private var heading: some View {
         VStack(alignment: .leading, spacing: 10) {
             HStack {
@@ -64,13 +76,19 @@ struct LabResults: View {
             }
             if let config = report.settings {
                 HStack {
-                    if let context = config.context { Text(tr("上下文 \(context)", "Context \(context)")) }
+                    if let values = config.contexts {
+                        Text(tr("上下文 ", "Contexts ") + values).lineLimit(1).help(values)
+                    } else if let context = config.context { Text(tr("上下文 \(context)", "Context \(context)")) }
                     if let runs = config.repeat { Text(tr("重复 \(runs) 次", "\(runs) repeats")) }
                     if let seed = config.seed { Text(tr("种子 ", "Seed ") + String(seed)) }
                     if report.quantSweep == true { Text(tr("量化对比", "Quantization sweep")) }
                     Spacer()
                     if let version = report.version { Text("v" + version) }
                 }.font(.callout).foregroundStyle(.secondary)
+                let variants = experimentNotes(config)
+                if !variants.isEmpty {
+                    Text(variants).font(.callout).foregroundStyle(.secondary)
+                }
             }
             if !app.labImported && report.status != "complete"
                 && app.labHistory.first(where: { $0.id == report.run })?.resumable == true {

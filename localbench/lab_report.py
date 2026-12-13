@@ -421,6 +421,106 @@ def _monitor(row):
     )
 
 
+def _radar(rows, suites):
+    """Use only axes where all models have a measured, matched comparison."""
+    palette = ("#008575", "#5954be", "#c66b00", "#ba3778", "#2365be", "#893da6")
+    models = list(dict.fromkeys(row["model"] for row in rows))
+    if not 2 <= len(models) <= len(palette):
+        return ""
+    axes = []
+    for suite in suites:
+        members = {
+            row["model"]: row
+            for row in rows
+            if row["suite"] == suite
+            and row["status"] == "complete"
+            and not row.get("unverified")
+            and not row.get("errors")
+        }
+        if len(members) != len(models):
+            continue
+        base = next(iter(members.values()))
+        if not base.get("workload") or any(
+            (r.get("comparison") or {}).get("baseline") != base["model"]
+            or (r.get("comparison") or {}).get("identical_workload") is not True
+            or r.get("workload") != base["workload"]
+            for r in members.values()
+            if r is not base
+        ):
+            continue
+        keys = {
+            "performance": ["generation_tps", "ttft_s", "total_s"],
+            "stress": ["throughput_tps"],
+        }.get(suite, ["accuracy"])
+        for key in keys:
+            if any(
+                key not in r["comparison"]["metrics"]
+                for r in members.values()
+                if r is not base
+            ):
+                continue
+            values = [members[m]["metrics"].get(key, {}).get("mean") for m in models]
+            if not all(_valid(v) and v >= 0 for v in values):
+                continue
+            if key == "accuracy":
+                label = _label(suite, _SUITES)
+                if max(values) > 1:
+                    continue
+            elif key.endswith("_s"):
+                if min(values) <= 0:
+                    continue
+                label = _label(key)
+                values = [min(values) / v for v in values]
+            else:
+                if not max(values):
+                    continue
+                label = _label(key)
+                values = [v / max(values) for v in values]
+            axes.append((label, values))
+    if len(axes) < 3:
+        return ""
+
+    def point(i, factor):
+        angle = math.tau * i / len(axes) - math.pi / 2
+        return (
+            160 + 130 * factor * math.cos(angle),
+            160 + 130 * factor * math.sin(angle),
+        )
+
+    def polygon(values, color, fill="none"):
+        coords = " ".join(
+            "{:.2f},{:.2f}".format(*point(i, v)) for i, v in enumerate(values)
+        )
+        return f'<polygon points="{coords}" stroke="{color}" stroke-width="2" fill="{fill}" fill-opacity=".1"/>'
+
+    plot = [polygon([f] * len(axes), "#d6e8e5") for f in (0.25, 0.5, 0.75, 1)]
+    for i in range(len(axes)):
+        x, y = point(i, 1.13)
+        plot.append(
+            f'<text x="{x:.2f}" y="{y:.2f}" text-anchor="middle" dominant-baseline="middle">{i + 1}</text>'
+        )
+    legend = []
+    for j, model in enumerate(models):
+        color = palette[j]
+        plot.append(polygon([vs[j] for _, vs in axes], color, color))
+        legend.append(f'<span style="color:{color}">●</span> {_text(model)}')
+    table = _table(
+        [_t("相对值", "Normalized"), *legend],
+        [
+            [f"{i + 1} · {name}", *(_num(v, 1, percent=True) for v in values)]
+            for i, (name, values) in enumerate(axes)
+        ],
+    )
+    note = _t(
+        "仅展示每个模型均完成并且匹配的指标。外圈表示通过率 100% 或本组最佳性能。耗时按最短耗时与当前耗时之比表示。",
+        "Only matched, complete results appear. The outer ring marks 100% accuracy or the best observed performance. Latencies use the fastest time divided by each time.",
+    )
+    return (
+        f'<section id="radar"><h2>{_t("多模型雷达图", "Model radar")}</h2><div class="sweep">'
+        f'<svg aria-hidden="true" viewBox="0 0 320 320">{"".join(plot)}</svg>{table}</div><p>{note}</p></section>'
+    )
+
+
 def _curves(curves):
     if not curves:
         return ""
@@ -639,6 +739,10 @@ def _render(report):
         _section(s, [r for r in rows if r["suite"] == s], i)
         for i, s in enumerate(suites)
     )
+    radar = _radar(rows, suites)
+    if radar:
+        links += f'<a href="#radar">{_t("多模型雷达图", "Model radar")}</a>'
+        sections = radar + sections
     if report.get("curves"):
         links += f'<a href="#curves">{_t("参数曲线", "Parameter sweeps")}</a>'
         sections += _curves(report["curves"])
