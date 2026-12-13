@@ -108,7 +108,7 @@ def _validate(args):
     if args.format and not args.dataset:
         raise ValueError("--format 需要 --dataset")
     if args.judge_image and "coding" not in args.suite and args.format not in ("humaneval", "mbpp", "evalplus", "livecodebench"):
-        raise ValueError("--judge-image 仅适用于 HumanEval、MBPP、EvalPlus 或 LiveCodeBench")
+        raise ValueError("--judge-image 仅适用于 coding、HumanEval、MBPP、EvalPlus 或 LiveCodeBench")
     if args.limit is not None and not 0 <= args.limit <= 100000:
         raise ValueError("--limit 必须非负且不超过 100000")
     if "long" in args.suite and args.output_tokens > 256:
@@ -128,8 +128,8 @@ def _validate(args):
     if len(args.judge_peer) != len(args.judge_peer_url) or len(args.judge_peer) > 4:
         raise ValueError("Use one --judge-peer-url for each of up to four additional judges")
     for peak in (args.peak_tflops, args.peak_gbps):
-        if peak is not None and not (math.isfinite(peak) and 0 < peak <= 1_000_000):
-            raise ValueError("Peak capacity must be positive and no greater than 1,000,000")
+        if peak is not None and not (math.isfinite(peak) and 1e-6 <= peak <= 1_000_000):
+            raise ValueError("Peak capacity must be in [0.000001, 1,000,000]")
     if args.judge_url and not args.judge_model:
         raise ValueError("--judge-url 需要 --judge-model")
     if args.judge_model:

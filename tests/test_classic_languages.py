@@ -66,7 +66,7 @@ class ClassicLanguagesTests(unittest.TestCase):
                 self.assertIn(f'<html lang="{lang}">', page)
                 for label in labels:
                     self.assertIn(label, page)
-                evidence = re.compile("<pre>.*?</pre>", re.S)
+                evidence = re.compile("<pre>.*?</pre>", re.DOTALL)
                 self.assertEqual(evidence.findall(english), evidence.findall(page))
                 visible = evidence.sub("", page)
                 self.assertNotIn("First visible text", visible)

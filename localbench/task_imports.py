@@ -27,9 +27,26 @@ FORMATS = (
     "bfcl",
     "mmbench",
     "ocrbench",
-    "gpqa-diamond", "bbh", "arc", "hellaswag", "aime", "imo", "olympiadbench",
-    "evalplus", "livecodebench", "swe-bench-verified", "ifeval", "longbench-v2",
-    "infinitebench", "mmmu", "mathvista", "docvqa", "mteb", "beir", "truthfulqa", "halueval",
+    "gpqa-diamond",
+    "bbh",
+    "arc",
+    "hellaswag",
+    "aime",
+    "imo",
+    "olympiadbench",
+    "evalplus",
+    "livecodebench",
+    "swe-bench-verified",
+    "ifeval",
+    "longbench-v2",
+    "infinitebench",
+    "mmmu",
+    "mathvista",
+    "docvqa",
+    "mteb",
+    "beir",
+    "truthfulqa",
+    "halueval",
 )
 _MIB = 1 << 20
 
@@ -67,8 +84,8 @@ def _rows(file, ext):
             # Some BFCL releases use .json for newline-delimited records.
             file.seek(0)
         else:
-            if isinstance(obj,dict) and isinstance(obj.get("examples"),list):
-                obj=obj["examples"]
+            if isinstance(obj, dict) and isinstance(obj.get("examples"), list):
+                obj = obj["examples"]
             if isinstance(obj, dict) and isinstance(obj.get("data"), list):
                 obj = obj["data"]
             yield from obj if isinstance(obj, list) else [obj]
@@ -141,6 +158,14 @@ def _choice(row):
     if not 2 <= len(options) <= 26:
         raise ValueError
     answer = row.get("answer", row.get("Answer", row.get("answer_index")))
+    if (
+        "answer_index" in row
+        and "answer" not in row
+        and "Answer" not in row
+        and isinstance(answer, str)
+        and answer.isdecimal()
+    ):
+        answer = int(answer)
     if type(answer) is int and 0 <= answer < len(options):
         answer = letters[answer]
     answer = _text(answer).upper()
@@ -324,7 +349,7 @@ def _convert(row, fmt):
         return dict(prompt=prompt + "\nOnly the final answer.", expected=_list(row["answers"]), rubric="qa")
     if fmt == "ruler":
         return dict(prompt=_text(row["input"]), expected=_list(row["outputs"]), rubric="ruler")
-    return convert(row,fmt)
+    return convert(row, fmt)
 
 
 def load(dataset, fmt, image, png_check, jpeg_check):
@@ -345,24 +370,31 @@ def load(dataset, fmt, image, png_check, jpeg_check):
             for index, row in enumerate(_rows(file, ext), 1):
                 if not isinstance(row, dict) or index > 250000:
                     raise ValueError
-                if fmt=="rag":
+                if fmt == "rag":
                     from .task_retrieval import imported
-                    case=imported(row,root)
+
+                    case = imported(row, root)
                 else:
                     case = _convert(row, fmt)
                 if fmt in ("ocrbench", "mmbench"):
                     case["images"] = [_visual(row, root, image, png_check, jpeg_check)]
-                if fmt in ("mmmu","mathvista","docvqa"):
-                    cells = [row[k] for k in ("image","image_path",*[f"image_{n}" for n in range(1,8)]) if row.get(k)]
-                    if not cells or len(cells)>7:
+                if fmt in ("mmmu", "mathvista", "docvqa"):
+                    cells = [
+                        row[k]
+                        for k in ("image", "image_path", *[f"image_{n}" for n in range(1, 8)])
+                        if row.get(k)
+                    ]
+                    if not cells or len(cells) > 7:
                         raise ValueError
-                    case["images"]=[_visual({"image":v},root,image,png_check,jpeg_check) for v in cells]
-                if row.get("language") in ("en","zh"):
-                    case["language"]=row["language"]
-                if row.get("difficulty") in ("easy","medium","hard"):
-                    case["difficulty"]=row["difficulty"]
-                if fmt in ("gpqa-diamond","aime","imo","olympiadbench","swe-bench-verified"):
-                    case.setdefault("difficulty","hard")
+                    case["images"] = [
+                        _visual({"image": v}, root, image, png_check, jpeg_check) for v in cells
+                    ]
+                if row.get("language") in ("en", "zh"):
+                    case["language"] = row["language"]
+                if row.get("difficulty") in ("easy", "medium", "hard"):
+                    case["difficulty"] = row["difficulty"]
+                if fmt in ("gpqa-diamond", "aime", "imo", "olympiadbench", "swe-bench-verified"):
+                    case.setdefault("difficulty", "hard")
                 # No imported field doubles as a storage key or a filesystem path.
                 case.update(id=f"{fmt}-{index:06}", format=fmt)
                 yield case
@@ -385,6 +417,9 @@ def load(dataset, fmt, image, png_check, jpeg_check):
 
 def _latex(value):
     value = value.strip().strip("$").strip()
+    # A terminal boxed answer may follow a derivation. Preserve inner fraction braces.
+    if r"\boxed{" in value and value.endswith("}"):
+        value = value[value.rfind(r"\boxed{") :]
     if value.startswith(r"\boxed{") and value.endswith("}"):
         value = value[7:-1]
     return (
@@ -411,7 +446,12 @@ def matches(kind, value, expected):
     norm = " ".join(value.casefold().split())
     refs = [" ".join(part.casefold().split()) for part in expected]
     if kind == "ruler":
-        return all(re.search(r"(?<!\w)" + re.escape(part) + r"(?!\w)", norm) for part in refs)
+        return all(
+            part in norm
+            if re.search("[一-鿿]", part)
+            else re.search(r"(?<!\w)" + re.escape(part) + r"(?!\w)", norm)
+            for part in refs
+        )
     if kind == "ocr":
         return any(part in norm for part in refs)
     return norm in refs

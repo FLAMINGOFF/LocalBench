@@ -123,13 +123,17 @@ def _csv(report):
         return v
 
     keys = ("run", "created", "synthetic", "chip", "backend", "model", "suite", "status", "context",
-            "concurrency", "batch", "kv_type", "draft", "passed", "judged", "unverified", "errors", "count")
+            "concurrency", "batch", "kv_type", "draft", "passed", "judged", "unverified", "errors", "count",
+            "input_tokens", "output_tokens", "power_source", "pass_k", "peak_gbps", "peak_tflops")
     writer.writerow((*keys, "metric", "mean", "ci95_low", "ci95_high", "n", "p50_s", "p95_s",
                      "ttft_p50_s", "ttft_p90_s", "ttft_p95_s", "ttft_p99_s"))
     for row in report["rows"]:
         meta = dict(report, chip=report["device"].get("chip"))
         meta.update(row.get("variant", {}))
         meta.update(row)
+        meta["power_source"] = row.get("telemetry", {}).get("power_source")
+        for key in ("pass_k", "peak_gbps", "peak_tflops"):
+            meta[key] = report.get("settings", {}).get(key)
         latency = row.get("latency_s", {})
         ttft = row.get("ttft_s", {})
         for metric, value in sorted(row["metrics"].items()) or [("", {})]:

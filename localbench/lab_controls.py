@@ -59,6 +59,8 @@ class Control:
 
 
 def _text(value):
+    if value is None:
+        return ""
     if not isinstance(value, str):
         value = json.dumps(value, ensure_ascii=False, allow_nan=False)
     # Never traverse the messages or media arrays. Also remove inline data

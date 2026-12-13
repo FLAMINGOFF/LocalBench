@@ -51,7 +51,7 @@ def review(case, result, judge_chat, seed, parse):
         or case.get("steps")
         or case.get("images")
         or case.get("audio")
-        or case["rubric"] in ("bfcl", "python_tests", "patch", "ranking", "sts", "ifeval","unscored")
+        or case["rubric"] in ("bfcl", "python_tests", "patch", "ranking", "sts", "ifeval", "unscored")
         or result["reason"] in ("output_limit", "unexpected_tool_call")
     ):
         return result
@@ -145,11 +145,14 @@ def rag(case, text, parse):
         value = {}
     expected = case["expected"]
     sources = value.get("sources")
-    correct = type(value.get("answer")) is type(expected["answer"]) and value.get("answer") == expected["answer"]
+    correct = (
+        type(value.get("answer")) is type(expected["answer"]) and value.get("answer") == expected["answer"]
+    )
     cited = (
         isinstance(sources, list)
         and all(isinstance(x, str) for x in sources)
         and sorted(sources) == sorted(expected["sources"])
+        and set(sources) <= set(case["retrieved"])
     )
     ok = correct and cited and set(value) == {"answer", "sources"}
     return ok, dict(answer_passed=correct, citations_passed=cited, **case["retrieval"])

@@ -12,7 +12,7 @@
 
 ## English
 
-### Install v0.5.0
+### Install v0.6.0
 
 The DMG is for **Apple Silicon Macs running macOS 15 or later**. It bundles the SwiftUI app, CLI, CPython, psutil, cryptography, llama.cpp b13171, MLX-LM 0.32.2 and its MLX dependencies. You can run the demo without installing Python, Xcode, a model or a container service.
 
@@ -28,6 +28,8 @@ Start at **Home → Try synthetic replay** without weights, or choose **Scan onc
 | --- | --- |
 | ⌘1 / ⌘2 / ⌘3 | Home, Lab setup, Lab history |
 | ⌘4 / ⌘5 | Checkup & chips, classic Test plan |
+| ⌘6 / ⌘K | Toolbox, command palette |
+| ⇧⌘E / ⌥⌘P | Dataset editor, pause or resume a Lab queue |
 | ⌘O / ⌘, | Open a Lab report, Settings & diagnostics |
 | ⌘. | Stop the active test |
 
@@ -48,6 +50,15 @@ Start at **Home → Try synthetic replay** without weights, or choose **Scan onc
 7. **Community** supports offline imports and explicit GitHub sync. Only eligible real performance rows can be shared. Review the local JSON, optionally sign with a dedicated Ed25519 key and check what will be public. Opening a prepared issue link sends its fields to GitHub. Publishing is a separate action. Signatures authenticate content. Scores remain self-reported. The [public board and API](../docs/web.md) use published snapshots.
 
 [AI checkup](../docs/checkup.md) · [Workspace](../docs/workspace.md) · [Lab guide](../docs/lab.md#english) · [Backends](../docs/endpoints.md#english) · [Tasks and imports](../docs/tasks.md#english) · [KV, draft and retrieval experiments](../docs/experiments.md#english) · [Telemetry](../docs/telemetry.md#english) · [Chips and recommendations](../docs/insights.md#english) · [Community](../docs/community.md#english)
+
+### Customize your workflow
+
+- In **Home → Customize**, hide or reorder cards by dragging their handles or using the arrow buttons. In **Settings & diagnostics**, you can prevent idle sleep during runs, wake the display on completion and select a power source for Lab tests. Closing the lid or putting the Mac to sleep can still interrupt a run. Peak bandwidth and compute inputs support estimates on compatible models.
+- Drop GGUF files or MLX folders into **Benchmark Lab**. Drag the handles or use the arrows to reorder models. Priority moves a model ahead of or behind the normal queue. Pausing or skipping takes effect at the next interruptible point. Select multiple input and output lengths for supported tests, compare prompt prefix reuse, or use Pass@k for repeated graded tasks. Additional judges receive the same prompts, references and answers.
+- Open **Dataset editor** to build a local JSONL bank or edit a supported copy of up to 256 questions. Enter the rubric and reference. Drop up to four PNG/JPEG images or one WAV, PDF or video file. Choose a PDF page or sample two to four video frames. **Save and use** validates the dataset and creates a separate folder. Keep its media files alongside the JSONL file.
+- To inspect a chart, click it and use the zoom slider. Hover or step through samples, or drag a range for minimum, mean and maximum readings. The sample snapshot stays fixed. Model filters affect comparison and detail rows. Exports include the full report.
+- **Toolbox** groups optimization, answer review and data tools. Enable local retention explicitly before running if you want to compare written answers. Manual review preserves original scores. Check all redacted prompts before replaying personal workloads. Backups can contain private text and are unencrypted. Restore only your own trusted archives into a fresh directory.
+- For **SWE-bench Verified**, select the custom suite alone, one real model, one configuration and one repeat. Save predictions to a new file. Treat generated code as untrusted. After using the external official harness, select the predictions and result file to verify IDs and counts. Compare the SHA-256 digest with your original run.
 
 ### Run your first comparison
 
@@ -120,7 +131,7 @@ The script writes `dist/LocalBench-arm64.dmg` and `dist/LocalBench-arm64.dmg.sha
 
 ## 简体中文
 
-### 安装 v0.5.0
+### 安装 v0.6.0
 
 DMG 仅适用于 **Apple Silicon Mac，需 macOS 15 或更新版本**。安装包包含 SwiftUI 客户端、命令行、CPython、psutil、cryptography、llama.cpp b13171、MLX-LM 0.32.2 及其 MLX 依赖。运行演示无需另装 Python、Xcode、模型或容器服务。
 
@@ -136,6 +147,8 @@ DMG 仅适用于 **Apple Silicon Mac，需 macOS 15 或更新版本**。安装�
 | --- | --- |
 | ⌘1 / ⌘2 / ⌘3 | 首页、新建评测、本地历史 |
 | ⌘4 / ⌘5 | AI 体检与芯片、经典测试计划 |
+| ⌘6 / ⌘K | 工具箱、命令面板 |
+| ⇧⌘E / ⌥⌘P | 题集编辑器、暂停或继续实验室队列 |
 | ⌘O / ⌘, | 打开实验室报告、设置与诊断 |
 | ⌘. | 停止当前测试 |
 
@@ -156,6 +169,15 @@ DMG 仅适用于 **Apple Silicon Mac，需 macOS 15 或更新版本**。安装�
 7. **社区榜单**支持离线导入和主动同步 GitHub。只有满足条件的实机性能测试行可分享。先检查本机 JSON，可选独立的 Ed25519 密钥签名。打开预填链接会把相应字段发送给 GitHub，公开发布需另行提交。签名用于验证内容，成绩仍由用户自报。[公开榜单及 API](../docs/web.md) 使用已发布的快照。
 
 [AI 体检](../docs/checkup.md) · [工作区](../docs/workspace.md) · [实验室指南](../docs/lab.md#简体中文) · [后端配置](../docs/endpoints.md#简体中文) · [题库与导入](../docs/tasks.md#简体中文) · [KV、推测解码与检索实验](../docs/experiments.md#简体中文) · [设备遥测](../docs/telemetry.md#简体中文) · [芯片与模型建议](../docs/insights.md#简体中文) · [社区榜单](../docs/community.md#简体中文)
+
+### 自定义工作流程
+
+- 在**首页 → 自定义**隐藏卡片，拖动手柄或使用箭头排序。在**设置与诊断**中可防止测试期间自动睡眠、结束后唤醒显示器、指定实验室测试使用的供电方式。合盖或让 Mac 进入睡眠仍可能中断运行。手动输入的峰值带宽和算力只用于支持的模型估算。
+- 将 GGUF 文件或 MLX 目录拖入**评测实验室**。拖动手柄或用箭头改变模型顺序。设置优先级可将模型排在普通队列的前面或后面。暂停或跳过会在下个可中断位置生效。可为支持的套件设置多档输入输出长度、对比前缀缓存复用，或为重复作答的评分任务启用 Pass@k。额外评委也会接收问题、参考答案和回答。
+- 打开**题集编辑器**创建本地 JSONL 题集，或编辑现有题集的副本，最多 256 题。选择评分方式、填写参考答案，可拖入最多四张 PNG/JPEG 图片，或单个 WAV、PDF、视频文件。PDF 可指定页码，视频可抽取二至四帧。**保存并使用**会验证题集并新建独立文件夹。移动时应保留媒体文件与 JSONL 的相对位置。
+- 点击曲线后可缩放，悬停或逐点查看读数，拖选区间查看最小值、均值和最大值。打开的曲线是固定快照。模型过滤仅影响对比和详情行，导出包含完整报告。
+- **工具箱**提供优化建议、回答复核和数据工具。如需比较答题原文，请在运行前主动勾选本地留存。手工复核保留原始分数。回放个人工作负载前，请完整检查脱敏后的题目。备份未经加密，可能含敏感原文。请只将自己信任的备份还原到新目录。
+- 导出 **SWE-bench Verified** 预测时，仅选择自定义题集、一个真实模型、一组配置和一次重复。请保存至新文件，切勿直接运行生成的补丁。使用外部官方工具评测后，可选择预测与结果文件核对编号和数量，并将 SHA-256 摘要与原报告比对。
 
 ### 第一次对比
 

@@ -13,8 +13,6 @@ from collections import Counter
 from pathlib import PurePosixPath
 
 
-
-
 def _patch(before, after):
     return "".join(
         line
@@ -139,22 +137,40 @@ def _engineering(r, level, zh, variation=0):
             if zh
             else f"Rename {key}_v{old} to {key}_v{new}, including callers and exports."
         )
-    if variation%3:
-        limit = old+new
-        if variation%3==1:
-            initial = {"settings.py":f"CAP = {old}\n","policy.py":f"def allow(n):\n    return n < {old}\n",
-                       "checks.py":f"from policy import allow\nassert not allow({old})\n"}
-            target = {"settings.py":f"CAP = {limit}\n","policy.py":f"def allow(n):\n    return n <= {limit}\n",
-                      "checks.py":f"from policy import allow\nassert allow({limit})\n"}
-            issue=(f"将所有上限及其边界测试改为 {limit}，使用 <= 并断言等于上限时通过。" if zh else
-                   f"Change every limit including its test to {limit}, use <= and assert the boundary passes.")
+    if variation % 3:
+        limit = old + new
+        if variation % 3 == 1:
+            initial = {
+                "settings.py": f"CAP = {old}\n",
+                "policy.py": f"def allow(n):\n    return n < {old}\n",
+                "checks.py": f"from policy import allow\nassert not allow({old})\n",
+            }
+            target = {
+                "settings.py": f"CAP = {limit}\n",
+                "policy.py": f"def allow(n):\n    return n <= {limit}\n",
+                "checks.py": f"from policy import allow\nassert allow({limit})\n",
+            }
+            issue = (
+                f"将所有上限及其边界测试改为 {limit}，使用 <= 并断言等于上限时通过。"
+                if zh
+                else f"Change every limit including its test to {limit}, use <= and assert the boundary passes."
+            )
         else:
-            initial = {"model.py":f"def {key}(n):\n    return n * {old}\n",
-                       "examples.txt":f"{key}(2) = {2*old}\n", "tests.py": f"from model import {key}\nassert {key}(3) == {3*old}\n"}
-            target = {"model.py":f"def {key}(n):\n    return n * {new}\n",
-                      "examples.txt":f"{key}(2) = {2*new}\n", "tests.py": f"from model import {key}\nassert {key}(3) == {3*new}\n"}
-            issue=(f"把乘数修改为 {new}，更新示例和测试中的预期数值。" if zh else
-                   f"Set the multiplier to {new}, then correct the numeric example and test expectation.")
+            initial = {
+                "model.py": f"def {key}(n):\n    return n * {old}\n",
+                "examples.txt": f"{key}(2) = {2 * old}\n",
+                "tests.py": f"from model import {key}\nassert {key}(3) == {3 * old}\n",
+            }
+            target = {
+                "model.py": f"def {key}(n):\n    return n * {new}\n",
+                "examples.txt": f"{key}(2) = {2 * new}\n",
+                "tests.py": f"from model import {key}\nassert {key}(3) == {3 * new}\n",
+            }
+            issue = (
+                f"把乘数修改为 {new}，更新示例和测试中的预期数值。"
+                if zh
+                else f"Set the multiplier to {new}, then correct the numeric example and test expectation."
+            )
     rule = (
         "只返回统一 diff，路径以 a/ 和 b/ 开头，不要调整其他格式。"
         if zh
@@ -442,5 +458,3 @@ def _document(r, level, zh, table):
     return dict(
         prompt=prompt + q + ("只写整数。" if zh else " Only an integer."), expected=answer, rubric="number"
     )
-
-

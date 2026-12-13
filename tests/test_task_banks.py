@@ -24,9 +24,12 @@ class BanksTests(unittest.TestCase):
                 for key in ("id", "digest", "prompt"):
                     self.assertEqual(len({c[key] for c in cases}), size)
                 self.assertEqual(tasks.build(name, limit=3, context=1024), cases[:3])
-                if name=="coding":
+                if name == "rag":
+                    for c in cases:
+                        self.assertEqual(tasks.demo(c)["passed"], c["retrieval"]["recall_at_k"] == 1.0)
+                elif name == "coding":
                     # Demo code never runs on the host and cannot earn a pass.
-                    self.assertTrue(all(tasks.demo(c)["status"]=="unverified" for c in cases))
+                    self.assertTrue(all(tasks.demo(c)["status"] == "unverified" for c in cases))
                 else:
                     self.assertTrue(all(tasks.demo(c)["passed"] for c in cases))
         with self.assertRaises(ValueError):
