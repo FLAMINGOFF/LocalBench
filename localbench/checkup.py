@@ -110,6 +110,8 @@ def _summary(data):
     issues = []
     if data["status"] != "completed":
         issues.append(data["status"])
+    if data.get("failure") in ("memory", "thermal"):
+        issues.append(data["failure"])
     if data["memory"].get("pressure_stop") or data["memory"].get("swap_growth"):
         issues.append("memory")
     if data["telemetry"].get("throttled"):
@@ -177,7 +179,8 @@ class Runner:
                 row = {k: reply.get(k) for k in (
                     "generation_tps", "generation_source", "ttft_s", "total_s", "prompt_tokens",
                     "completion_tokens", "context", "truncated", "cache_hits", "finish_reason")}
-                row.update(digest=spec.fingerprint(prompt), expected=expected)
+                row.update(digest=spec.fingerprint(prompt), expected=expected,
+                           visible=bool((reply.get("text") or "").strip()))
                 data["samples"].append(row)
                 self.progress("inference", completed=len(data["samples"]), total=spec.REPEATS)
         counts = [s["completion_tokens"] for s in data["samples"]]
@@ -266,7 +269,7 @@ class Runner:
         host = capacity.device()
         data = dict(run=uuid.uuid4().hex, created=datetime.now(timezone.utc).isoformat(),
                     chip=host["chip"], os=host["os"], physical=host["physical"], version=__version__,
-                    source="local", protocol=spec.protocol(), identity={}, model=None,
+                    source="local", synthetic=False, protocol=spec.protocol(), identity={}, model=None,
                     status="blocked", samples=[], contexts=[], models=[], quality=[], agent=[],
                     memory={}, telemetry={}, released=False, probe_context=args.probe_context,
                     probe_models=args.probe_models, ceiling=args.context)
@@ -281,7 +284,8 @@ class Runner:
             data["reference"] = primary["digest"]
             self._tier(primary, spec.WINDOW, data, 0)
             row = data["contexts"][0]
-            viable = _ready(data["memory"]) and all(spec.positive(r["completion_tokens"]) for r in data["samples"])
+            viable = _ready(data["memory"]) and all(
+                r["visible"] and spec.positive(r["completion_tokens"]) for r in data["samples"])
             data["models"].append(dict(model=data["model"], backend=primary["backend"], context=spec.WINDOW,
                                        weights=primary["weights"], digest=primary["digest"],
                                        quantization=data["identity"]["quantization"],
@@ -302,6 +306,10 @@ class Runner:
                 raise
             # Do not persist paths, raw runtime messages or model output.
             data["failure"] = type(exc).__name__
+            if str(exc).startswith("本机容量预检未通过"):
+                data["failure"] = "memory"
+            elif str(exc) == "Thermal pressure":
+                data["failure"] = "thermal"
             if self.stop.is_set():
                 data["status"] = "stopped"
             elif data["status"] == "completed":

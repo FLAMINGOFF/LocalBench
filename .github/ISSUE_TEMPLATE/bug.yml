@@ -1,0 +1,25 @@
+name: Bug report / 故障报告
+description: Report a reproducible problem with synthetic examples / 用合成示例复现问题
+body:
+  - type: markdown
+    attributes:
+      value: "Remove all private data. For sensitive reports see [SECURITY.md](https://github.com/FLAMINGOFF/LocalBench/blob/main/SECURITY.md). 请先脱敏，安全问题请参阅安全说明。"
+  - type: input
+    id: environment
+    attributes:
+      label: LocalBench, macOS, chip, RAM and backend / 版本、系统、芯片、内存与后端
+    validations:
+      required: true
+  - type: textarea
+    id: steps
+    attributes:
+      label: Minimal reproduction / 最小复现步骤
+      description: A demo command or UI actions without local paths or model data / 请使用演示命令或操作步骤，隐去路径与模型数据
+    validations:
+      required: true
+  - type: textarea
+    id: outcome
+    attributes:
+      label: Expected and observed results / 预期与实际结果
+    validations:
+      required: true

@@ -4,58 +4,83 @@
 
 **[Download LocalBench-arm64.dmg / 下载 macOS 安装包](https://github.com/FLAMINGOFF/LocalBench/releases/latest/download/LocalBench-arm64.dmg)** · [SHA-256](https://github.com/FLAMINGOFF/LocalBench/releases/latest/download/LocalBench-arm64.dmg.sha256) · [Releases / 历史版本](https://github.com/FLAMINGOFF/LocalBench/releases)
 
+[Public leaderboard / 公开榜单](https://flamingoff-localbench.fizzy-sage-8314.chatgpt.site) · [Scores API / 成绩数据](https://raw.githubusercontent.com/FLAMINGOFF/LocalBench/board-data/api/v1/scores.json) · [API guide / 接口说明](../docs/web.md)
+
+| Home / 首页 | Synthetic walkthrough / 合成回放演示 |
+| --- | --- |
+| ![LocalBench for macOS](../docs/screenshots/home.png) | ![Native app walkthrough using synthetic data](../docs/screenshots/walkthrough.gif) |
+
 ## English
 
-### Install v0.4.0
+### Install v0.5.0
 
-The DMG is for **Apple Silicon Macs running macOS 15 or later**. It bundles the SwiftUI app, CLI, CPython, psutil, llama.cpp b13171, MLX-LM 0.32.2 and its MLX dependencies. You can run the demo without installing Python, Xcode, a model or a container service.
+The DMG is for **Apple Silicon Macs running macOS 15 or later**. It bundles the SwiftUI app, CLI, CPython, psutil, cryptography, llama.cpp b13171, MLX-LM 0.32.2 and its MLX dependencies. You can run the demo without installing Python, Xcode, a model or a container service.
 
 1. Download the disk image and checksum above. In Terminal, run `shasum -a 256 ~/Downloads/LocalBench-arm64.dmg`. Compare the entire 64-character result with the checksum from the same release. If they differ, stop.
 2. Open the disk image and drag **LocalBench.app** into **Applications**. Eject the image, then launch LocalBench from Applications.
 3. This build is ad hoc signed and has not been notarized by Apple. If macOS blocks the first launch because it cannot verify the developer, use **System Settings → Privacy & Security → Open Anyway** only after checking the checksum and confirming that you trust the source. The checksum confirms file integrity. Verify the release source separately.
 
+### Explore the app
+
+Start at **Home → Try synthetic replay** without weights, or choose **Scan once** to look for local models and loopback services. Save frequently used models as favorites and reuse local presets. Under **Settings & diagnostics**, choose English, Simplified Chinese, Japanese or Korean, enable menu bar status and local notifications, or check for updates. An optional GitHub download verifies the DMG checksum. With this ad hoc build, drag the verified app into Applications to replace your copy.
+
+| Shortcut | Destination |
+| --- | --- |
+| ⌘1 / ⌘2 / ⌘3 | Home, Lab setup, Lab history |
+| ⌘4 / ⌘5 | Checkup & chips, classic Test plan |
+| ⌘O / ⌘, | Open a Lab report, Settings & diagnostics |
+| ⌘. | Stop the active test |
+
+### Checkup & chips
+
+1. Choose **Run AI checkup** with an installed GGUF file, MLX folder or Ollama tag. Automatic selection starts with the smallest recognized local weights. Stay in the foreground. Optional probes try progressively larger windows or additional models, one at a time. The highest passing tier is a lower bound on capacity.
+2. Read the six protocol scores for inference, quality, long context, energy, short-run stability and agent tasks. The total requires complete evidence. Unsupported tools or missing power readings can leave some scores blank. Check regression alerts against previous matching runs.
+3. In **Advice & upgrades**, select your use case and context. Estimates use ideal weights and an illustrative F16 KV cache. Preflight actual files before loading. Upgrade comparisons need matching observations. Enter the net upgrade price to see cost per additional token/s for positive speed gains. **Hardware**, **Chip comparison** and **History** distinguish local measurements, reviewed records and self-reports.
+
 ### Benchmark Lab
 
-On **Home**, choose **Try synthetic replay** without weights, or **Scan once** to find local models and services on default loopback ports. Check memory and suggested models before loading weights. Save frequently used models as favorites and reuse local presets. **Settings & diagnostics** offers English and Simplified Chinese, menu bar status, completion notifications and optional GitHub release checks.
+1. Open **New run**. Select a managed model or a trusted local API. The DMG runs GGUF files using llama.cpp. Existing servers control their own logging and network access.
+2. Add models in order and select suites. Compare startup, prefill, decoding, mixed and concurrent workloads, sustained runs, context tiers and runtimes. Try GGUF cache precision and speculative decoding with compatible files. Choose batches, sampling settings and thinking requests where supported. Real services control internal scheduling and may ignore unsupported parameters.
+3. Filter skill tests by language or difficulty, import licensed local data or try retrieval and multimodal tasks. The audio diagnostic uses WAV tones and the video test uses ordered images. The optional local judge receives questions, reference answers and generated text. Check the endpoint before enabling it.
+4. Click **Preview workload**. Review rows, rounds, cases, request counts and any history-based time estimates. Multi-step and endurance suites may send extra requests. Monitor progress, device readings and timing charts as data becomes available. **Show live model output** can expose sensitive text. If you opt into sleep after success, you have 60 seconds to cancel.
+5. In **History**, filter by backend or status, hide demos and select saved runs to compare, archive or restore. Deletion is permanent. **Resume unfinished run** keeps completed rows. Where supported, retry only selected rows. Keep synthetic and real comparisons separate.
+6. In **Results**, compare charts and inspect saved reports. Export HTML, JSON and CSV from local history, save PDF or PNG, or preview and copy a share card.
+7. **Community** supports offline imports and explicit GitHub sync. Only eligible real performance rows can be shared. Review the local JSON, optionally sign with a dedicated Ed25519 key and check what will be public. Opening a prepared issue link sends its fields to GitHub. Publishing is a separate action. Signatures authenticate content. Scores remain self-reported. The [public board and API](../docs/web.md) use published snapshots.
 
-1. Open **Benchmark Lab → New run**. Choose a managed backend or a trusted local API. The DMG runs local GGUF files with llama.cpp. Existing API servers control their own logging and network access.
-2. Add models in order and select suites. Try performance with stress to compare concurrency levels. Explore startup, sustained load, context length, runtime and quantization comparisons, GGUF cache precision and speculative decoding. Choose skill tests, import local datasets or connect a compatible vision, embedding or reranking model.
-3. Follow live progress and available device readings. Open **History** to search runs or hide demos. For eligible local runs, **Resume unfinished run** keeps completed rows and retries unfinished rows.
-4. Open **Results** to compare charts or inspect a saved JSON report. Export HTML, JSON and CSV from local history, save PDF or PNG, or preview and copy a share card.
-5. In **Chips & trends**, filter by hardware and compare equivalent workloads. Weight estimates are for initial screening. Local measurements, trusted reviews and self-reported entries stay separate. **Community** supports offline imports and explicit GitHub sync. Opening a prepared issue link sends its fields to GitHub. Publishing is a separate action.
-
-[Lab guide](../docs/lab.md#english) · [Backends](../docs/endpoints.md#english) · [Tasks and imports](../docs/tasks.md#english) · [KV, draft and retrieval experiments](../docs/experiments.md#english) · [Telemetry](../docs/telemetry.md#english) · [Chips and recommendations](../docs/insights.md#english) · [Community](../docs/community.md#english)
+[AI checkup](../docs/checkup.md) · [Workspace](../docs/workspace.md) · [Lab guide](../docs/lab.md#english) · [Backends](../docs/endpoints.md#english) · [Tasks and imports](../docs/tasks.md#english) · [KV, draft and retrieval experiments](../docs/experiments.md#english) · [Telemetry](../docs/telemetry.md#english) · [Chips and recommendations](../docs/insights.md#english) · [Community](../docs/community.md#english)
 
 ### Run your first comparison
 
-Open **Test plan → New test** and click **Load synthetic demo** to try two simulated models. For real inference, supply existing MLX-LM weights via **本地目录** (Local folder), or install Ollama and select an installed tag under **已发现** (Discovered). The optional Python questions require local Docker and an installed Linux Python image pinned by digest.
+Open **Test plan → New test** and click **Load synthetic demo** to try two simulated models. For real inference, supply existing MLX-LM weights via **Local folder**, or install Ollama and select an installed tag under **Discovered**. The optional Python questions require local Docker and an installed Linux Python image pinned by digest.
 
-1. Select **快速检查** (Quick), **日常对比** (Standard) or **大模型验证** (Studio). Studio lets you choose retrieval tiers, the sustained test target and optional same-document timing. Expand **门槛、复核与数据保留** to set goals, seeds, sampling, a measured capacity profile or answer retention.
-2. Click **生成预检清单** (Preflight) or press ⇧⌘P. Expand each tier to review the memory budget, estimated peak and missing evidence. Editing a setting invalidates the preview. Preflight cannot guarantee safety.
-3. Choose **立即开始** (Start) for a supervised run. Higher-risk plans permit foreground calibration only when eligible. **安排一次夜间窗口** (Schedule once) requires every selected tier to pass the unattended checks. Keep LocalBench open and your Mac awake. Missed windows are skipped.
-4. Use **暂停并保存** (Pause and save) to send SIGINT or **停止测试** (Stop) to send SIGTERM. Quitting during a run asks the CLI to pause and waits for it to finish. Use **恢复未派发任务** in an eligible history entry to continue. Interrupted short and sustained tests restart as full rounds.
+1. Select **Quick check**, **Daily comparison** or **Large model validation**. Large model validation lets you choose retrieval tiers, the sustained test target and optional same-document timing. Expand **Thresholds, review & retention** to set goals, seeds, sampling, a measured capacity profile or answer retention.
+2. Click **Run preflight** or press ⇧⌘P. Expand each tier to review the memory budget, estimated peak and missing evidence. Editing a setting invalidates the preview. Preflight cannot guarantee safety.
+3. Choose **Start now** for a supervised run. Higher-risk plans permit foreground calibration only when eligible. **Schedule one overnight window** requires every selected tier to pass the unattended checks. Keep LocalBench open and your Mac awake. Missed windows are skipped.
+4. Use **Pause and save** to send SIGINT or **Stop test** to send SIGTERM. Quitting during a run asks the CLI to pause and waits for it to finish. Use **Resume pending tasks** in an eligible history entry to continue. Interrupted short and sustained tests restart as full rounds.
 5. Open a run in the sidebar to compare the same questions, view offline HTML, export HTML and JSON or repeat with the same or a different seed. The demo uses a virtual clock. It cannot establish the memory capacity or speed of your Mac.
 
 ### CLI, files and privacy
 
-The app launches the CLI with `Process` and reads JSON and line-delimited events. The CLI owns SQLite writes and scoring. The sidebar shows **使用内置命令行** when the bundled tool is active. For optional Terminal access, set an alias for the current session.
+The app launches the CLI with `Process` and reads JSON and line-delimited events. The CLI owns SQLite writes and scoring. The sidebar shows **Bundled CLI** when the bundled tool is active. For optional Terminal access, set an alias for the current session.
 
 ```sh
 alias localbench='/Applications/LocalBench.app/Contents/MacOS/localbench'
 localbench doctor
 localbench models list
-localbench lab --backend demo --model demo:a --suite performance --suite math --out reports
+localbench checkup-protocol --json
+localbench lab-preview --backend demo --model demo:a --suite performance --suite math --language en
+localbench lab --backend demo --model demo:a --suite performance --suite math --language en --out reports
 localbench lab-history
 ```
 
-If you previously selected another executable, the sidebar menu’s **恢复默认命令行** restores the default. For source builds, use **选择命令行程序…** and press ⇧⌘G to enter the full path to a trusted `localbench` executable. Finder does not automatically inherit temporary environment variables from Terminal.
+If you previously selected another executable, the sidebar menu’s **Restore default CLI** restores the default. For source builds, use **Choose CLI…** and press ⇧⌘G to enter the full path to a trusted `localbench` executable. Finder does not automatically inherit temporary environment variables from Terminal.
 
 | Data | Default location |
 | --- | --- |
 | App plans and generated reports | `~/Library/Application Support/LocalBench/Plans/` and `Reports/` |
-| Shared CLI and app history | `~/.localbench/history.sqlite3` + `~/.localbench/lab.sqlite3`, configurable with `LOCALBENCH_HOME` |
+| Shared CLI and app history | `~/.localbench/history.sqlite3` + `~/.localbench/lab.sqlite3` + `~/.localbench/checkups.sqlite3`, configurable with `LOCALBENCH_HOME` |
 
-Plans, presets and history may contain model paths, dataset paths and service URLs. Review model names and device details before sharing exports. Saving raw Classic answers locally requires an explicit opt-in before planning. To export those answers, use `localbench report RUN_ID --include-raw` separately. See the [CLI and model guide](../README.md#english) for settings and isolation limits.
+In **Settings & diagnostics**, export a local diagnostics summary or locate crash reports. Check files before sending them to anyone. Plans, presets and history may contain model paths, dataset paths and service URLs. Review model names and device details before sharing exports. Saving raw Classic answers locally requires an explicit opt-in before planning. To export those answers, use `localbench report RUN_ID --include-raw` separately. See the [CLI and model guide](../README.md#english) for settings and isolation limits.
 
 ### Develop and test from source
 
@@ -95,25 +120,42 @@ The script writes `dist/LocalBench-arm64.dmg` and `dist/LocalBench-arm64.dmg.sha
 
 ## 简体中文
 
-### 安装 v0.4.0
+### 安装 v0.5.0
 
-DMG 仅适用于 **Apple Silicon Mac，需 macOS 15 或更新版本**。安装包包含 SwiftUI 客户端、命令行、CPython、psutil、llama.cpp b13171、MLX-LM 0.32.2 及其 MLX 依赖。运行演示无需另装 Python、Xcode、模型或容器服务。
+DMG 仅适用于 **Apple Silicon Mac，需 macOS 15 或更新版本**。安装包包含 SwiftUI 客户端、命令行、CPython、psutil、cryptography、llama.cpp b13171、MLX-LM 0.32.2 及其 MLX 依赖。运行演示无需另装 Python、Xcode、模型或容器服务。
 
 1. 下载 [LocalBench-arm64.dmg](https://github.com/FLAMINGOFF/LocalBench/releases/latest/download/LocalBench-arm64.dmg) 和同一版本的 [SHA-256 校验文件](https://github.com/FLAMINGOFF/LocalBench/releases/latest/download/LocalBench-arm64.dmg.sha256)。在终端执行 `shasum -a 256 ~/Downloads/LocalBench-arm64.dmg`，逐一核对校验值的 64 个字符。如不一致，请停止安装。
 2. 打开磁盘映像，将 **LocalBench.app** 拖入**应用程序**文件夹。推出磁盘映像，从“应用程序”打开 LocalBench。
 3. 本版本采用临时签名，未经 Apple 公证。首次启动时，若 macOS 因无法验证开发者而阻止打开，只有在核对校验值且信任来源后，才可前往**系统设置 → 隐私与安全性 → 仍要打开**。校验值用于确认文件完整性，发布来源需单独核实。
 
+### 熟悉客户端
+
+无需模型即可从**首页 → 体验合成回放**开始。点击**检测一次**可查找本机模型和回环服务。可收藏常用模型，保存和复用本地预设。在**设置与诊断**中选择简体中文、英语、日语或韩语，设置菜单栏状态和完成通知，或检查更新。主动从 GitHub 下载更新时会校验 DMG 摘要。当前版本采用临时签名，核验后请将应用拖到“应用程序”替换原版本。
+
+| 快捷键 | 功能 |
+| --- | --- |
+| ⌘1 / ⌘2 / ⌘3 | 首页、新建评测、本地历史 |
+| ⌘4 / ⌘5 | AI 体检与芯片、经典测试计划 |
+| ⌘O / ⌘, | 打开实验室报告、设置与诊断 |
+| ⌘. | 停止当前测试 |
+
+### AI 体检与芯片
+
+1. 点击**一键 AI 体检**，使用本机已有的 GGUF 文件、MLX 目录或 Ollama 标签。自动模式从可识别的最小权重开始。请保持前台值守。可选探测会逐级提高上下文，或依次试载其他模型。最高通过档仅为本轮确认的容量下界。
+2. 查看推理、质量、长上下文、能效、短时稳定性与智能体六项协议分数。证据齐全才计算总分。后端不支持工具或功耗读数缺失时，部分分数可能留空。可对照上一次同配置结果查看回退提示。
+3. 在**推荐与升级**中选择用途和上下文。估算采用理想权重和示例 F16 KV 缓存。加载前仍需按实际文件预检。升级测算需要匹配的实测记录，输入升级净成本且速度有正增量后才显示每新增 token/s 的成本。**硬件数据库**、**芯片对比**与**历史趋势**区分本机实测、已复核和社区自报。
+
 ### 评测实验室
 
-在**首页**点击**体验合成回放**，无需权重。点击**检测一次**可查找本机模型和默认回环端口上的服务。加载权重前先查看内存和模型建议。常用模型可收藏，测试配置可保存为本地预设。**设置与诊断**支持切换简体中文和英语、菜单栏状态、完成通知和可选的 GitHub 更新检查。
+1. 打开**新建评测**，选择受管模型或可信本机接口。DMG 内置 llama.cpp，可运行 GGUF 文件。已有服务的日志和联网策略由服务自行管理。
+2. 按顺序添加模型并选择套件。可比较启动、预填充、解码、混合与并发负载、持续运行、上下文档位和推理框架。兼容的 GGUF 文件还可测试缓存精度和推测解码。按后端支持情况设置批量、采样和思考请求。服务自行调度，可能忽略不支持的参数。
+3. 按语言或难度筛选专项题，导入有使用许可的本地题库，也可测试检索和多模态。音频题使用 WAV 音调，视频题使用有序图像。可选的本机模型评委会收到题目、参考答案和生成文本，启用前请检查接口。
+4. 点击**预览工作量**，核对行数、总轮数、题量、请求数和可用的历史估时。多步和持续任务可能追加请求。运行时跟踪进度、设备读数与耗时图表。**运行时显示模型输出**可能暴露敏感内容。若主动选择成功后让 Mac 睡眠，可在 60 秒倒计时内取消。
+5. 在**本地历史**按后端和状态筛选，隐藏合成数据，选择多条记录进行对比、归档或恢复。删除操作不可撤销。**继续未完成的评测**会保留已完成行，支持时也可只重试选定行。合成与实测须分开比较。
+6. 在**对比结果**查看图表和已保存的报告。可从本机记录导出 HTML、JSON 和 CSV，保存 PDF 或 PNG，或预览并复制分享卡。
+7. **社区榜单**支持离线导入和主动同步 GitHub。只有满足条件的实机性能测试行可分享。先检查本机 JSON，可选独立的 Ed25519 密钥签名。打开预填链接会把相应字段发送给 GitHub，公开发布需另行提交。签名用于验证内容，成绩仍由用户自报。[公开榜单及 API](../docs/web.md) 使用已发布的快照。
 
-1. 打开**评测实验室 → 新建评测**，选择受管后端或可信的本机接口。DMG 内置 llama.cpp，可运行本机 GGUF 文件。已有接口的日志和联网策略由服务自行管理。
-2. 按顺序添加模型并选择套件。可同时选择性能和压力测试比较并发档位，也可测试启动、持续运行、上下文、推理框架、量化版本、GGUF 缓存精度和推测解码。专项评测可使用内置题库、导入本地数据，或连接支持视觉、向量、重排的相应模型。
-3. 查看实时进度和可用的设备读数。在**本地历史**搜索记录或隐藏合成数据。有恢复记录的任务可点**继续未完成的评测**，保留已完成行并重试未完成行。
-4. 打开**对比结果**查看图表或读取已保存的 JSON 报告。可从本地记录导出 HTML、JSON 和 CSV，保存 PDF 或 PNG，或预览并复制分享卡。
-5. 在**芯片与趋势**筛选硬件并比较相同负载。权重估算仅供初筛。本机实测、信任的复核记录和社区自报分开展示。**社区榜单**支持离线导入和主动同步 GitHub。打开预填议题链接会把相应字段发送给 GitHub，公开发布需另行提交。
-
-[实验室指南](../docs/lab.md#简体中文) · [后端配置](../docs/endpoints.md#简体中文) · [题库与导入](../docs/tasks.md#简体中文) · [KV、推测解码与检索实验](../docs/experiments.md#简体中文) · [设备遥测](../docs/telemetry.md#简体中文) · [芯片与模型建议](../docs/insights.md#简体中文) · [社区榜单](../docs/community.md#简体中文)
+[AI 体检](../docs/checkup.md) · [工作区](../docs/workspace.md) · [实验室指南](../docs/lab.md#简体中文) · [后端配置](../docs/endpoints.md#简体中文) · [题库与导入](../docs/tasks.md#简体中文) · [KV、推测解码与检索实验](../docs/experiments.md#简体中文) · [设备遥测](../docs/telemetry.md#简体中文) · [芯片与模型建议](../docs/insights.md#简体中文) · [社区榜单](../docs/community.md#简体中文)
 
 ### 第一次对比
 
@@ -133,6 +175,8 @@ DMG 仅适用于 **Apple Silicon Mac，需 macOS 15 或更新版本**。安装�
 alias localbench='/Applications/LocalBench.app/Contents/MacOS/localbench'
 localbench doctor
 localbench models list
+localbench checkup-protocol --json
+localbench lab-preview --backend demo --model demo:a --suite performance --suite math
 localbench lab --backend demo --model demo:a --suite performance --suite math --out reports
 localbench lab-history
 ```
@@ -142,9 +186,9 @@ localbench lab-history
 | 数据 | 默认位置 |
 | --- | --- |
 | 客户端计划与生成的报告 | `~/Library/Application Support/LocalBench/` 下的 `Plans/` 和 `Reports/` |
-| 客户端与命令行共用的历史记录 | `~/.localbench/history.sqlite3` + `~/.localbench/lab.sqlite3`，可用 `LOCALBENCH_HOME` 更改目录 |
+| 客户端与命令行共用的历史记录 | `~/.localbench/history.sqlite3` + `~/.localbench/lab.sqlite3` + `~/.localbench/checkups.sqlite3`，可用 `LOCALBENCH_HOME` 更改目录 |
 
-计划、预设和历史可能包含模型路径、题库路径与服务地址。分享报告前请检查模型名称和设备信息。经典测试若需留存回答，请在生成计划前主动开启原文留存。含原文的导出还需单独执行 `localbench report RUN_ID --include-raw`。配置选项和隔离限制见[命令行与模型指南](../README.md#简体中文)。
+在**设置与诊断**可导出本地诊断摘要或查找崩溃报告。对外发送前请检查文件。计划、预设和历史可能包含模型路径、题库路径与服务地址。分享报告前请检查模型名称和设备信息。经典测试若需留存回答，请在生成计划前主动开启原文留存。含原文的导出还需单独执行 `localbench report RUN_ID --include-raw`。配置选项和隔离限制见[命令行与模型指南](../README.md#简体中文)。
 
 ### 从源码开发与测试
 

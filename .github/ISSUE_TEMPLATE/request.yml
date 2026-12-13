@@ -1,0 +1,15 @@
+name: Feature request / 功能建议
+description: Describe a benchmark or workflow / 描述希望支持的评测或工作流程
+body:
+  - type: textarea
+    id: goal
+    attributes:
+      label: What decision are you trying to make? / 你想通过评测解决什么问题？
+    validations:
+      required: true
+  - type: textarea
+    id: evidence
+    attributes:
+      label: Desired measurement and how to verify it / 期望的指标与验证方法
+    validations:
+      required: true

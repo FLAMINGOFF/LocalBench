@@ -28,6 +28,8 @@ jobs:
           python -m pip install playwright
           python -m playwright install --with-deps chromium
           python scripts/check_report.py examples/studio.html
+          export LOCALBENCH_CHROMIUM="$(python -c 'from playwright.sync_api import sync_playwright; print(sync_playwright().start().chromium.executable_path)')"
+          python -m unittest -v tests.test_site
   native:
     runs-on: macos-15
     timeout-minutes: 10
@@ -40,6 +42,7 @@ jobs:
       - run: localbench doctor --json
       - name: Test SwiftUI protocol against installed CLI
         run: LOCALBENCH_CLI="$(command -v localbench)" LOCALBENCH_HOME="$RUNNER_TEMP/native-test" swift test --package-path macOS
+      - run: xcrun swiftc -target arm64-apple-macos15.0 -parse-as-library -O macOS/Packaging/media.swift -o "$RUNNER_TEMP/localbench-media"
       - run: ./macOS/build-app.sh
   macos:
     runs-on: macos-15
@@ -57,7 +60,7 @@ jobs:
         run: python -m unittest -v tests.test_capacity tests.test_evidence tests.test_judge
       - name: Test persistence and CLI
         if: always()
-        run: python -m unittest -v tests.test_storage tests.test_cli
+        run: python -m unittest -v tests.test_storage tests.test_cli tests.test_workspace tests.test_swe tests.test_task_media
       - name: Test simulation and reports
         if: always()
         run: python -m unittest -v tests.test_engine tests.test_suites tests.test_report

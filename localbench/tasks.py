@@ -20,7 +20,7 @@ from decimal import Decimal, InvalidOperation
 from itertools import islice
 from pathlib import Path
 
-from . import task_banks, task_imports, task_quality
+from . import task_banks, task_imports, task_quality, task_media
 from .suites import equal_result
 from .task_banks import BANK_SIZES
 from .task_imports import FORMATS
@@ -34,6 +34,11 @@ _MIB = 1024 * 1024
 _MAX_IMAGE = 4 * _MIB
 _MAX_LINE = 64 * 1024
 _PNG = b"\x89PNG\r\n\x1a\n"
+
+
+def convert_media(source, *, out, prompt, expected, frames=4, page=1):
+    """Explicitly convert a local file to a custom dataset before running the benchmark."""
+    return task_media.convert(source, out=out, prompt=prompt, expected=expected, frames=frames, page=page)
 
 
 def _json(value):
@@ -178,7 +183,8 @@ def _custom(dataset):
             tolerance = row.get("tolerance", 0)
             if kind == "contains" and isinstance(expected, str):
                 expected = [expected]
-            if (kind not in ("exact", "contains", "any_of", "json", "number", "local_judge")
+            if (kind not in ("exact", "contains", "any_of", "json", "number", "local_judge", "transcript")
+                    or kind == "transcript" and ("audio" not in row or not task_media.valid_reference(expected))
                     or kind == "local_judge" and not (isinstance(expected, str) and expected.strip())
                     or (kind == "exact" and not (isinstance(expected, str) and expected.strip()))
                     or (kind in ("contains", "any_of") and not _strings(expected))
@@ -561,6 +567,8 @@ def iter_cases(suite, *, seed=42, context=8192, dataset=None, count=None, limit=
         raise ValueError("unknown language or difficulty")
     if suite not in SUITES or (limit is not None and (type(limit) is not int or limit < 0)):
         raise ValueError("unknown suite or invalid case limit")
+    if suite == "long" and language == "zh":
+        return
     if suite == "custom":
         fmt = (format or "jsonl").lower()
         if fmt not in FORMATS:
@@ -756,6 +764,13 @@ def _evaluate(case, chat, max_tokens, seed, synthetic):
 
         if reply.get("tool_calls"):
             return result(False, "unexpected_tool_call")
+        if case["rubric"] == "transcript":
+            rates = task_media.transcription(case["expected"], reply.get("text") or "")
+            if rates is None:
+                return result(False, "transcript_too_long")
+            details.update(rates)
+            ok = rates["wer"] == 0
+            return result(ok, "ok" if ok else "transcript_mismatch")
         if case["rubric"] in ("anls","patch","ifeval","rag"):
             ok,reason,meta=task_quality.special(case,reply.get("text") or "",_parse)
             details.update(meta)

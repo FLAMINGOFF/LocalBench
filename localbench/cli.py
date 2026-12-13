@@ -32,6 +32,16 @@ def arguments(argv):
         return commands.add_parser(name, help=help, parents=[common])
 
     command("doctor", "检查设备和依赖")
+    media = command("media", "从本机 PDF 或视频制作多模态题目")
+    media.add_argument("source", type=Path)
+    media.add_argument("--out", required=True, type=Path)
+    media.add_argument("--prompt", required=True)
+    media.add_argument("--expected", required=True)
+    media.add_argument("--frames", type=int, default=4, choices=(2,3,4))
+    media.add_argument("--page", type=int, default=1)
+    summary = command("swe-summary", "核对外部 SWE-bench 执行报告与选定预测")
+    summary.add_argument("report", type=Path)
+    summary.add_argument("--predictions", required=True, type=Path)
     command("models", "列出本地模型").add_argument("action", choices=["list"])
     command("history", "列出历史运行")
     sheet = command("profile", "生成供实测补充的容量证据模板")
@@ -249,12 +259,19 @@ def main(argv=None):
         home = Path(os.environ.get("LOCALBENCH_HOME", "~/.localbench")).expanduser()
         if args.command.startswith("checkup"):
             from . import checkup
-            home.mkdir(mode=0o700, parents=True, exist_ok=True)
             return checkup.dispatch(args, home)
         if args.command.startswith("lab") or args.command in ("community", "insights", "telemetry", "diagnostics"):
             from . import lab_cli
             return lab_cli.dispatch(args, home)
-        if args.command == "doctor":
+        if args.command == "swe-summary":
+            from . import swe
+            data = swe.summary(args.report.expanduser(), args.predictions.expanduser())
+        elif args.command == "media":
+            from . import tasks
+            data = dict(dataset=str(tasks.convert_media(args.source.expanduser(), out=args.out.expanduser(),
+                                                       prompt=args.prompt, expected=args.expected,
+                                                       frames=args.frames, page=args.page)))
+        elif args.command == "doctor":
             from importlib import metadata
             from shutil import which
             from . import endpoints

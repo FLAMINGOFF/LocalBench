@@ -124,6 +124,8 @@ class Checkup(unittest.TestCase):
         baseline = self.run_check()
         for path, value, key in [
             (("samples", 1, "generation_source"), "estimated", "inference"),
+            (("synthetic",), True, "quality"), (("reference",), "d" * 64, "quality"),
+            (("protocol", "seed"), 56, "efficiency"),
             (("source",), "demo", "quality"), (("identity", "digest"), None, "agent"),
             (("agent",), [], "agent"), (("quality",), [], "quality"),
             (("telemetry", "energy_coverage_pct"), 90, "efficiency"),
@@ -170,6 +172,22 @@ class Checkup(unittest.TestCase):
             data = query("checkup")
             self.assertEqual(query("checkup-history")[0]["run"], data["run"])
             self.assertEqual(query("checkup-show", data["run"]), data)
+
+    def test_machine_verification_scope(self):
+        self.args.memory_gib = 24
+        self.args.chip = HOST["chip"]
+        self.args.reference = MODEL["digest"]
+        self.args.require_score = True
+        with (tempfile.TemporaryDirectory() as folder, patch.dict("os.environ", LOCALBENCH_HOME=folder),
+              patch("platform.system", return_value="Darwin"), patch("platform.machine", return_value="arm64"),
+              patch.object(verify_mac.sampling_overhead, "benchmark",
+                           return_value={"pairs": [{}] * 30, "passed": True})):
+            result = verify_mac.verify(self.args)
+            self.assertTrue(result["passed"])
+            self.assertIn("T09", result["manual_evidence_required"])
+            self.args.memory_gib = 32
+            with self.assertRaisesRegex(ValueError, "mismatch"):
+                verify_mac.verify(self.args)
 
     def test_live_target_requires_actual_host(self):
         with patch("platform.system", return_value="Linux"):

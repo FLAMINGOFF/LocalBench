@@ -5,6 +5,15 @@ import SwiftUI
 struct LabRoundProgress: View {
     let live: LabProgress
 
+    private func finishTime(_ seconds: Double) -> String {
+        let date = live.started.addingTimeInterval(seconds)
+        let formatter = DateFormatter()
+        formatter.locale = Locale(identifier: UserDefaults.standard.string(forKey: "appLanguage") ?? "zh")
+        formatter.timeStyle = .short
+        formatter.dateStyle = Calendar.current.isDate(date, inSameDayAs: live.started) ? .none : .short
+        return quickText("预计完成 ", "Estimated finish ", "完了予定 ", "예상 완료 ") + formatter.string(from: date)
+    }
+
     private var details: String {
         var fields = [String]()
         if let round = live.round { fields.append(tr("第 \(round) 轮", "Round \(round)")) }
@@ -26,8 +35,10 @@ struct LabRoundProgress: View {
                 Text(verbatim: details).lineLimit(1).truncationMode(.middle).textSelection(.enabled)
                 Spacer()
                 if let estimate = live.predictedSeconds {
-                    Text(tr("预计总耗时 ", "Estimated total ") + duration(estimate))
-                        .foregroundStyle(.secondary)
+                    VStack(alignment: .trailing, spacing: 3) {
+                        Text(tr("预计总耗时 ", "Estimated total ") + duration(estimate))
+                        Text(finishTime(estimate))
+                    }.foregroundStyle(.secondary)
                 }
             }.font(.callout).monospacedDigit()
         }

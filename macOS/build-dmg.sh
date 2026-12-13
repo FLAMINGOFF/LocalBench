@@ -24,6 +24,7 @@ trap cleanup EXIT
 prepare_signing
 mkdir -p "$stage" "$mount" ../dist
 ./build-app.sh "$app" 15.0
+xcrun swiftc -parse-as-library -O -target arm64-apple-macos15.0 Packaging/media.swift -o "$app/Contents/MacOS/localbench-media"
 xcrun clang -arch arm64 -mmacosx-version-min=15.0 -Os -Wall -Werror Packaging/launcher.c \
     -o "$app/Contents/MacOS/localbench"
 
@@ -67,6 +68,7 @@ for binary in "$resources/llama/"*.dylib "$resources/llama/llama-server"; do
     release_sign "$binary"
 done
 release_sign "$app/Contents/MacOS/localbench"
+release_sign "$app/Contents/MacOS/localbench-media"
 release_sign "$app"
 notarize_release "$app"
 codesign --verify --deep --strict --verbose "$app"
@@ -102,6 +104,8 @@ env -i HOME="$work/home" PATH=/usr/bin:/bin HF_HUB_OFFLINE=1 LOCALBENCH_TEST_GUI
 if [[ "${LOCALBENCH_TEST_GUI:-0}" == 1 ]]; then
     env -i HOME="$work/home" PATH=/usr/bin:/bin \
         "$installed/Contents/Resources/runtime/bin/python3.12" -I -B Packaging/smoke_lab.py "$installed"
+    env -i HOME="$work/home" PATH=/usr/bin:/bin \
+        "$installed/Contents/Resources/runtime/bin/python3.12" -I -B Packaging/media_smoke.py "$cli"
 fi
 LOCALBENCH_CLI="$cli" LOCALBENCH_HOME="$work/state" PYTHONHOME=/invalid PYTHONPATH=/invalid \
     swift test

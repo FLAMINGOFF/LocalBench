@@ -132,6 +132,11 @@ struct BenchCommands: Commands {
 
     var body: some Commands {
         CommandMenu(tr("评测", "Benchmarks")) {
+            Button(paletteTitle) {
+                openWindow(id: "main")
+                NSApp.activate(ignoringOtherApps: true)
+                app.showPalette = true
+            }.keyboardShortcut("k").disabled(app.busy || app.showPalette)
             Button(tr("首页", "Home")) { show(.home) }.keyboardShortcut("1").disabled(app.busy)
             Button(tr("新建评测", "Lab setup")) {
                 app.labTab = .setup

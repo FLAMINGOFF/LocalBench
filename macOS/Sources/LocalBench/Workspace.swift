@@ -81,6 +81,7 @@ final class Workspace: NSObject, ObservableObject, NSApplicationDelegate {
     @Published var models: [Model] = []
     @Published var history: [HistoryItem] = []
     @Published var page = Page.home
+    @Published var showPalette = false
     @Published var language = UserDefaults.standard.string(forKey: "appLanguage") ?? "zh" {
         didSet {
             UserDefaults.standard.set(language, forKey: "appLanguage")

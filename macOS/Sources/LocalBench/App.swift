@@ -47,6 +47,13 @@ struct Dashboard: View {
         NavigationSplitView {
             VStack(spacing: 0) {
                 List {
+                    Button { app.showPalette = true } label: {
+                        HStack {
+                            Label(paletteTitle, systemImage: "magnifyingglass")
+                            Spacer()
+                            Text("⌘K").foregroundStyle(.secondary)
+                        }
+                    }.buttonStyle(.plain).disabled(app.busy)
                     route(.home, tr("首页", "Home"), "house")
                     route(.hardware, tr("AI 体检与芯片", "Checkup & chips"), "cpu")
                     Button {
@@ -158,6 +165,7 @@ struct Dashboard: View {
             }
             .background(Color(nsColor: .windowBackgroundColor))
         }
+        .sheet(isPresented: $app.showPalette) { CommandPalette().environmentObject(app) }
     }
 }
 

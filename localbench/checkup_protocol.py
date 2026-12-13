@@ -67,21 +67,25 @@ def _fraction(rows, count):
 def _scores(data):
     result = dict.fromkeys(WEIGHTS)
     identity = data.get("identity", {})
-    if (data.get("source") != "local" or identity.get("managed") is not True
+    if (data.get("source") != "local" or data.get("synthetic") is not False
+            or identity.get("managed") is not True or data.get("protocol") != protocol()
+            or identity.get("digest") != data.get("reference")
+            or identity.get("context") != WINDOW or identity.get("concurrency") != 1
             or identity.get("backend") not in BACKENDS or not digest(identity.get("digest"))
             or not data.get("released") or data.get("status") != "completed"):
         return result
-    for axis in BANKS:
+    for axis, banks in BANKS.items():
         rows = data[axis]
         if [r["digest"] for r in rows] == [r["digest"] for r in cases(axis)]:
-            result[axis] = _fraction(rows, CASES * len(BANKS[axis]))
+            result[axis] = _fraction(rows, CASES * len(banks))
     rows = data["contexts"][0]["cases"] if data["contexts"] else []
-    if all(r["length"] == "verified" for r in rows):
+    if (tuple(r["id"] for r in rows) == LONG and data["contexts"][0]["context"] == WINDOW
+            and all(r["length"] == "verified" for r in rows)):
         result["long_context"] = _fraction(rows, len(LONG))
     samples = data["samples"]
     if len(samples) != REPEATS or not all(
         s["prompt_tokens"] == s["expected"] == INPUT and s["completion_tokens"] == OUTPUT
-        and s["truncated"] is False and s["context"] == WINDOW and s["cache_hits"] in (0, None)
+        and s["visible"] and s["truncated"] is False and s["context"] == WINDOW and s["cache_hits"] in (0, None)
         for s in samples
     ):
         return result

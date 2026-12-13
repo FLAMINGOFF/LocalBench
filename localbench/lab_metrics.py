@@ -84,7 +84,7 @@ def summarize(row):
         if status == "error":
             continue
         details = entry.get("details", {})
-        for metric in ("judge_score", "ndcg_at_10", "recall_at_10"):
+        for metric in ("judge_score", "ndcg_at_10", "recall_at_10", "wer", "cer", "anls"):
             if type(details.get(metric)) in (int, float) and math.isfinite(details[metric]):
                 groups[metric][repeat].append(details[metric])
         if all(type(details.get(k)) in (int, float) for k in ("expected_similarity", "predicted_similarity")):

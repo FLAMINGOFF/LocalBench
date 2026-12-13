@@ -176,7 +176,7 @@ def _digest(items):
     return h.hexdigest()
 
 
-def _grade(case, client, settings, repeat, pending, judge_chat=None):
+def _grade(case, client, settings, repeat, pending, judge_chat=None, export=None):
     item = dict(repeat=repeat, id=case["id"], digest=case["digest"], calls=[])
     try:
         if client:
@@ -187,6 +187,8 @@ def _grade(case, client, settings, repeat, pending, judge_chat=None):
         item.update(status=result["status"], reason=result["reason"], details=result["details"],
                     calls=[_sample(c) for c in result["calls"]])
         item["details"].update({k: case[k] for k in ("language", "difficulty") if k in case})
+        if export:
+            export(case, result["calls"][0])
         if client and result["reason"] == "code_judge_required" and pending is not None:
             pending.append((item, case, result["calls"][-1]["text"]))
     except ERRORS as exc:
@@ -234,6 +236,14 @@ class Runner:
             device={k: device.get(k) for k in ("chip", "physical", "os")},
             settings=self.settings, suites=self.suites, quant_sweep=args.quant_sweep,
             models=[j.display for j in self.jobs], rows=[], curves=[], status="running")
+        self.predictions = self.export = None
+        if getattr(args, "swe_predictions", None) is not None:
+            from .swe import Predictions
+            if (frozen or args.backend == "demo" or args.format != "swe-bench-verified" or
+                    self.suites != ["custom"] or len(self.jobs) != 1 or args.repeat != 1):
+                raise ValueError("--swe-predictions requires one real model, --suite custom "
+                                 "--format swe-bench-verified --repeat 1")
+            self.predictions = Predictions(args.swe_predictions, self.report["run"], self.custom)
         self.selected = None
         if previous:
             if not previous["synthetic"] and any(previous["device"].get(k) != device.get(k)
@@ -264,7 +274,7 @@ class Runner:
     def checkpoint(self):
         # Private SQLite data only. No prompts, generated source, replies or API keys.
         options = {k: str(v) if isinstance(v, Path) else v for k, v in vars(self.args).items()
-                   if k not in ("json", "out", "command", "retry_rows")}
+                   if k not in ("json", "out", "command", "retry_rows", "swe_predictions")}
         options["preview"] = False
         if self.args.dataset:
             options["dataset"] = str(Path(self.args.dataset).expanduser().absolute())
@@ -496,7 +506,7 @@ class Runner:
                 self._event(model=job.display, suite=suite, round=repeat, phase="case", cases=i-1,
                             case_id=case["id"], case_index=i, case_total=total)
                 sample = _grade(case, self.client, settings, repeat, pending,
-                                self.judge.chat if self.judge else None)
+                                self.judge.chat if self.judge else None, self.export)
                 row["samples"].append(sample)
                 if sample["status"] == "error" and isinstance(self.client, lab_local.Client):
                     raise RuntimeError(sample["reason"])
@@ -506,8 +516,14 @@ class Runner:
             self.judge = endpoints.Client("openai", self.args.judge_model, url=self.args.judge_url,
                                           timeout=self.args.timeout)
         try:
-            self._measure_row(row, job)
+            if self.predictions:
+                with self.predictions.write(row, self.cancelled) as export:
+                    self.export = export
+                    self._measure_row(row, job)
+            else:
+                self._measure_row(row, job)
         finally:
+            self.export = None
             if self.judge:
                 self.judge.close()
                 self.judge = None

@@ -62,6 +62,7 @@ def register(command):
     run.add_argument("--preview", action="store_true", help="实时显示模型回复，可能包含敏感信息")
     run.add_argument("--task-language", choices=("all","en","zh"), default="all")
     run.add_argument("--difficulty", choices=("all","easy","medium","hard"), default="all")
+    run.add_argument("--swe-predictions", type=Path, help="另存供官方工具评估的代码补丁 JSONL，含模型原文")
     run.add_argument("--judge-model", help="本机裁判模型 ID")
     run.add_argument("--judge-url", help="本机裁判服务的回环地址")
     for name, default in dict(repeat=3, seed=42, input_tokens=512, output_tokens=128,
@@ -111,17 +112,19 @@ def _csv(report):
         return v
 
     keys = ("run", "created", "synthetic", "chip", "backend", "model", "suite", "status", "context",
-            "concurrency", "kv_type", "draft", "passed", "judged", "unverified", "errors", "count")
-    writer.writerow((*keys, "metric", "mean", "ci95_low", "ci95_high", "n", "p50_s", "p95_s"))
+            "concurrency", "batch", "kv_type", "draft", "passed", "judged", "unverified", "errors", "count")
+    writer.writerow((*keys, "metric", "mean", "ci95_low", "ci95_high", "n", "p50_s", "p95_s",
+                     "ttft_p50_s", "ttft_p90_s", "ttft_p95_s", "ttft_p99_s"))
     for row in report["rows"]:
         meta = dict(report, chip=report["device"].get("chip"))
         meta.update(row.get("variant", {}))
         meta.update(row)
         latency = row.get("latency_s", {})
+        ttft = row.get("ttft_s", {})
         for metric, value in sorted(row["metrics"].items()) or [("", {})]:
             writer.writerow([safe(meta.get(key)) for key in keys] + [
                 metric, value.get("mean"), value.get("low"), value.get("high"), value.get("n"),
-                latency.get("p50"), latency.get("p95")])
+                latency.get("p50"), latency.get("p95"), *(ttft.get("p"+str(p)) for p in (50,90,95,99))])
     return "\ufeff" + stream.getvalue()
 
 
@@ -144,6 +147,9 @@ def _run(args, home, db):
         with lock:
             if args.json:
                 print(encode(e, True), flush=True)
+            elif e.get("phase") == "preview" and e.get("preview"):
+                # A local model can still output terminal control characters.
+                print("".join(c for c in e["preview"] if c.isprintable() or c in "\n\t"), end="", flush=True)
             elif e.get("status") and e.get("model"):
                 print(f"[{e['completed']}/{e['total']}] {e['model']} · {e['suite']} · {e['status']} "
                       f"{e.get('reason') or ''}", flush=True)

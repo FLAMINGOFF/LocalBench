@@ -1,0 +1,22 @@
+name: Verify the public Homebrew cask
+on:
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  install:
+    runs-on: macos-15
+    timeout-minutes: 12
+    env:
+      HOMEBREW_NO_AUTO_UPDATE: '1'
+    steps:
+      - name: Install the public release from the project tap
+        run: |
+          set -euo pipefail
+          brew tap flamingoff/localbench https://github.com/FLAMINGOFF/LocalBench.git
+          brew install --cask flamingoff/localbench/localbench
+          test -d /Applications/LocalBench.app
+          export LOCALBENCH_HOME="$RUNNER_TEMP/cask-test"
+          localbench --version
+          localbench lab-preview --backend demo --model demo:a --suite prefill --repeat 1
+          codesign --verify --deep --strict /Applications/LocalBench.app

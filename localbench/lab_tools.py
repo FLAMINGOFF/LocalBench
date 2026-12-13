@@ -39,7 +39,7 @@ def model_info(args):
     elif backend in ("mlx", "ollama"):
         info = adapters.inspect_model(model)
         for key in ("architecture", "digest", "format", "engine", "version", "bits", "weights",
-                    "max_context", "sliding_window", "group_size", "quantization_family", "cache_policy"):
+                    "max_context", "sliding_window", "experts", "experts_per_token", "group_size", "quantization_family", "cache_policy"):
             fields[key] = info.get(key)
         if isinstance(info.get("quantization"), str):
             fields["quantization"] = info["quantization"]

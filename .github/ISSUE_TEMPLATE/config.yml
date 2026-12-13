@@ -1,0 +1,8 @@
+blank_issues_enabled: true
+contact_links:
+  - name: User guide / 使用指南
+    url: https://github.com/FLAMINGOFF/LocalBench/blob/main/README.md
+    about: Installation and usage / 安装与使用
+  - name: Community scores / 社区投稿
+    url: https://github.com/FLAMINGOFF/LocalBench/blob/main/docs/community.md
+    about: Review privacy and generate an entry / 检查隐私并生成投稿
